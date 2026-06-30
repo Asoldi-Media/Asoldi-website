@@ -54,7 +54,8 @@ function normalizeMeetingMode(value) {
 }
 
 function durationForMode(mode) {
-  return mode === 'in-person' ? 60 : 30;
+  // Keep both online and in-person meetings at the same baseline duration.
+  return 30;
 }
 
 function readSalesFile() {
