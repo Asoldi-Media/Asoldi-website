@@ -157,7 +157,8 @@ test('env secrets that are public defaults or shorter than 16 characters are ign
   }
 });
 
-test('two hub processes booting at once produce one admin secret', async () => {
+test('hub processes booting at once produce one admin secret', async () => {
+  for (let round = 0; round < 3; round += 1) {
   const dir = mkdtempSync(join(tmpdir(), 'asoldi-hub-secret-race-'));
   try {
     const moduleUrl = pathToFileURL(join(repoRoot, 'lib', 'auth-hardening.js')).href;
@@ -172,11 +173,12 @@ test('two hub processes booting at once produce one admin secret', async () => {
       child.on('error', reject);
       child.on('exit', (code) => (code === 0 ? resolve(out) : reject(new Error(`exit ${code}`))));
     });
-    const hashes = await Promise.all([run(), run(), run(), run()]);
+    const hashes = await Promise.all(Array.from({ length: 8 }, run));
     assert.equal(new Set(hashes).size, 1);
     const stored = readFileSync(join(dir, 'secrets', 'admin-secret'), 'utf8').trim();
     assert.equal(createHash('sha256').update(stored).digest('hex'), hashes[0]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
   }
 });

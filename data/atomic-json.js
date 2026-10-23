@@ -75,7 +75,15 @@ export function createJsonOnce(path, value, { mode = 0o600, dirMode = 0o700 } = 
     return remember(path, value);
   } catch (error) {
     if (error?.code === 'EEXIST') return remember(path, parse(path));
-    throw error;
+    if (!['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS'].includes(error?.code)) throw error;
+    // File systems without hard links: exclusive create still keeps the first writer.
+    try {
+      writeFileSync(path, serialize(value), { flag: 'wx', mode });
+      return remember(path, value);
+    } catch (inner) {
+      if (inner?.code === 'EEXIST') return remember(path, parse(path));
+      throw inner;
+    }
   } finally {
     try { unlinkSync(tmp); } catch { /* already gone */ }
   }
