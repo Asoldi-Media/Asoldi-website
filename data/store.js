@@ -1,6 +1,7 @@
 import { readFileSync, existsSync } from 'fs';
 import bcrypt from 'bcryptjs';
 import { getDataFilePath, ensurePersistentDataDir, writeDataJson } from './storage-path.js';
+import { bumpSubjectTokenVersion } from './security-settings.js';
 
 const USERS_PATH = getDataFilePath('users.json');
 const ADMIN_PATH = getDataFilePath('admin.json');
@@ -350,12 +351,22 @@ export async function updateAdminSender(patch = {}) {
   return publicAdminSender(admin);
 }
 
+// A password change, role change or deactivation logs the user out on every device.
+function revokeUserSessions(id, reason) {
+  try {
+    bumpSubjectTokenVersion(`u:${id}`, { reason });
+  } catch (error) {
+    console.warn(`[security] could not revoke sessions for a user (${reason}): ${error?.code || error?.message || error}`);
+  }
+}
+
 export async function updateUserPassword(id, newPassword) {
   const users = readUsers();
   const i = users.findIndex((u) => u.id === id);
   if (i === -1) return { ok: false, error: 'User not found' };
   users[i].passwordHash = await hashPassword(newPassword);
   writeUsers(users);
+  revokeUserSessions(id, 'password-changed');
   return { ok: true };
 }
 
@@ -374,6 +385,7 @@ export async function updateUserRole(id, role) {
   const users = readUsers();
   const i = users.findIndex((u) => u.id === id);
   if (i === -1) return { ok: false, error: 'User not found' };
+  const previousRole = users[i].role;
   users[i].role = normalizeRole(role);
   if (users[i].role === 'employee') {
     if (!EMPLOYEE_PRODUCTS.includes(users[i].employeeProduct)) {
@@ -383,6 +395,7 @@ export async function updateUserRole(id, role) {
     delete users[i].employeeProduct;
   }
   writeUsers(users);
+  if (normalizeRole(previousRole) !== users[i].role) revokeUserSessions(id, 'role-changed');
   return { ok: true };
 }
 
@@ -406,6 +419,7 @@ export async function deleteUser(id) {
   const filtered = users.filter((u) => u.id !== id);
   if (filtered.length === users.length) return { ok: false, error: 'User not found' };
   writeUsers(filtered);
+  revokeUserSessions(id, 'deleted');
   return { ok: true };
 }
 
@@ -422,6 +436,7 @@ export async function deactivateUserKeepingData(id, reason = 'self-service-deact
     previousRole: existing.previousRole || existing.role || 'none',
   };
   writeUsers(users);
+  revokeUserSessions(id, 'deactivated');
   return { ok: true };
 }
 

@@ -1,0 +1,182 @@
+// WS0.2 (rest): token age from the data dir, revokedBefore per class, per-user tokenVersion,
+// and env secrets that are known defaults or too short are ignored.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash, createHmac } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const dataDir = mkdtempSync(join(tmpdir(), 'asoldi-token-revocation-'));
+process.env.APP_DATA_DIR = dataDir;
+delete process.env.AUTH_TOKEN_MAX_AGE_DAYS;
+
+const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+const policy = await import('../lib/token-policy.js');
+const settings = await import('../data/security-settings.js');
+const hardening = await import('../lib/auth-hardening.js');
+const store = await import('../data/store.js');
+
+const DAY = 24 * 60 * 60 * 1000;
+const NO_ENV = {};
+
+test.after(() => rmSync(dataDir, { recursive: true, force: true }));
+
+// The same composition server.js uses: HMAC over the stamped payload, then isTokenAccepted.
+const SECRET = 'test-signing-secret-0123456789abcdef';
+function sign(payload) {
+  const data = JSON.stringify(policy.stampTokenVersion(payload));
+  const sig = createHmac('sha256', SECRET).update(data).digest('hex');
+  return Buffer.from(JSON.stringify({ data, sig })).toString('base64url');
+}
+function verify(token, now = Date.now()) {
+  const raw = JSON.parse(Buffer.from(token, 'base64url').toString());
+  const expect = createHmac('sha256', SECRET).update(String(raw.data)).digest('hex');
+  if (!hardening.safeEqual(expect, raw.sig)) return null;
+  const payload = JSON.parse(raw.data);
+  return policy.isTokenAccepted(payload, { now, env: NO_ENV }) ? payload : null;
+}
+
+test('subjects and role classes', () => {
+  assert.equal(policy.tokenSubject({ role: 'client', userId: 'abc' }), 'u:abc');
+  assert.equal(policy.tokenSubject({ role: 'sales', userId: 7 }), 'u:7');
+  assert.equal(policy.tokenSubject({ role: 'admin', username: 'Asoldi.com' }), 'admin:asoldi.com');
+  assert.equal(policy.tokenSubject({ role: 'sales' }), '');
+  assert.equal(policy.tokenRoleClass({ role: 'admin' }), 'admin');
+  assert.equal(policy.tokenRoleClass({ role: 'client' }), 'client');
+  assert.equal(policy.tokenRoleClass({ role: 'developer' }), 'staff');
+});
+
+test('a never-revoked user gets no tv, so old and new tokens look the same', () => {
+  const payload = { role: 'client', userId: 'fresh-user', at: Date.now() };
+  assert.deepEqual(policy.stampTokenVersion(payload), payload);
+  assert.ok(verify(sign(payload)));
+});
+
+test('client "log out everywhere" refuses every older token and accepts new ones', () => {
+  const before = sign({ role: 'client', userId: 'client-1', at: Date.now() - 1000 });
+  const otherUser = sign({ role: 'client', userId: 'client-2', at: Date.now() - 1000 });
+  assert.ok(verify(before));
+  const version = policy.logoutSubjectEverywhere({ role: 'client', userId: 'client-1' });
+  assert.equal(version, 1);
+  assert.equal(verify(before), null);
+  assert.ok(verify(otherUser), 'other users stay logged in');
+  const after = sign({ role: 'client', userId: 'client-1', at: Date.now() });
+  const payload = verify(after);
+  assert.equal(payload.tv, 1);
+  // A forged tv cannot help: the signature covers it, and a lower tv is refused.
+  assert.equal(policy.isTokenAccepted({ role: 'client', userId: 'client-1', at: Date.now(), tv: 0 }, { env: NO_ENV }), false);
+  policy.logoutSubjectEverywhere('u:client-1');
+  assert.equal(verify(after), null);
+});
+
+test('revokedBefore per class: client scope logs out clients only; all logs out everyone', () => {
+  const t0 = Date.now() - 5000;
+  const client = sign({ role: 'client', userId: 'c-scope', at: t0 });
+  const staff = sign({ role: 'sales', userId: 's-scope', at: t0 });
+  const admin = sign({ role: 'admin', username: 'asoldi.com', at: t0 });
+  settings.revokeTokensBefore('client', { by: 'test' });
+  assert.equal(verify(client), null);
+  assert.ok(verify(staff));
+  assert.ok(verify(admin));
+  assert.ok(verify(sign({ role: 'client', userId: 'c-scope', at: Date.now() })), 'new client logins work');
+  settings.revokeTokensBefore('all', { by: 'test' });
+  assert.equal(verify(staff), null);
+  assert.equal(verify(admin), null);
+  assert.equal(policy.tokenRevocationReason({ role: 'sales', userId: 's', at: t0 }), 'revoked-all');
+  assert.ok(verify(sign({ role: 'admin', username: 'asoldi.com', at: Date.now() })));
+});
+
+test('max token age comes from security-settings.json, env overrides, default 30 days', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'asoldi-token-age-'));
+  try {
+    const now = Date.now();
+    const opts = (env = NO_ENV) => ({ now, env, dataDir: dir });
+    const twoDaysOld = { role: 'sales', userId: 'age', at: now - 2 * DAY };
+    assert.equal(policy.isTokenAccepted(twoDaysOld, opts()), true);
+    settings.updateSecuritySettings({ maxTokenAgeDays: 1 }, { by: 'test', dataDir: dir });
+    assert.equal(policy.effectiveTokenMaxAge({ env: NO_ENV, dataDir: dir }).source, 'data');
+    assert.equal(policy.isTokenAccepted(twoDaysOld, opts()), false);
+    assert.equal(policy.isTokenAccepted(twoDaysOld, opts({ AUTH_TOKEN_MAX_AGE_DAYS: '3' })), true);
+    settings.updateSecuritySettings({ maxTokenAgeDays: null }, { by: 'test', dataDir: dir });
+    assert.equal(policy.effectiveTokenMaxAge({ env: NO_ENV, dataDir: dir }).source, 'default');
+    assert.equal(policy.isTokenAccepted({ role: 'sales', userId: 'age', at: now - 31 * DAY }, opts()), false);
+    assert.equal(policy.isTokenAccepted({ role: 'sales', userId: 'age', at: now - 29 * DAY }, opts()), true);
+    assert.throws(() => settings.updateSecuritySettings({ maxTokenAgeDays: -2 }, { dataDir: dir }));
+    assert.throws(() => settings.revokeTokensBefore('everyone', { dataDir: dir }));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a password change, role change, deletion or deactivation logs the user out everywhere', async () => {
+  const created = await store.createUser('revoke-me@example.com', 'first-password-1', 'client');
+  assert.equal(created.ok, true);
+  const id = created.user.id;
+  const subject = `u:${id}`;
+  const token = sign({ role: 'client', userId: id, at: Date.now() });
+  assert.ok(verify(token));
+  await store.updateUserPassword(id, 'second-password-2');
+  assert.equal(settings.subjectTokenVersion(subject), 1);
+  assert.equal(verify(token), null);
+
+  const afterReset = sign({ role: 'client', userId: id, at: Date.now() });
+  await store.updateUserRole(id, 'client');
+  assert.equal(settings.subjectTokenVersion(subject), 1, 'same role: no logout');
+  await store.updateUserRole(id, 'sales');
+  assert.equal(settings.subjectTokenVersion(subject), 2);
+  assert.equal(verify(afterReset), null);
+
+  await store.deactivateUserKeepingData(id, 'test');
+  assert.equal(settings.subjectTokenVersion(subject), 3);
+  await store.deleteUser(id);
+  assert.equal(settings.subjectTokenVersion(subject), 4);
+  const revocations = JSON.parse(readFileSync(join(dataDir, 'token-revocations.json'), 'utf8'));
+  assert.equal(revocations.subjects[subject].reason, 'deleted');
+});
+
+test('env secrets that are public defaults or shorter than 16 characters are ignored', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'asoldi-hub-secret-'));
+  try {
+    const known = hardening.resolveHubSecret({ envValue: 'change-me-in-production', dataDir: dir, name: 'admin-secret' });
+    assert.equal(known.source, 'disk');
+    assert.equal(known.envRejected, 'known-default');
+    assert.notEqual(known.secret, 'change-me-in-production');
+    const short = hardening.resolveHubSecret({ envValue: 'short-secret', dataDir: dir, name: 'admin-secret' });
+    assert.equal(short.source, 'disk');
+    assert.equal(short.envRejected, 'too-short');
+    assert.equal(short.secret, known.secret, 'same disk secret both times');
+    const good = hardening.resolveHubSecret({ envValue: 'a-long-enough-env-secret-value', dataDir: dir, name: 'admin-secret' });
+    assert.deepEqual(good, { secret: 'a-long-enough-env-secret-value', source: 'env', envRejected: '' });
+    const none = hardening.resolveHubSecret({ envValue: '', dataDir: dir, name: 'admin-secret' });
+    assert.equal(none.envRejected, '');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('two hub processes booting at once produce one admin secret', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'asoldi-hub-secret-race-'));
+  try {
+    const moduleUrl = pathToFileURL(join(repoRoot, 'lib', 'auth-hardening.js')).href;
+    const script = `const m = await import(${JSON.stringify(moduleUrl)});
+      const r = m.resolveHubSecret({ envValue: '', dataDir: process.env.RACE_DIR, name: 'admin-secret' });
+      const { createHash } = await import('node:crypto');
+      process.stdout.write(createHash('sha256').update(r.secret).digest('hex'));`;
+    const run = () => new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, ['--input-type=module', '-e', script], { env: { ...process.env, RACE_DIR: dir } });
+      let out = '';
+      child.stdout.on('data', (chunk) => { out += chunk; });
+      child.on('error', reject);
+      child.on('exit', (code) => (code === 0 ? resolve(out) : reject(new Error(`exit ${code}`))));
+    });
+    const hashes = await Promise.all([run(), run(), run(), run()]);
+    assert.equal(new Set(hashes).size, 1);
+    const stored = readFileSync(join(dir, 'secrets', 'admin-secret'), 'utf8').trim();
+    assert.equal(createHash('sha256').update(stored).digest('hex'), hashes[0]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -79,10 +79,12 @@ import {
   createStaffMediaGate,
   guardLogin,
   clientIpFromRequest,
-  isTokenFresh,
   readOrCreateDiskSecret,
+  resolveHubSecret,
   safeEqual,
 } from './lib/auth-hardening.js';
+import { isTokenAccepted, stampTokenVersion } from './lib/token-policy.js';
+import { noteSecurityEvent } from './lib/security-counters.js';
 import { applyPersistentProductionEnv } from './lib/persistent-env.js';
 import { applyProxyKeepAlive, describeProxyTimeouts, proxyHttpServerOptions } from './lib/http-server-timeouts.js';
 import {
@@ -502,12 +504,13 @@ app.use((req, res, next) => {
 const PORT = process.env.PORT || 3000;
 const distPath = join(__dirname, 'dist');
 const publicPath = join(__dirname, 'public');
-// Env wins; otherwise a random secret generated once in <dataDir>/secrets/ (no literal default).
-const ADMIN_SECRET = String(process.env.ADMIN_SECRET || '').trim() || readOrCreateDiskSecret(getPersistentDataDir(), 'admin-secret');
+// Env wins unless it is a known default or shorter than 16; otherwise a random secret kept in <dataDir>/secrets/.
+const ADMIN_SECRET_SOURCE = resolveHubSecret({ envValue: process.env.ADMIN_SECRET, dataDir: getPersistentDataDir(), name: 'admin-secret' });
+const ADMIN_SECRET = ADMIN_SECRET_SOURCE.secret;
 const loginLimiter = createLoginLimiter();
 
 function signToken(payload) {
-  const data = JSON.stringify(payload);
+  const data = JSON.stringify(stampTokenVersion(payload));
   const sig = createHmac('sha256', ADMIN_SECRET).update(data).digest('hex');
   return Buffer.from(JSON.stringify({ data, sig })).toString('base64url');
 }
@@ -518,7 +521,8 @@ function verifyToken(token) {
     const expect = createHmac('sha256', ADMIN_SECRET).update(String(raw.data)).digest('hex');
     if (!safeEqual(expect, raw.sig)) return null;
     const payload = JSON.parse(raw.data);
-    if (!isTokenFresh(payload)) return null;
+    // Age (security-settings.json, default 30 days) plus revokedBefore and per-user tokenVersion.
+    if (!isTokenAccepted(payload)) return null;
     return payload;
   } catch {
     return null;
@@ -2803,7 +2807,9 @@ function getMakerCallbackToken() {
 function isMakerStatusCallbackAuthorized(req) {
   const requiredToken = getMakerCallbackToken();
   const provided = sanitizeText(req.headers['x-sales-callback-token'] || req.headers['x-maker-callback-token']);
-  return Boolean(provided) && safeEqual(provided, requiredToken);
+  const ok = Boolean(provided) && safeEqual(provided, requiredToken);
+  if (!ok && provided) noteSecurityEvent('maker-callback-rejected');
+  return ok;
 }
 
 function secureStringEqual(left = '', right = '') {

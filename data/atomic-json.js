@@ -1,0 +1,86 @@
+/**
+ * Small JSON files on the data disk that are read on hot paths (token checks,
+ * webhook auth): an mtime-checked cache, atomic replace on write, and an
+ * exclusive create so two booting processes cannot write two different values.
+ */
+import { randomBytes } from 'crypto';
+import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'fs';
+import { dirname } from 'path';
+
+const cache = new Map();
+
+function parse(path) {
+  if (!existsSync(path)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(path, 'utf8'));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Parsed object, or null when the file is missing or not a JSON object. */
+export function readJsonCached(path) {
+  let mtimeMs;
+  try {
+    mtimeMs = statSync(path).mtimeMs;
+  } catch {
+    cache.delete(path);
+    return null;
+  }
+  const hit = cache.get(path);
+  if (hit && hit.mtimeMs === mtimeMs) return hit.value;
+  const value = parse(path);
+  cache.set(path, { mtimeMs, value });
+  return value;
+}
+
+function remember(path, value) {
+  try {
+    cache.set(path, { mtimeMs: statSync(path).mtimeMs, value });
+  } catch {
+    cache.delete(path);
+  }
+  return value;
+}
+
+function tmpPathFor(path) {
+  return `${path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+}
+
+function serialize(value) {
+  return `${JSON.stringify(value, null, 2)}\n`;
+}
+
+export function writeJsonAtomic(path, value, { mode = 0o600, dirMode = 0o700 } = {}) {
+  mkdirSync(dirname(path), { recursive: true, mode: dirMode });
+  const tmp = tmpPathFor(path);
+  writeFileSync(tmp, serialize(value), { mode });
+  try {
+    renameSync(tmp, path);
+  } catch (error) {
+    try { unlinkSync(tmp); } catch { /* ignore */ }
+    throw error;
+  }
+  return remember(path, value);
+}
+
+/** Writes `value` only when the file does not exist; returns whatever the file holds afterwards. */
+export function createJsonOnce(path, value, { mode = 0o600, dirMode = 0o700 } = {}) {
+  mkdirSync(dirname(path), { recursive: true, mode: dirMode });
+  const tmp = tmpPathFor(path);
+  writeFileSync(tmp, serialize(value), { mode });
+  try {
+    linkSync(tmp, path);
+    return remember(path, value);
+  } catch (error) {
+    if (error?.code === 'EEXIST') return remember(path, parse(path));
+    throw error;
+  } finally {
+    try { unlinkSync(tmp); } catch { /* already gone */ }
+  }
+}
+
+export function clearJsonCacheForTests() {
+  cache.clear();
+}
