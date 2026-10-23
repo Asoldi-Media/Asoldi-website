@@ -13,12 +13,17 @@ change here needs a new Hostinger env variable.
 | `secrets/maker-callback-token` | Maker callback token when no env token is set | `server.js` `getMakerCallbackToken` |
 | `secrets/initial-admin-password` | first admin password on an empty install | `ensureAdminExists` |
 | `secrets/webhooks.json` | Fireflies webhook signing secret and URL token | `data/webhook-secrets.js` |
-| `security-settings.json` | max token age, `revokedBefore` per class | `data/security-settings.js` |
+| `security-settings.json` | max token age, `revokedBefore` per class, one-time `migrations` | `data/security-settings.js` |
 | `token-revocations.json` | per-user token versions ("log out everywhere") | `data/security-settings.js` |
 
 Files are created in one step (temp file + hard link or rename), mode 0600, so two processes
-booting together end with the same secret. Status pages report the source of a secret, never
-the value.
+booting together end with the same secret. The `secrets/` folder is 0700 on Linux; on Windows
+(PC2 LAN hub, local dev) its ACL is reset to the account running the hub, with no inherited
+entries, and every file inside inherits that one entry (`data/private-dir.js`). Changes to
+`webhooks.json`, `security-settings.json` and `token-revocations.json` are a read-modify-write
+on a fresh read under a short lock file (`<file>.lock`), so a change made by another hub
+process a moment earlier is never lost (for example a rotation undone by a stale cache).
+Status pages report the source of a secret, never the value.
 
 ## Login tokens
 
@@ -27,6 +32,13 @@ the value.
 - Each token carries the user's token version (`tv`). A password change, role change,
   deactivation, deletion or "Logg ut overalt" (client portal → Innstillinger → Konto) bumps it,
   so every older token for that user is refused.
+- The hub admin (`admin.json`) works the same way: changing the admin password logs the admin
+  out on every device (old and new username); the browser that changed it gets a fresh token.
+- One-time boot migration `leakedAdminPassword2026_10`: the old admin password was public, so
+  the first boot of this code sets `revokedBefore.admin` and `revokedBefore.staff` to the boot
+  time and records the migration. Admin and staff sign in again once (the Maker re-logs in on
+  its own); client portal sessions are not touched. It runs exactly once per data dir, also when
+  several processes boot together, and never moves a later cutoff backwards.
 - Admin → Manage clients → Security can log out all clients, all staff, all admins (the admin
   pressing it gets a fresh token) or everyone.
 
@@ -93,24 +105,66 @@ node scripts/security/retire-secret.mjs --label "…" --env-file <path> --key NA
 
 ## Read-only probe
 
-`scripts/security/probe-hub.mjs` checks a running hub with GET requests only: health (and
-`safeMode` off with `--expect-prod`), a token signed with an old public default secret gets 401,
-`/api/hub/site-config?domain=` holds no admin fields, recordings need a login, the Fireflies API
-key is present, and (with an admin token) no spike in rejected Maker callbacks, leaked-credential
-webhook attempts or throttled logins. The host is resolved over DNS-over-HTTPS and the
-connection pinned to that address, so a filtering resolver cannot hide it.
+`scripts/security/probe-hub.mjs` checks a running hub with GET requests only:
 
-On failure it writes `~/.asoldi-probes/alerts/<time>-<host>.json`, e-mails `--email-to` through
-Resend when `RESEND_API_KEY` is set, and exits 1.
+| Check | Passes when |
+|---|---|
+| `dns` | the host resolves over DNS-over-HTTPS (1.1.1.1, then 8.8.8.8); skipped with `--no-doh` |
+| `admin-token` | the `--admin-token-file` can be read (only when the flag is given) |
+| `health` | `/api/health` answers; with `--expect-prod`, `safeMode` is not on |
+| `forged-token:*` | a token signed with an old public default secret gets 401 |
+| `site-config` | `/api/hub/site-config?domain=<--site-domain>` answers 200 with no `passwordHash` / `pendingAdmin` / `clientAdmin`. A 404 fails (it would hide a leak), and `--site-domain` is required with `--expect-prod` |
+| `recordings` | `/myphoner-recordings/…` without a login gets exactly 401 (a 404 means the staff gate is gone) |
+| `fireflies` | the Fireflies API key is present, so the pull ingest runs |
+| `counters` | with an admin token: per-hour counts stay under the limits below |
+
+Counter limits per hour: `maker-callback-rejected` 20, `maker-callback-missing-token` 50,
+`login-throttled` 50, `fireflies-webhook-retired-credential` 200. The last one is high on
+purpose: Fireflies keeps delivering with the retired secret until someone pastes the new one,
+so normal meetings show up there.
+
+The connection is pinned to the DoH address, so a filtering resolver cannot hide or redirect
+the host; TLS still checks the real host name. When DoH fails, the HTTP checks still run with
+the system resolver and the `dns` check fails.
+
+Any failed check (DNS, an unreadable token file, a crash of the probe itself included) writes
+`~/.asoldi-probes/alerts/<time>-<host>.json`, e-mails `--email-to` through Resend when
+`RESEND_API_KEY` is set, and exits 1. Exit 2 means bad arguments.
 
 ```bash
-node scripts/security/probe-hub.mjs --target https://asoldi.com --expect-prod   --site-domain <a client domain> --admin-token-file ~/.asoldi-secrets/probe-admin-token --email-to <ops address>
+node scripts/security/probe-hub.mjs --target https://asoldi.com --expect-prod \
+  --site-domain <a live client domain> \
+  --admin-token-file ~/.asoldi-secrets/probe-admin-token --email-to <ops address>
 ```
 
-Run it from the operator PC every 15 minutes (Task Scheduler or cron), for example:
-`schtasks /Create /SC MINUTE /MO 15 /TN "Asoldi probe-hub" /TR "node <repo>scriptssecurityprobe-hub.mjs --target https://asoldi.com --expect-prod"`.
+Run it from the operator PC every 15 minutes. Task Scheduler (one line, `cmd`):
+
+```bat
+schtasks /Create /SC MINUTE /MO 15 /TN "Asoldi probe-hub" /TR "node \"C:\Asoldi\asoldi code\asoldi-website\scripts\security\probe-hub.mjs\" --target https://asoldi.com --expect-prod --site-domain <a live client domain> --admin-token-file %USERPROFILE%\.asoldi-secrets\probe-admin-token --email-to <ops address>"
+```
+
+The task needs `RESEND_API_KEY` in its environment for the e-mail. The admin token expires
+after the max token age (30 days by default) and on admin revocations; the `counters` check
+then fails with HTTP 401, which is the signal to put a fresh token in the file.
 
 ## Client data that is not code
 
 Lists with client contact data load from the data disk, for example
 `<dataDir>/sales-contact-corrections.json` (see `data/sales-contact-corrections.js`).
+
+The list that used to be bundled in the repo can be restored to a data disk with
+`node scripts/export-sales-contact-corrections.mjs [--out <file>]` (default
+`~/.asoldi-website-data/sales-contact-corrections.json`). It reads the old module from Git
+history (commit `c3c22cf`), refuses any output path inside the repo and prints only the row
+count. For asoldi.com, copy the file to the hub data dir by hand. Never commit the output.
+
+## Tests that boot the hub
+
+`scripts/security-boot.test.mjs` starts the real `server.js` and is part of `npm test`, so it
+also runs in the `pre-push` hook from the main checkout, where `.env` holds live keys. It is
+safe there because the child runs in an empty temp working directory (dotenv reads
+`<cwd>/.env`, so it finds nothing), every credential-like env key is set to an empty string
+(dotenv never overrides a key that is set), Myphoner reconcile and SSU sync are off, and
+`scripts/security/loopback-only-egress.mjs` is preloaded so any connection to a non-loopback
+host fails. The test fails if the hub even tries one. A new test that boots the hub must do
+the same.
