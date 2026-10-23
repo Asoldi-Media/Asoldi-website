@@ -3,25 +3,29 @@
  * Read-only security probe for the hub. Every request is a GET; nothing is written.
  *
  *   node scripts/security/probe-hub.mjs --target https://asoldi.com --expect-prod \
- *     [--site-domain kunde.no] [--admin-token-file ~/.asoldi-secrets/probe-admin-token] \
+ *     --site-domain <live client domain> [--admin-token-file ~/.asoldi-secrets/probe-admin-token] \
  *     [--alert-dir ~/.asoldi-probes/alerts] [--email-to ops@asoldi.com] [--no-doh] [--json]
  *
  * Checks:
+ *   dns           (unless --no-doh) the host resolves over DNS-over-HTTPS
+ *   admin-token   (with --admin-token-file) the token file can be read
  *   health        /api/health answers; with --expect-prod, safeMode must not be true
  *   forged-token  a token signed with an old public default secret gets 401 on an admin route
- *   site-config   /api/hub/site-config?domain=… holds no passwordHash / pendingAdmin / clientAdmin
- *   recordings    /myphoner-recordings/… without a login is not served (401/404)
+ *   site-config   /api/hub/site-config?domain=<a live site> answers 200 and holds no passwordHash /
+ *                 pendingAdmin / clientAdmin (--site-domain is required with --expect-prod)
+ *   recordings    /myphoner-recordings/… without a login gets exactly 401 (the staff gate)
  *   fireflies     /api/webhooks/fireflies reports an API key, so the pull ingest runs
- *   counters      (admin token only) rejected Maker callbacks, leaked Fireflies credentials and
- *                 throttled logins in the last hour stay under their thresholds
+ *   counters      (admin token only) rejected or header-less Maker callbacks, leaked Fireflies
+ *                 credentials and throttled logins in the last hour stay under their thresholds
  *
  * DNS: by default the target host is resolved over DNS-over-HTTPS (1.1.1.1, then 8.8.8.8) and the
  * connection is pinned to that address, so a filtering resolver (Telenor Nettvern) cannot hide or
- * redirect the host. TLS still verifies the real host name.
+ * redirect the host. TLS still verifies the real host name. When DoH fails, the HTTP checks still
+ * run with the system resolver and the dns check fails.
  *
- * On failure: writes <alert-dir>/<time>-<host>.json, e-mails --email-to through Resend when
- * RESEND_API_KEY is set, and exits 1. Schedule it on the operator PC (Task Scheduler / cron);
- * it is not run from the hub itself.
+ * On any failure (including DNS, an unreadable token file or a crash of the probe itself): writes
+ * <alert-dir>/<time>-<host>.json, e-mails --email-to through Resend when RESEND_API_KEY is set,
+ * and exits 1. Schedule it on the operator PC (Task Scheduler / cron); it is not run from the hub.
  */
 import { createHmac } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -34,7 +38,10 @@ import https from 'node:https';
 export const PUBLIC_DEFAULT_SECRETS = ['change-me-in-production', 'change-me'];
 export const DEFAULT_THRESHOLDS = {
   'maker-callback-rejected': 20,
-  'fireflies-webhook-retired-credential': 20,
+  'maker-callback-missing-token': 50,
+  // Fireflies keeps delivering with the retired secret until someone pastes the new one, so normal
+  // traffic shows up here (a few per meeting). Only a burst far above that is a signal.
+  'fireflies-webhook-retired-credential': 200,
   'login-throttled': 50,
 };
 const LEAK_FIELDS = ['passwordHash', 'pendingAdmin', 'clientAdmin'];
@@ -143,14 +150,23 @@ export async function runProbe(options = {}, deps = {}) {
   if (options.siteDomain) {
     await safe('site-config', async () => {
       const res = await get(`${target}/api/hub/site-config?domain=${encodeURIComponent(options.siteDomain)}`, {});
+      const body = parseJson(res.body);
       const leaked = LEAK_FIELDS.filter((field) => res.body.includes(`"${field}"`));
-      record('site-config', !leaked.length && res.status < 500, leaked.length ? `public config contains ${leaked.join(', ')}` : `HTTP ${res.status}, no admin fields`);
+      if (leaked.length) return record('site-config', false, `public config contains ${leaked.join(', ')}`);
+      // Only a real site's config proves anything: a 404 for an unknown domain would hide a leak.
+      if (res.status !== 200 || !body || typeof body !== 'object') {
+        return record('site-config', false, `HTTP ${res.status} for ${options.siteDomain} (want 200 with a site config)`);
+      }
+      return record('site-config', true, 'HTTP 200, no admin fields');
     });
+  } else if (options.expectProd) {
+    record('site-config', false, '--site-domain is required with --expect-prod (a live client domain)');
   }
 
   await safe('recordings', async () => {
+    // The staff gate answers 401 for any path; a 404 would mean the gate is gone (static 404).
     const res = await get(`${target}/myphoner-recordings/probe-${now}.mp3`, {});
-    record('recordings', res.status === 401 || res.status === 404, `HTTP ${res.status} without a login (want 401/404)`);
+    record('recordings', res.status === 401, `HTTP ${res.status} without a login (want 401)`);
   });
 
   await safe('fireflies', async () => {
@@ -200,37 +216,94 @@ function argValue(argv, name) {
   return i >= 0 ? argv[i + 1] : undefined;
 }
 
-export async function main(argv = process.argv.slice(2), env = process.env) {
-  const target = argValue(argv, '--target');
-  if (!target) {
-    console.error('usage: probe-hub.mjs --target https://host [--expect-prod] [--site-domain d] [--admin-token-file f] [--alert-dir d] [--email-to a] [--no-doh] [--json]');
+export function expandHome(path) {
+  const text = String(path || '');
+  return /^~(?=$|[\\/])/.test(text) ? join(homedir(), text.slice(1)) : text;
+}
+
+const USAGE = 'usage: probe-hub.mjs --target https://host [--expect-prod --site-domain d] [--admin-token-file f] [--alert-dir d] [--email-to a] [--no-doh] [--json]';
+
+/**
+ * Exit code: 0 all checks pass, 1 a check failed (alert written and e-mailed), 2 bad arguments.
+ * deps (tests): { resolve(host), get(url, opts), fetchImpl (Resend), now() }.
+ */
+export async function main(argv = process.argv.slice(2), env = process.env, deps = {}) {
+  const target = String(argValue(argv, '--target') || '').replace(/\/+$/, '');
+  let host = '';
+  try {
+    host = /^https?:\/\/[^/]+$/.test(target) ? new URL(target).hostname : '';
+  } catch {
+    host = '';
+  }
+  if (!host) {
+    console.error(USAGE);
     return 2;
   }
-  const tokenFile = argValue(argv, '--admin-token-file');
-  const adminToken = tokenFile ? readFileSync(tokenFile, 'utf8').trim() : String(env.PROBE_ADMIN_TOKEN || '').trim();
+  // PROBE_DOH_ENDPOINTS (comma list) replaces the public resolvers, e.g. for a local test.
+  const dohEndpoints = String(env.PROBE_DOH_ENDPOINTS || '').split(',').map((url) => url.trim()).filter(Boolean);
+  const resolveHost = deps.resolve || ((name) => resolveOverDoh(name, dohEndpoints.length ? { endpoints: dohEndpoints } : {}));
+  const preChecks = [];
+  let report;
   let address = '';
-  const host = new URL(target).hostname;
-  if (!argv.includes('--no-doh')) address = await resolveOverDoh(host);
-  const report = await runProbe(
-    { target, expectProd: argv.includes('--expect-prod'), siteDomain: argValue(argv, '--site-domain'), adminToken },
-    { get: (url, opts) => httpGet(url, { ...opts, address }) }
-  );
+  try {
+    const tokenFile = argValue(argv, '--admin-token-file');
+    let adminToken = String(env.PROBE_ADMIN_TOKEN || '').trim();
+    if (tokenFile) {
+      try {
+        adminToken = readFileSync(expandHome(tokenFile), 'utf8').trim();
+        if (!adminToken) preChecks.push({ id: 'admin-token', ok: false, detail: '--admin-token-file is empty' });
+      } catch (error) {
+        adminToken = '';
+        preChecks.push({ id: 'admin-token', ok: false, detail: `cannot read --admin-token-file (${error?.code || error?.message || error})` });
+      }
+    }
+    if (!argv.includes('--no-doh')) {
+      try {
+        address = await resolveHost(host);
+        preChecks.push({ id: 'dns', ok: true, detail: `${host} → ${address} over DoH` });
+      } catch (error) {
+        // Unresolvable, lapsed domain or DoH blocked: still try the system resolver, and alert.
+        address = '';
+        preChecks.push({ id: 'dns', ok: false, detail: String(error?.message || error) });
+      }
+    }
+    const get = deps.get || ((url, opts) => httpGet(url, { ...opts, address }));
+    report = await runProbe(
+      { target, expectProd: argv.includes('--expect-prod'), siteDomain: argValue(argv, '--site-domain'), adminToken },
+      { get, now: deps.now }
+    );
+    report.checks.unshift(...preChecks);
+  } catch (error) {
+    report = {
+      target,
+      at: new Date(deps.now ? deps.now() : Date.now()).toISOString(),
+      checks: [...preChecks, { id: 'probe', ok: false, detail: `probe crashed: ${error?.message || error}` }],
+    };
+  }
+  report.ok = report.checks.every((check) => check.ok);
   report.resolvedAddress = address || null;
   if (argv.includes('--json')) console.log(JSON.stringify(report, null, 2));
   else for (const check of report.checks) console.log(`${check.ok ? 'ok  ' : 'FAIL'}  ${check.id}  ${check.detail}`);
   if (report.ok) return 0;
-  const file = writeAlert(report, argValue(argv, '--alert-dir') || join(homedir(), '.asoldi-probes', 'alerts'));
-  const mail = await emailAlert(report, { to: argValue(argv, '--email-to'), apiKey: env.RESEND_API_KEY }).catch((error) => ({ sent: false, reason: error?.message }));
-  console.log(`probe-hub: alert written to ${file}${mail.sent ? ', e-mailed' : mail.reason ? ` (no e-mail: ${mail.reason})` : ''}.`);
+  let where = '';
+  try {
+    where = `alert written to ${writeAlert(report, expandHome(argValue(argv, '--alert-dir')) || join(homedir(), '.asoldi-probes', 'alerts'))}`;
+  } catch (error) {
+    where = `could not write the alert file (${error?.code || error?.message || error})`;
+  }
+  const mail = await emailAlert(report, { to: argValue(argv, '--email-to'), apiKey: env.RESEND_API_KEY, fetchImpl: deps.fetchImpl || fetch })
+    .catch((error) => ({ sent: false, reason: error?.message || String(error) }));
+  console.log(`probe-hub: ${where}${mail.sent ? ', e-mailed' : mail.reason ? ` (no e-mail: ${mail.reason})` : ''}.`);
   return 1;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  // exitCode, not process.exit(): exiting while a fetch or socket is still closing crashes libuv on Windows.
   main().then(
-    (code) => process.exit(code),
+    (code) => { process.exitCode = code; },
     (error) => {
       console.error(`probe-hub: ${error?.message || error}`);
-      process.exit(2);
+      process.exitCode = 2;
     }
   );
 }

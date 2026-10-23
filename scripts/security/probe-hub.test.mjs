@@ -1,14 +1,17 @@
 // WS0.32: read-only hub probe. Runs against local fake servers only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import express from 'express';
 import {
   emailAlert,
   forgeToken,
   httpGet,
+  main as probeMain,
   pinnedLookup,
   resolveOverDoh,
   runProbe,
@@ -36,7 +39,11 @@ function healthyHub() {
   const app = express();
   app.get('/api/health', (_req, res) => res.json({ ok: true, uptime: 5, safeMode: false }));
   app.get('/api/hub/sites', (req, res) => res.status(req.headers.authorization === 'Bearer good' ? 200 : 401).json({}));
-  app.get('/api/hub/site-config', (_req, res) => res.status(404).json({ message: 'not found' }));
+  app.get('/api/hub/site-config', (req, res) => (
+    req.query.domain === 'kunde.example'
+      ? res.json({ siteKey: 'x', name: 'Kunde', features: {} })
+      : res.status(404).json({ message: 'Site not found' })
+  ));
   app.get(/^\/myphoner-recordings\/.*/, (_req, res) => res.status(401).send('Unauthorized'));
   app.get('/api/webhooks/fireflies', (_req, res) => res.json({ ok: true, service: 'fireflies', apiKey: true }));
   app.get('/api/admin/system/security', (req, res) => (
@@ -78,6 +85,165 @@ test('a broken hub fails: safe mode in prod, forged token accepted, config leak,
     assert.match(failed.counters, /maker-callback-rejected 45\/h/);
   } finally {
     await close();
+  }
+});
+
+test('weak passes are failures: 404 recordings (gate gone), unknown site domain, prod without a site domain', async () => {
+  const app = express();
+  app.get('/api/health', (_req, res) => res.json({ ok: true, uptime: 5, safeMode: false }));
+  app.get('/api/hub/sites', (_req, res) => res.status(401).json({}));
+  app.get('/api/hub/site-config', (_req, res) => res.status(404).json({ message: 'Site not found' }));
+  app.get(/^\/myphoner-recordings\/.*/, (_req, res) => res.status(404).send('Not found')); // static 404: no staff gate
+  app.get('/api/webhooks/fireflies', (_req, res) => res.json({ ok: true, apiKey: true }));
+  const { base, close } = await serve(app);
+  try {
+    const withDomain = await runProbe({ target: base, siteDomain: 'unknown.example' });
+    const failed = Object.fromEntries(withDomain.checks.filter((c) => !c.ok).map((c) => [c.id, c.detail]));
+    assert.match(failed.recordings, /HTTP 404 without a login \(want 401\)/);
+    assert.match(failed['site-config'], /HTTP 404 for unknown\.example \(want 200/);
+    const prodNoDomain = await runProbe({ target: base, expectProd: true });
+    const siteConfig = prodNoDomain.checks.find((c) => c.id === 'site-config');
+    assert.equal(siteConfig.ok, false);
+    assert.match(siteConfig.detail, /--site-domain is required with --expect-prod/);
+  } finally {
+    await close();
+  }
+});
+
+test('header-less Maker callbacks and a retired-credential burst have their own thresholds', async () => {
+  const app = healthyHub();
+  const counters = {
+    'maker-callback-missing-token': { total: 80, lastHour: 60 },
+    'fireflies-webhook-retired-credential': { total: 40, lastHour: 30 },
+  };
+  const wrapper = express();
+  wrapper.get('/api/admin/system/security', (_req, res) => res.json({ counters }));
+  wrapper.use(app);
+  const { base, close } = await serve(wrapper);
+  try {
+    const report = await runProbe({ target: base, adminToken: 'good' });
+    const check = report.checks.find((c) => c.id === 'counters');
+    assert.equal(check.ok, false);
+    assert.match(check.detail, /maker-callback-missing-token 60\/h/);
+    assert.equal(check.detail.includes('fireflies-webhook-retired-credential'), false, 'normal Fireflies redelivery is not a spike');
+  } finally {
+    await close();
+  }
+});
+
+/** Runs main() with console output captured. */
+async function runMain(argv, env, deps) {
+  const lines = [];
+  const saved = { log: console.log, error: console.error };
+  console.log = (...args) => lines.push(args.join(' '));
+  console.error = (...args) => lines.push(args.join(' '));
+  try {
+    const code = await probeMain(argv, env, deps);
+    return { code, out: lines.join('\n') };
+  } finally {
+    console.log = saved.log;
+    console.error = saved.error;
+  }
+}
+
+test('main: a failed DNS lookup still alerts (file + e-mail) and the HTTP checks still run', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'asoldi-probe-main-'));
+  const { base, close } = await serve(healthyHub());
+  try {
+    const mails = [];
+    const result = await runMain(
+      ['--target', base, '--site-domain', 'kunde.example', '--alert-dir', dir, '--email-to', 'ops@example.com'],
+      { RESEND_API_KEY: 'fake-resend-key' },
+      {
+        resolve: async () => { throw new Error('DoH lookup for hub.example failed: no A record'); },
+        fetchImpl: async (url, init) => { mails.push({ url, body: JSON.parse(init.body) }); return { ok: true, status: 200 }; },
+      }
+    );
+    assert.equal(result.code, 1);
+    const files = readdirSync(dir);
+    assert.equal(files.length, 1);
+    const report = JSON.parse(readFileSync(join(dir, files[0]), 'utf8'));
+    const byId = Object.fromEntries(report.checks.map((c) => [c.id, c]));
+    assert.equal(byId.dns.ok, false);
+    assert.match(byId.dns.detail, /no A record/);
+    assert.equal(byId.health.ok, true, 'HTTP checks ran with the system resolver');
+    assert.equal(mails.length, 1);
+    assert.equal(mails[0].url, 'https://api.resend.com/emails');
+    assert.match(mails[0].body.text, /dns: DoH lookup/);
+  } finally {
+    await close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('main: a missing admin token file is a failed check with an alert, not a crash', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'asoldi-probe-main-'));
+  const { base, close } = await serve(healthyHub());
+  try {
+    const mails = [];
+    const result = await runMain(
+      ['--target', base, '--no-doh', '--site-domain', 'kunde.example', '--admin-token-file', join(dir, 'missing-token'), '--alert-dir', dir, '--email-to', 'ops@example.com'],
+      { RESEND_API_KEY: 'fake-resend-key' },
+      { fetchImpl: async (url, init) => { mails.push(JSON.parse(init.body)); return { ok: true, status: 200 }; } }
+    );
+    assert.equal(result.code, 1);
+    const files = readdirSync(dir).filter((name) => name.endsWith('.json'));
+    assert.equal(files.length, 1);
+    const report = JSON.parse(readFileSync(join(dir, files[0]), 'utf8'));
+    const tokenCheck = report.checks.find((c) => c.id === 'admin-token');
+    assert.equal(tokenCheck.ok, false);
+    assert.match(tokenCheck.detail, /cannot read --admin-token-file \(ENOENT\)/);
+    assert.equal(report.checks.some((c) => c.id === 'counters'), false, 'no token, no counters call');
+    assert.equal(mails.length, 1);
+    assert.match(mails[0].subject, /1 check\(s\) failed/);
+  } finally {
+    await close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('main: all checks pass → exit 0 and no alert; bad arguments → exit 2', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'asoldi-probe-main-'));
+  const { base, close } = await serve(healthyHub());
+  try {
+    const ok = await runMain(['--target', base, '--no-doh', '--expect-prod', '--site-domain', 'kunde.example', '--alert-dir', dir], {}, {});
+    assert.equal(ok.code, 0, ok.out);
+    assert.deepEqual(readdirSync(dir), []);
+    assert.equal((await runMain(['--target', 'not a url'], {}, {})).code, 2);
+    assert.equal((await runMain([], {}, {})).code, 2);
+  } finally {
+    await close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the CLI exits with code 1 and writes an alert when the host does not resolve', { timeout: 60_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'asoldi-probe-cli-'));
+  try {
+    // DoH goes to a closed local port and the target port is closed: nothing leaves this machine.
+    const result = spawnSync(process.execPath, [
+      fileURLToPath(new URL('./probe-hub.mjs', import.meta.url)),
+      '--target', 'http://probe-nxdomain-check.localhost:9', '--alert-dir', dir,
+    ], {
+      encoding: 'utf8',
+      timeout: 55_000,
+      env: {
+        PATH: process.env.PATH,
+        SystemRoot: process.env.SystemRoot || '',
+        HOME: dir,
+        USERPROFILE: dir,
+        PROBE_DOH_ENDPOINTS: 'http://127.0.0.1:9/dns-query',
+      },
+    });
+    assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`);
+    assert.doesNotMatch(result.stderr, /Assertion failed/);
+    const files = readdirSync(dir).filter((name) => name.endsWith('.json'));
+    assert.equal(files.length, 1);
+    const report = JSON.parse(readFileSync(join(dir, files[0]), 'utf8'));
+    assert.equal(report.checks.find((c) => c.id === 'dns').ok, false);
+    assert.equal(report.checks.find((c) => c.id === 'health').ok, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
