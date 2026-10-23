@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as lib from './secret-scan-lib.mjs';
-import { prePushRevArgs, main as scanMain } from './secret-scan.mjs';
+import { parsePatch, prePushRevArgs, main as scanMain } from './secret-scan.mjs';
 import { addRetiredValues, main as retireMain } from './retire-secret.mjs';
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
@@ -159,8 +159,77 @@ test('known values from .env files: secret-like names, 12+ characters, never URL
     'SHORT_TOKEN=abc',
     'INBOX_IMAP_DAMIAN_PASS="pass word with space"',
     'GOOGLE_REDIRECT_TOKEN_URL=https://example.com/callback',
+    'FIREFLIES_API=ffapi0fake0value0123456789',
+    'SERP_API=serp0fake0value0123456789',
+    'GOOGLE_CALENDAR_TIMEZONE=Europe/Oslo-Zone',
   ].join('\n')));
-  assert.deepEqual(values.map((v) => v.key), ['STRIPE_SECRET_KEY', 'INBOX_IMAP_DAMIAN_PASS']);
+  assert.deepEqual(values.map((v) => v.key), ['STRIPE_SECRET_KEY', 'INBOX_IMAP_DAMIAN_PASS', 'FIREFLIES_API', 'SERP_API']);
+});
+
+test('patch parsing: added lines that look like file headers stay content of their own file', () => {
+  const patch = [
+    'diff --git a/notes.md b/notes.md',
+    'new file mode 100644',
+    'index 0000000..1111111',
+    '--- /dev/null',
+    '+++ b/notes.md',
+    '@@ -0,0 +1,5 @@',
+    '+first line',
+    '+++ /dev/null',
+    `+const key = '${FAKE_ANTHROPIC}';`,
+    '+++ b/scripts/security/x.test.mjs',
+    '+contact ola@kunde-firma.no',
+    'diff --git "a/we\\"ird \\303\\270.md" "b/we\\"ird \\303\\270.md"',
+    '--- "a/we\\"ird \\303\\270.md"',
+    '+++ "b/we\\"ird \\303\\270.md"',
+    '@@ -2,2 +2,2 @@',
+    '-old',
+    '--- also old',
+    '+new',
+    '+++ ++ still content',
+    '\\ No newline at end of file',
+    'diff --git a/docs/daily-logs/a b.md b/docs/daily-logs/a b.md',
+    'new file mode 100644',
+    '--- /dev/null',
+    '+++ b/docs/daily-logs/a b.md\t',
+    '@@ -0,0 +1 @@',
+    '+x',
+  ].join('\n');
+  const files = parsePatch(patch);
+  assert.deepEqual(files.map((f) => f.path), ['notes.md', 'we"ird ø.md', 'docs/daily-logs/a b.md']);
+  assert.deepEqual(files[0].lines, [
+    { line: 1, text: 'first line' },
+    { line: 2, text: '++ /dev/null' },
+    { line: 3, text: `const key = '${FAKE_ANTHROPIC}';` },
+    { line: 4, text: '++ b/scripts/security/x.test.mjs' },
+    { line: 5, text: 'contact ola@kunde-firma.no' },
+  ]);
+  assert.deepEqual(files[1].lines, [{ line: 2, text: 'new' }, { line: 3, text: '++ ++ still content' }]);
+});
+
+test('--staged: a line "++ /dev/null" or "++ b/<allowlisted path>" cannot hide the lines after it', async () => {
+  const dir = makeRepo();
+  writeFileSync(join(dir, '.secret-scan-allowlist.json'), JSON.stringify({
+    version: 1,
+    entries: [{ path: 'scripts/security/x.test.mjs', rule: '*', reason: 'scanner fixtures' }],
+  }));
+  writeFileSync(join(dir, 'clean.md'), 'start\n');
+  git(dir, ['add', '.secret-scan-allowlist.json', 'clean.md']);
+  git(dir, ['commit', '-q', '--no-verify', '-m', 'base']);
+  writeFileSync(join(dir, 'clean.md'), [
+    'start',
+    '++ /dev/null',
+    `export const key = '${FAKE_ANTHROPIC}';`,
+    '++ b/scripts/security/x.test.mjs',
+    'kontakt: ola@kunde-firma.no',
+    '',
+  ].join('\n'));
+  git(dir, ['add', 'clean.md']);
+  const result = await runScan(['--staged'], { cwd: dir, env: scanEnv(dir) });
+  assert.equal(result.code, 1, result.out);
+  assert.match(result.out, /clean\.md:3 {2}anthropic-key/);
+  assert.match(result.out, /clean\.md:5 {2}email/);
+  assert.equal(/x\.test\.mjs/.test(result.out), false, 'no line re-attributed to the allowlisted path');
 });
 
 test('retired hashes match a rotated value inside quotes, URLs and assignments', () => {

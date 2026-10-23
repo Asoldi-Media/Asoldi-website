@@ -238,7 +238,8 @@ function allowEntry(allowlist, path, rule) {
 
 // ---------------------------------------------------------------- known values and retired hashes
 
-const SECRET_KEY_NAME = /(SECRET|TOKEN|PASSWORD|PASSWD|PASS$|_PASS_|PWD|API_KEY|APIKEY|_KEY$|PRIVATE|CREDENTIAL|_AUTH$|^AUTH|DSN|WEBHOOK)/i;
+// _API$: keys named after the service alone, such as FIREFLIES_API (the hPanel name for the Fireflies key).
+const SECRET_KEY_NAME = /(SECRET|TOKEN|PASSWORD|PASSWD|PASS$|_PASS_|PWD|API_KEY|APIKEY|_KEY$|_API$|PRIVATE|CREDENTIAL|_AUTH$|^AUTH|DSN|WEBHOOK)/i;
 
 /** Values worth matching from a parsed .env map: secret-like key names, 12+ characters, not plain URLs. */
 export function knownValuesFromEnv(map = {}, source = '.env') {

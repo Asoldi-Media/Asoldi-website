@@ -136,49 +136,111 @@ export function loadAllowlist(root) {
  * Parses `git diff`/`git log -p` output with -U0 into { path → [{line,text}] } per commit,
  * plus the list of paths that were added or changed.
  */
+const C_ESCAPES = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, '\\': 92 };
+
+/** Git quotes paths with special characters C-style ("b/a\"b", octal bytes for UTF-8). */
+export function unquoteGitPath(value) {
+  const text = String(value || '');
+  if (!(text.length >= 2 && text.startsWith('"') && text.endsWith('"'))) return text;
+  const bytes = [];
+  const body = text.slice(1, -1);
+  for (let i = 0; i < body.length; i += 1) {
+    const ch = body[i];
+    if (ch !== '\\') {
+      bytes.push(...Buffer.from(ch, 'utf8'));
+      continue;
+    }
+    const next = body[i + 1];
+    if (/[0-7]/.test(next || '')) {
+      const octal = body.slice(i + 1, i + 4).match(/^[0-7]{1,3}/)[0];
+      bytes.push(parseInt(octal, 8));
+      i += octal.length;
+    } else {
+      bytes.push(C_ESCAPES[next] ?? next.charCodeAt(0));
+      i += 1;
+    }
+  }
+  return Buffer.from(bytes).toString('utf8');
+}
+
+const HUNK_HEADER = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
+
+/**
+ * '--- '/'+++ ' are file headers only between 'diff --git' and the first '@@' of that file.
+ * Inside a hunk exactly the line counts from the '@@' header are consumed, so an added line
+ * whose text starts with '++ ' is content and cannot end or re-attribute the file.
+ */
 export function parsePatch(text) {
   const files = [];
   let commit = '';
   let current = null;
+  let state = 'none'; // 'header' | 'hunk' | 'between' (after a hunk, before the next '@@' or file)
+  let oldLeft = 0;
+  let newLeft = 0;
   let lineNo = 0;
   for (const raw of String(text).split('\n')) {
     const lineText = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
+    if (state === 'hunk') {
+      if (oldLeft > 0 || newLeft > 0) {
+        const marker = lineText[0];
+        if (marker === '+' && newLeft > 0) {
+          if (current) current.lines.push({ line: lineNo, text: lineText.slice(1) });
+          lineNo += 1;
+          newLeft -= 1;
+          continue;
+        }
+        if (marker === '-' && oldLeft > 0) {
+          oldLeft -= 1;
+          continue;
+        }
+        if (marker === ' ' && oldLeft > 0 && newLeft > 0) {
+          lineNo += 1;
+          oldLeft -= 1;
+          newLeft -= 1;
+          continue;
+        }
+        if (marker === '\\') continue; // "\ No newline at end of file"
+      } else if (lineText.startsWith('\\')) {
+        continue;
+      }
+      state = 'between';
+    }
     if (lineText.startsWith('\u0001commit ')) {
       commit = lineText.slice(8).trim();
       current = null;
+      state = 'none';
       continue;
     }
     if (lineText.startsWith('diff --git ')) {
       current = null;
+      state = 'header';
       continue;
     }
-    if (lineText.startsWith('+++ ')) {
-      const target = lineText.slice(4);
-      if (target === '/dev/null') {
-        current = null;
-      } else {
-        const path = target.startsWith('b/') ? target.slice(2) : target;
-        current = { commit, path, lines: [] };
-        files.push(current);
+    if (state === 'header') {
+      if (lineText.startsWith('+++ ')) {
+        // Git ends the header with a tab when the path contains a space.
+        const target = unquoteGitPath(lineText.slice(4).replace(/\t$/, ''));
+        if (target === '/dev/null') {
+          current = null;
+        } else {
+          current = { commit, path: target.startsWith('b/') ? target.slice(2) : target, lines: [] };
+          files.push(current);
+        }
+        continue;
       }
-      continue;
+      if (lineText.startsWith('Binary files ')) {
+        const m = lineText.match(/ and (?:"b\/(.+)"|b\/(.+)) differ$/);
+        if (m) files.push({ commit, path: m[1] !== undefined ? unquoteGitPath(`"${m[1]}"`) : m[2], lines: [], binary: true });
+        continue;
+      }
     }
-    if (lineText.startsWith('Binary files ')) {
-      const m = lineText.match(/ and b\/(.+) differ$/);
-      if (m) files.push({ commit, path: m[1], lines: [], binary: true });
-      continue;
-    }
-    if (lineText.startsWith('@@')) {
-      const m = lineText.match(/\+(\d+)(?:,\d+)?/);
-      lineNo = m ? Number(m[1]) : 0;
-      continue;
-    }
-    if (!current) continue;
-    if (lineText.startsWith('+')) {
-      current.lines.push({ line: lineNo, text: lineText.slice(1) });
-      lineNo += 1;
-    } else if (lineText.startsWith(' ')) {
-      lineNo += 1;
+    if ((state === 'header' || state === 'between') && lineText.startsWith('@@')) {
+      const m = lineText.match(HUNK_HEADER);
+      if (!m) continue;
+      oldLeft = m[1] === undefined ? 1 : Number(m[1]);
+      lineNo = Number(m[2]);
+      newLeft = m[3] === undefined ? 1 : Number(m[3]);
+      state = 'hunk';
     }
   }
   return files;
