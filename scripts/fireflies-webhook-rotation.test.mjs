@@ -252,3 +252,63 @@ test('admin routes: status shows sources but no values; reveal and rotate are ad
     assert.equal(revealOff.tokenUrl, null);
   });
 });
+
+test('a webhook verified by another process with its cached old secret never undoes a rotation', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'asoldi-ff-stale-'));
+  try {
+    const before = secrets.ensureFirefliesWebhookSecrets({ dataDir: dir });
+    // Process A: warms its 1-second cache, waits for "go", then verifies a webhook with the old secret.
+    const script = `
+      const ff = await import(${JSON.stringify(pathToFileURL(join(repoRoot, 'lib', 'fireflies-webhook.js')).href)});
+      ff.readFirefliesWebhookConfig({});
+      process.stdout.write('ready\\n');
+      process.stdin.once('data', () => {
+        const verdict = ff.authorizeFirefliesWebhook({ headers: { 'x-hub-signature': process.env.SIG }, query: {}, rawBody: process.env.BODY });
+        process.stdout.write(JSON.stringify(verdict));
+        process.exit(0);
+      });`;
+    const child = spawn(process.execPath, ['--input-type=module', '-e', script], {
+      env: { ...process.env, APP_DATA_DIR: dir, SIG: sign(before.secret, BODY), BODY },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    let out = '';
+    let err = '';
+    child.stderr.on('data', (chunk) => { err += chunk; });
+    const done = new Promise((resolve, reject) => {
+      child.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`exit ${code}: ${err}`))));
+    });
+    await new Promise((resolve) => {
+      child.stdout.on('data', (chunk) => {
+        out += chunk;
+        if (out.startsWith('ready\n')) resolve();
+      });
+    });
+    // Process B (this one) rotates, then A verifies within its cache window.
+    const rotated = secrets.rotateFirefliesWebhookSecrets({ dataDir: dir, by: 'test' });
+    child.stdin.write('go\n');
+    await done;
+    const onDisk = JSON.parse(readFileSync(join(dir, 'secrets', 'webhooks.json'), 'utf8')).fireflies;
+    assert.equal(onDisk.secret, rotated.secret, 'the rotation survives');
+    assert.equal(onDisk.token, rotated.token);
+    assert.equal(onDisk.lastVerified, null, 'a stale credential is not recorded as verified');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('lastVerified is recorded only while the verifying credential is still stored', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'asoldi-ff-verified-'));
+  try {
+    const row = secrets.ensureFirefliesWebhookSecrets({ dataDir: dir });
+    secrets.recordFirefliesWebhookVerified('data-signature', { dataDir: dir, credential: 'not-the-stored-secret' });
+    assert.equal(secrets.firefliesWebhookSecretStatus({ dataDir: dir }).lastVerified, null);
+    secrets.recordFirefliesWebhookVerified('data-token', { dataDir: dir, credential: row.token });
+    assert.equal(secrets.firefliesWebhookSecretStatus({ dataDir: dir }).lastVerified.via, 'data-token');
+    // Concurrent toggles and rotations go through one lock: the toggle is not lost.
+    secrets.setFirefliesQueryTokenAccepted(false, { dataDir: dir });
+    const rotated = secrets.rotateFirefliesWebhookSecrets({ dataDir: dir });
+    assert.equal(rotated.acceptQueryToken, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

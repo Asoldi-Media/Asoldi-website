@@ -1,13 +1,20 @@
 /**
  * Small JSON files on the data disk that are read on hot paths (token checks,
- * webhook auth): an mtime-checked cache, atomic replace on write, and an
- * exclusive create so two booting processes cannot write two different values.
+ * webhook auth): an mtime-checked cache, atomic replace on write, an exclusive
+ * create so two booting processes cannot write two different values, and a
+ * locked read-modify-write so concurrent writers in other processes are not lost.
  */
 import { randomBytes } from 'crypto';
-import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'fs';
+import { closeSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from 'fs';
 import { dirname } from 'path';
 
 const cache = new Map();
+
+// Synchronous short sleep for lock and rename retries (these paths are synchronous by design).
+const sleeper = new Int32Array(new SharedArrayBuffer(4));
+function pause(ms) {
+  Atomics.wait(sleeper, 0, 0, ms);
+}
 
 function parse(path) {
   if (!existsSync(path)) return null;
@@ -65,12 +72,31 @@ function serialize(value) {
   return `${JSON.stringify(value, null, 2)}\n`;
 }
 
+const RENAME_RETRY_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
+
+/**
+ * Windows refuses a rename onto a file that another process is replacing or holds open
+ * without delete sharing (EPERM/EACCES/EBUSY) for a few milliseconds; retry for up to ~1 s.
+ */
+function renameWithRetry(from, to) {
+  const started = Date.now();
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      renameSync(from, to);
+      return;
+    } catch (error) {
+      if (!RENAME_RETRY_CODES.has(error?.code) || Date.now() - started > 1000) throw error;
+      pause(Math.min(5 * (attempt + 1), 50));
+    }
+  }
+}
+
 export function writeJsonAtomic(path, value, { mode = 0o600, dirMode = 0o700 } = {}) {
   mkdirSync(dirname(path), { recursive: true, mode: dirMode });
   const tmp = tmpPathFor(path);
   writeFileSync(tmp, serialize(value), { mode });
   try {
-    renameSync(tmp, path);
+    renameWithRetry(tmp, path);
   } catch (error) {
     try { unlinkSync(tmp); } catch { /* ignore */ }
     throw error;
@@ -99,6 +125,69 @@ export function createJsonOnce(path, value, { mode = 0o600, dirMode = 0o700 } = 
     }
   } finally {
     try { unlinkSync(tmp); } catch { /* already gone */ }
+  }
+}
+
+/** Fresh parse that bypasses the cache (for read-modify-write); the cache is refreshed too. */
+export function readJsonFresh(path) {
+  if (!existsSync(path)) {
+    cache.set(path, { mtimeMs: -1, value: null, checkedAt: Date.now() });
+    return null;
+  }
+  return remember(path, parse(path));
+}
+
+/**
+ * Exclusive lock file next to `path` ('wx' create). Writers hold it for a few milliseconds;
+ * a lock older than `staleMs` belongs to a crashed process and is broken.
+ */
+function acquireLock(path, { timeoutMs = 5000, staleMs = 2000 } = {}) {
+  const lockPath = `${path}.lock`;
+  const started = Date.now();
+  for (;;) {
+    try {
+      const fd = openSync(lockPath, 'wx', 0o600);
+      try {
+        writeSync(fd, `${process.pid} ${new Date().toISOString()}\n`);
+      } finally {
+        closeSync(fd);
+      }
+      return () => {
+        try { unlinkSync(lockPath); } catch { /* already broken as stale */ }
+      };
+    } catch (error) {
+      // Windows reports EPERM while another process is deleting the lock file.
+      if (error?.code !== 'EEXIST' && error?.code !== 'EPERM') throw error;
+    }
+    let ageMs = 0;
+    try {
+      ageMs = Date.now() - statSync(lockPath).mtimeMs;
+    } catch {
+      continue; // released between our attempt and the stat
+    }
+    if (ageMs > staleMs || Date.now() - started > timeoutMs) {
+      try { unlinkSync(lockPath); } catch { /* another waiter broke it first */ }
+      continue;
+    }
+    pause(5 + Math.floor(Math.random() * 10));
+  }
+}
+
+/**
+ * Read-modify-write under a lock, so writers in other processes are never lost:
+ * `mutate(current)` gets a fresh parse (null when missing) and returns the next object,
+ * or undefined to leave the file as it is. Returns what the file holds afterwards.
+ */
+export function updateJsonLocked(path, mutate, { mode = 0o600, dirMode = 0o700 } = {}) {
+  mkdirSync(dirname(path), { recursive: true, mode: dirMode });
+  const release = acquireLock(path);
+  try {
+    const current = readJsonFresh(path);
+    const next = mutate(current);
+    if (next === undefined) return current;
+    return writeJsonAtomic(path, next, { mode, dirMode });
+  } finally {
+    release();
   }
 }
 
