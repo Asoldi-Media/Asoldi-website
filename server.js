@@ -227,6 +227,7 @@ import { isDeepseekConfigured } from './lib/deepseek.js';
 import { clientIntentSourceHash, fillOfferFromTranscript, meetingContextIsTooThin, reflectContractFromEmail, summarizeClientIntent } from './lib/offer-ai.js';
 import { clientOwnedMeetLinks, emptyFirefliesLiveJoinStamp, firefliesJoinedCurrentMeet, firefliesMeetLinksDiffer, firefliesNeedsFreshMeetOnReschedule, matchMeetingToClients, normalizeFirefliesMeetLink, planFirefliesMeetLinkBackfill, recordingMatchesSalesMeeting, shouldDropLiveJoinStub } from './lib/fireflies-client-match.js';
 import { describeFirefliesMedia, firefliesMediaFilePath, persistFirefliesMedia } from './lib/fireflies-media.js';
+import { runFirefliesPullFollowUp } from './lib/fireflies-pull-followup.js';
 import { CUSTOM_TIER_ID, WEBSITE_TIERS, formatKr, resolveTier, tierById, toClientWebsitePlan } from './lib/website-tiers.js';
 import { buildSalesSender, normalizeAsoldiFromEmail } from './lib/sales-sender.js';
 import {
@@ -16160,6 +16161,8 @@ function scheduleFirefliesTranscriptIngest({ force = false } = {}) {
       await hydrateRecentStoredTranscripts({ max: 8 });
       ensureFirefliesMeetLinkBackfill({ force: true });
       await hydratePendingClientTranscripts({ max: 6 });
+      // Webhook-only steps (notify e-mail, media copy) for meetings the pull ingest brought in.
+      await runFirefliesPullFollowUp({ notify: (payload) => notifyFirefliesRecording(payload, readFirefliesWebhookConfig(), firefliesClientDeps()), persistMedia: persistFirefliesMediaInBackground });
       await fillPendingContractLetters();
     } catch (error) {
       console.warn(`[fireflies] transcript ingest ${sanitizeText(error?.message) || error}`);

@@ -184,7 +184,7 @@ export function SecurityCard() {
                   </p>
                   <p className="text-sm text-gray-300">
                     <Dot ok={ff.pullIngest} />
-                    Pull ingest (every 60 s): {ff.pullIngest ? `on, API key from ${ff.apiKeySource}` : 'off: set FIREFLIES_API_KEY or FIREFLIES_API'}. Transcripts arrive this way even before the new secret is pasted into Fireflies.
+                    Pull ingest (every 60 s): {ff.pullIngest ? `on, API key from ${ff.apiKeySource}` : 'off: set FIREFLIES_API_KEY or FIREFLIES_API'}. Transcripts, the recording e-mail and the media copy all work this way, also before the new secret is pasted into Fireflies.
                   </p>
                   {(ff.retiredEnvPresent.secret || ff.retiredEnvPresent.token) && (
                     <p className="text-xs text-gray-500">
