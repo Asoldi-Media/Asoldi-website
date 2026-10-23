@@ -213,6 +213,16 @@ test('local hub boot: forged and stale tokens, logout everywhere, Fireflies rota
     assert.equal(callback.status, 401);
     const counters = (await (await fetch(`${base}/api/admin/system/security`, { headers: admin() })).json()).counters;
     assert.equal(counters['maker-callback-rejected'].total, 1);
+
+    // 8. The read-only probe (WS0.32) passes against the real hub; only the Fireflies API key is
+    //    missing here because the boot env has none on purpose (no calls to Fireflies).
+    const { runProbe } = await import('./security/probe-hub.mjs');
+    const report = await runProbe({ target: base, adminToken, siteDomain: 'probe.example' });
+    const byId = Object.fromEntries(report.checks.map((check) => [check.id, check]));
+    for (const id of ['health', 'forged-token:23', 'forged-token:9', 'site-config', 'recordings', 'counters']) {
+      assert.equal(byId[id].ok, true, `${id}: ${byId[id].detail}`);
+    }
+    assert.equal(byId.fireflies.ok, false);
   } catch (error) {
     console.error(logs.split(/\r?\n/).slice(-40).join('\n'));
     throw error;

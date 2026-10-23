@@ -91,6 +91,25 @@ node scripts/security/retire-secret.mjs --label "what it was" --stdin    # value
 node scripts/security/retire-secret.mjs --label "…" --env-file <path> --key NAME
 ```
 
+## Read-only probe
+
+`scripts/security/probe-hub.mjs` checks a running hub with GET requests only: health (and
+`safeMode` off with `--expect-prod`), a token signed with an old public default secret gets 401,
+`/api/hub/site-config?domain=` holds no admin fields, recordings need a login, the Fireflies API
+key is present, and (with an admin token) no spike in rejected Maker callbacks, leaked-credential
+webhook attempts or throttled logins. The host is resolved over DNS-over-HTTPS and the
+connection pinned to that address, so a filtering resolver cannot hide it.
+
+On failure it writes `~/.asoldi-probes/alerts/<time>-<host>.json`, e-mails `--email-to` through
+Resend when `RESEND_API_KEY` is set, and exits 1.
+
+```bash
+node scripts/security/probe-hub.mjs --target https://asoldi.com --expect-prod   --site-domain <a client domain> --admin-token-file ~/.asoldi-secrets/probe-admin-token --email-to <ops address>
+```
+
+Run it from the operator PC every 15 minutes (Task Scheduler or cron), for example:
+`schtasks /Create /SC MINUTE /MO 15 /TN "Asoldi probe-hub" /TR "node <repo>scriptssecurityprobe-hub.mjs --target https://asoldi.com --expect-prod"`.
+
 ## Client data that is not code
 
 Lists with client contact data load from the data disk, for example
