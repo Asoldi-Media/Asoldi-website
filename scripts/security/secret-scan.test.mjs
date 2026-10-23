@@ -10,8 +10,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as lib from './secret-scan-lib.mjs';
-import { parsePatch, prePushRevArgs, main as scanMain } from './secret-scan.mjs';
+import { messageLinesForScan, parsePatch, prePushRevArgs, main as scanMain } from './secret-scan.mjs';
 import { addRetiredValues, main as retireMain } from './retire-secret.mjs';
+import { HOOKS } from './install-git-hooks.mjs';
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 const FAKE_ANTHROPIC = 'sk-ant-api03-FAKEfakeFAKE1234567890abcdefTEST';
@@ -132,7 +133,7 @@ test('client personal data: e-mail, +47 phone, fødselsnummer, card number', () 
   const text = [
     'kontakt: ola.nordmann@kunde-firma.no',
     'ok: post@asoldi.com, test@example.com, bot@users.noreply.github.com, logo@2x.png',
-    'tlf +47 912 34 567 og +47 48 33 91 91 og +47 00 00 00 00',
+    `tlf +47 ${['958', '61', '302'].join(' ')} og +47 48 33 91 91 og +47 00 00 00 00 og +47 412 34 567`,
     `fnr ${id} og ugyldig 15079012345`,
     `kort ${card.replace(/(\d{4})(?=\d)/g, '$1 ')} og test 4242 4242 4242 4242 og cid=12345678901234567890`,
     'ms 1700000000000',
@@ -345,6 +346,183 @@ test('retire-secret stores only salted hashes and never prints the value', () =>
   assert.match(printed.join('\n'), /skipped \(already-present\)/);
 });
 
+// ------------------------------------------------------------------------- long lines, renames, merges, messages
+
+test('lines of any length are scanned, and a long dotted run does not stall the scan', () => {
+  const filler = 'x'.repeat(105_000);
+  const line = `{"a":"${filler}","key":"${FAKE_ANTHROPIC}","mail":"ola@kunde-firma.no","b":"${filler}"}`;
+  assert.ok(line.length > 200_000);
+  const findings = lib.scanLines('dump.json', [{ line: 1, text: line }]);
+  assert.deepEqual(findings.map((f) => f.rule).sort(), ['anthropic-key', 'email']);
+
+  const started = Date.now();
+  const slow = [`${'a.'.repeat(150_000)}@x`, `${'a.'.repeat(150_000)}://`, 'a@b.'.repeat(250_000), 'post@example.com '.repeat(60_000)];
+  for (const text of slow) assert.deepEqual(lib.scanLines('x.txt', [{ line: 1, text }]), []);
+  assert.ok(Date.now() - started < 10_000, `pathological lines took ${Date.now() - started} ms`);
+
+  // Built at run time so this source line holds no URL credential itself.
+  const credentials = ['admin', 'Zq7mW2pLx9'].join(':');
+  const many = `${'filler '.repeat(40_000)}user ola@kunde-firma.no and https://${credentials}@db.example.com/x`;
+  assert.deepEqual(lib.scanLines('x.txt', [{ line: 1, text: many }]).map((f) => f.rule).sort(), ['email', 'url-credentials']);
+});
+
+test('--staged: a single-line dump over 200k characters with a key and an e-mail is refused', async () => {
+  const dir = makeRepo();
+  const filler = 'y'.repeat(110_000);
+  writeFileSync(join(dir, 'bundle.json'), `{"a":"${filler}","k":"${FAKE_ANTHROPIC}","e":"ola@kunde-firma.no","b":"${filler}"}`);
+  git(dir, ['add', 'bundle.json']);
+  const result = await runScan(['--staged'], { cwd: dir, env: scanEnv(dir) });
+  assert.equal(result.code, 1, result.out);
+  assert.match(result.out, /bundle\.json:1 {2}anthropic-key/);
+  assert.match(result.out, /bundle\.json:1 {2}email/);
+});
+
+test('client phone numbers in local format: grouped, or unbroken when quoted or on a phone line', () => {
+  // Real-looking numbers are built at run time, so this file holds none.
+  const n = (...parts) => parts.join(' ');
+  const plain = (...parts) => parts.join('');
+  const text = [
+    `Kontakt: ${n('958', '61', '302')}`,
+    `ring ${n('93', '41', '27', '85')} i morgen`,
+    `{"phone": "${plain('4732', '6190')}"}`,
+    `mobil: ${plain('9803', '1275')}`,
+    `tlf:${n('9312', '4086')}`,
+    `id ${plain('9358', '1720')} og ordre ${plain('4719', '3058')}`,
+    `org ${plain('9358', '17206')}, dato 2026-10-23, ms 1700000000000, v4.${plain('9358', '1720')}`,
+    'kort 4000 1234 5678 9010',
+    'Asoldi 48 33 91 91',
+    `konto ${plain('9358', '.', '17', '.', '20694')}`,
+    'fixtures: 412 34 567, "99887766", tlf 90000000, ring 98 76 54 32',
+  ].join('\n');
+  const findings = lib.scanLines('docs/x.md', lib.splitLines(text), { allowlist: lib.normalizeAllowlist({ phones: ['+47 48 33 91 91'] }) });
+  assert.deepEqual(findings.map((f) => `${f.line}:${f.rule}`), ['1:phone', '2:phone', '3:phone', '4:phone', '5:phone']);
+  assert.equal(lib.phoneLooksFake('99887766'), true);
+  assert.equal(lib.phoneLooksFake(plain('9358', '1720')), false);
+});
+
+test('commit messages: the e-mail of a "-by:" trailer is a git identity, the rest of the line is still scanned', () => {
+  const lines = lib.splitLines(['Subject', '', 'Co-authored-by: Someone <someone@kunde-firma.no>', `Reviewed-by: ${FAKE_ANTHROPIC} <a@kunde-firma.no>`, 'mail ola@kunde-firma.no'].join('\n'));
+  const findings = lib.scanLines('', messageLinesForScan(lines));
+  assert.deepEqual(findings.map((f) => `${f.line}:${f.rule}`), ['4:anthropic-key', '5:email']);
+});
+
+test('combined (merge) hunks: only lines new to every parent are scanned', () => {
+  const patch = [
+    '\u0001commit 1111111111111111111111111111111111111111',
+    'Merge branch b',
+    '',
+    `key ${FAKE_ANTHROPIC}`,
+    '\u0001endmsg',
+    '',
+    'diff --cc config.js',
+    'index 1111111,2222222..3333333',
+    '--- a/config.js',
+    '+++ b/config.js',
+    '@@@ -1,2 -1,2 +1,3 @@@',
+    '- from parent one',
+    ' -from parent two',
+    '++resolved line',
+    '+ kept from parent two',
+    ' +kept from parent one',
+  ].join('\n');
+  const files = parsePatch(patch);
+  const message = files.find((f) => f.message);
+  assert.deepEqual(message.lines.map((l) => l.text), ['Merge branch b', '', `key ${FAKE_ANTHROPIC}`]);
+  const file = files.find((f) => !f.message);
+  assert.equal(file.path, 'config.js');
+  assert.deepEqual(file.lines, [{ line: 1, text: 'resolved line' }]);
+});
+
+test('--staged: a rename into a blocked path is caught, also with diff.noprefix / mnemonicPrefix set', async () => {
+  const dir = makeRepo();
+  writeFileSync(join(dir, 'notes.txt'), 'plain\n');
+  git(dir, ['add', 'notes.txt']);
+  git(dir, ['commit', '-q', '--no-verify', '-m', 'base']);
+  mkdirSync(join(dir, 'secrets'));
+  git(dir, ['mv', 'notes.txt', 'secrets/users.json']);
+  const renamed = await runScan(['--staged'], { cwd: dir, env: scanEnv(dir) });
+  assert.equal(renamed.code, 1, renamed.out);
+  assert.match(renamed.out, /secrets\/users\.json {2}path:secrets-dir/);
+
+  git(dir, ['config', 'diff.noprefix', 'true']);
+  git(dir, ['config', 'diff.mnemonicPrefix', 'true']);
+  git(dir, ['config', 'diff.renames', 'copies']);
+  const configured = await runScan(['--staged'], { cwd: dir, env: scanEnv(dir) });
+  assert.equal(configured.code, 1, configured.out);
+  assert.match(configured.out, /secrets\/users\.json {2}path:secrets-dir/);
+
+  git(dir, ['reset', '-q', '--hard']);
+  mkdirSync(join(dir, 'docs', 'daily-logs'), { recursive: true });
+  writeFileSync(join(dir, 'docs', 'daily-logs', 'a.md'), 'x\n');
+  git(dir, ['add', '-f', 'docs/daily-logs/a.md']);
+  const prefixed = await runScan(['--staged'], { cwd: dir, env: scanEnv(dir) });
+  assert.equal(prefixed.code, 1, prefixed.out);
+  assert.match(prefixed.out, /docs\/daily-logs\/a\.md {2}path:daily-log/);
+});
+
+test('--range and --pre-push scan merge resolutions, evil merges and commit messages', async () => {
+  const dir = makeRepo();
+  writeFileSync(join(dir, 'config.js'), 'export const value = 1;\n');
+  git(dir, ['add', 'config.js']);
+  git(dir, ['commit', '-q', '--no-verify', '-m', 'base']);
+  const base = git(dir, ['rev-parse', 'HEAD']).trim();
+  git(dir, ['checkout', '-q', '-b', 'side']);
+  writeFileSync(join(dir, 'config.js'), 'export const value = 2;\n');
+  git(dir, ['commit', '-q', '--no-verify', '-am', 'side change']);
+  git(dir, ['checkout', '-q', 'main']);
+  writeFileSync(join(dir, 'config.js'), 'export const value = 3;\n');
+  git(dir, ['commit', '-q', '--no-verify', '-am', 'main change']);
+  const merge = spawnSync('git', ['merge', '-q', '--no-edit', 'side'], { cwd: dir, encoding: 'utf8' });
+  assert.notEqual(merge.status, 0, 'the merge must conflict');
+  writeFileSync(join(dir, 'config.js'), `export const value = '${FAKE_ANTHROPIC}'; // ola@kunde-firma.no\n`);
+  git(dir, ['add', 'config.js']);
+  git(dir, ['commit', '-q', '--no-verify', '--no-edit']);
+  const mergeSha = git(dir, ['rev-parse', 'HEAD']).trim();
+
+  const range = await runScan(['--range', `${base}..HEAD`], { cwd: dir, env: scanEnv(dir) });
+  assert.equal(range.code, 1, range.out);
+  assert.match(range.out, new RegExp(`${mergeSha.slice(0, 10)}:config\\.js:1 {2}anthropic-key`));
+  assert.match(range.out, new RegExp(`${mergeSha.slice(0, 10)}:config\\.js:1 {2}email`));
+
+  // A merge without a conflict that adds a new file (git commit --amend on a merge).
+  writeFileSync(join(dir, 'config.js'), 'export const value = 4;\n');
+  git(dir, ['commit', '-q', '--no-verify', '-am', 'clean again']);
+  git(dir, ['checkout', '-q', '-b', 'other']);
+  writeFileSync(join(dir, 'other.js'), 'export const other = 1;\n');
+  git(dir, ['add', 'other.js']);
+  git(dir, ['commit', '-q', '--no-verify', '-m', 'other']);
+  git(dir, ['checkout', '-q', 'main']);
+  const cleanHead = git(dir, ['rev-parse', 'HEAD']).trim();
+  git(dir, ['merge', '-q', '--no-ff', '--no-edit', '--no-verify', 'other']);
+  writeFileSync(join(dir, 'evil.js'), 'contact: ola@kunde-firma.no\n');
+  git(dir, ['add', 'evil.js']);
+  git(dir, ['commit', '-q', '--no-verify', '--amend', '--no-edit']);
+  const evil = await runScan(['--range', `${cleanHead}..HEAD`], { cwd: dir, env: scanEnv(dir) });
+  assert.equal(evil.code, 1, evil.out);
+  assert.match(evil.out, /:evil\.js:1 {2}email/);
+
+  // Commit messages, and a pre-push whose remote sha this clone has never seen.
+  git(dir, ['commit', '-q', '--no-verify', '--allow-empty', '-m', `chore\n\nsee ${FAKE_ANTHROPIC}`]);
+  const head = git(dir, ['rev-parse', 'HEAD']).trim();
+  const unknownRemote = 'f'.repeat(40);
+  assert.deepEqual(prePushRevArgs(`refs/heads/main ${head} refs/heads/main ${unknownRemote}\n`, { hasCommit: () => false }), [[head, '--not', '--remotes']]);
+  const pushed = await runScan(['--pre-push'], { cwd: dir, env: scanEnv(dir), stdinText: `refs/heads/main ${head} refs/heads/main ${unknownRemote}\n` });
+  assert.equal(pushed.code, 1, pushed.out);
+  assert.match(pushed.out, new RegExp(`${head.slice(0, 10)}:commit-message:3 {2}anthropic-key`));
+  assert.equal(pushed.out.includes(FAKE_ANTHROPIC), false);
+});
+
+test('--commit-msg skips git comment lines and everything below the scissors line', async () => {
+  const dir = makeRepo();
+  const file = join(dir, 'MSG');
+  writeFileSync(file, ['Clean subject', '', '# Please enter the commit message; ola@kunde-firma.no', '# ------------------------ >8 ------------------------', `+${FAKE_ANTHROPIC}`].join('\n'));
+  assert.equal((await runScan(['--commit-msg', file], { cwd: dir, env: scanEnv(dir) })).code, 0);
+  writeFileSync(file, `Subject\n\nmail ola@kunde-firma.no\n`);
+  const dirty = await runScan(['--commit-msg', file], { cwd: dir, env: scanEnv(dir) });
+  assert.equal(dirty.code, 1);
+  assert.match(dirty.out, /commit-message:3 {2}email/);
+});
+
 // ------------------------------------------------------------------------- hooks end to end
 
 function copyTooling(dir, testScript) {
@@ -353,7 +531,7 @@ function copyTooling(dir, testScript) {
   for (const file of ['secret-scan.mjs', 'secret-scan-lib.mjs', 'install-git-hooks.mjs']) {
     copyFileSync(join(repoRoot, 'scripts', 'security', file), join(dir, 'scripts', 'security', file));
   }
-  for (const hook of ['pre-commit', 'pre-push']) {
+  for (const hook of HOOKS) {
     // Hooks run through sh: keep LF endings whatever the checkout did.
     writeFileSync(join(dir, '.githooks', hook), readFileSync(join(repoRoot, '.githooks', hook), 'utf8').replace(/\r\n/g, '\n'));
   }
@@ -385,6 +563,15 @@ test('installed hooks refuse a commit with a secret and a push that fails npm te
   assert.equal(`${refused.stdout}${refused.stderr}`.includes(FAKE_ANTHROPIC), false);
   run('git', ['rm', '-q', '--cached', 'leak.js']);
   rmSync(join(dir, 'leak.js'));
+
+  writeFileSync(join(dir, 'note.md'), 'a clean line\n');
+  run('git', ['add', 'note.md']);
+  const badMessage = run('git', ['commit', '-q', '-m', `add note\n\nkey ${FAKE_ANTHROPIC}`]);
+  assert.notEqual(badMessage.status, 0, 'commit-msg must refuse a message with a key');
+  assert.match(`${badMessage.stdout}${badMessage.stderr}`, /commit-message:3 {2}anthropic-key/);
+  assert.equal(`${badMessage.stdout}${badMessage.stderr}`.includes(FAKE_ANTHROPIC), false);
+  run('git', ['rm', '-q', '--cached', 'note.md']);
+  rmSync(join(dir, 'note.md'));
 
   const pushOk = run('git', ['push', '-q', 'origin', 'main']);
   assert.equal(pushOk.status, 0, `${pushOk.stdout}${pushOk.stderr}`);

@@ -3,7 +3,9 @@
  * Secret and client-data scan for this public repo.
  *
  *   node scripts/security/secret-scan.mjs --staged        pre-commit: lines and paths being committed
- *   node scripts/security/secret-scan.mjs --pre-push      pre-push: every commit being pushed (refs on stdin)
+ *   node scripts/security/secret-scan.mjs --commit-msg F  commit-msg: the message being committed
+ *   node scripts/security/secret-scan.mjs --pre-push      pre-push: every commit being pushed (refs on stdin),
+ *                                                          with its message and any merge-resolution lines
  *   node scripts/security/secret-scan.mjs --range A..B    every commit in a range
  *   node scripts/security/secret-scan.mjs --tracked       audit: every tracked file as it is now
  *   node scripts/security/secret-scan.mjs --history       audit: every commit on every branch
@@ -163,43 +165,70 @@ export function unquoteGitPath(value) {
   return Buffer.from(bytes).toString('utf8');
 }
 
+// Regular hunks: '@@ -a,b +c,d @@'. Combined (merge) hunks: '@@@ -a,b -c,d +e,f @@@', one '-' range per parent.
 const HUNK_HEADER = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
+const COMBINED_HUNK_HEADER = /^(@{3,}) ((?:-\d+(?:,\d+)? )+)\+(\d+)(?:,(\d+))? \1/;
+const MESSAGE_END = '\u0001endmsg';
 
 /**
- * '--- '/'+++ ' are file headers only between 'diff --git' and the first '@@' of that file.
- * Inside a hunk exactly the line counts from the '@@' header are consumed, so an added line
- * whose text starts with '++ ' is content and cannot end or re-attribute the file.
+ * One line of a hunk with `parents` marker columns (git's combined diff format; one column for a
+ * regular diff). A line with a '-' column is not in the result and is in each parent marked '-'.
+ * Any other line is in the result and in each parent marked ' ' ('+': that parent lacks it).
+ * Returns null when the line does not fit the counts that are left (the hunk is over).
+ */
+function hunkLine(lineText, hunk) {
+  const columns = lineText.slice(0, hunk.parents);
+  if (columns.length !== hunk.parents || /[^ +-]/.test(columns)) return null;
+  const inResult = !columns.includes('-');
+  if (!inResult && columns.includes('+')) return null;
+  const inParent = [...columns].map((column) => (inResult ? column === ' ' : column === '-'));
+  if (inResult && hunk.newLeft <= 0) return null;
+  if (!inResult && !inParent.some(Boolean)) return null;
+  for (let i = 0; i < hunk.parents; i += 1) {
+    if (inParent[i] && hunk.oldLeft[i] <= 0) return null;
+  }
+  for (let i = 0; i < hunk.parents; i += 1) if (inParent[i]) hunk.oldLeft[i] -= 1;
+  if (inResult) hunk.newLeft -= 1;
+  // Added relative to every parent: a new line, or a line written while resolving a merge.
+  return { inResult, added: !columns.includes(' ') && inResult };
+}
+
+/**
+ * '--- '/'+++ ' are file headers only between 'diff --git' (or 'diff --cc') and the first hunk of
+ * that file. Inside a hunk exactly the line counts from the hunk header are consumed, so an added
+ * line whose text starts with '++ ' is content and cannot end or re-attribute the file.
+ *
+ * With `git log --format=%x01commit %H%n%B%n%x01endmsg` the commit messages are returned too, as
+ * entries { commit, path: '', message: true, lines } (commit messages are public as well).
  */
 export function parsePatch(text) {
   const files = [];
   let commit = '';
   let current = null;
-  let state = 'none'; // 'header' | 'hunk' | 'between' (after a hunk, before the next '@@' or file)
-  let oldLeft = 0;
-  let newLeft = 0;
+  let message = null;
+  let state = 'none'; // 'message' | 'header' | 'hunk' | 'between' (after a hunk, before the next one or file)
+  let hunk = null;
   let lineNo = 0;
   for (const raw of String(text).split('\n')) {
     const lineText = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
+    if (state === 'message') {
+      if (lineText === MESSAGE_END) {
+        state = 'none';
+        continue;
+      }
+      message.lines.push({ line: message.lines.length + 1, text: lineText });
+      continue;
+    }
     if (state === 'hunk') {
-      if (oldLeft > 0 || newLeft > 0) {
-        const marker = lineText[0];
-        if (marker === '+' && newLeft > 0) {
-          if (current) current.lines.push({ line: lineNo, text: lineText.slice(1) });
-          lineNo += 1;
-          newLeft -= 1;
+      const open = hunk.newLeft > 0 || hunk.oldLeft.some((n) => n > 0);
+      if (open) {
+        const row = hunkLine(lineText, hunk);
+        if (row) {
+          if (row.added && current) current.lines.push({ line: lineNo, text: lineText.slice(hunk.parents) });
+          if (row.inResult) lineNo += 1;
           continue;
         }
-        if (marker === '-' && oldLeft > 0) {
-          oldLeft -= 1;
-          continue;
-        }
-        if (marker === ' ' && oldLeft > 0 && newLeft > 0) {
-          lineNo += 1;
-          oldLeft -= 1;
-          newLeft -= 1;
-          continue;
-        }
-        if (marker === '\\') continue; // "\ No newline at end of file"
+        if (lineText.startsWith('\\')) continue; // "\ No newline at end of file"
       } else if (lineText.startsWith('\\')) {
         continue;
       }
@@ -208,10 +237,12 @@ export function parsePatch(text) {
     if (lineText.startsWith('\u0001commit ')) {
       commit = lineText.slice(8).trim();
       current = null;
-      state = 'none';
+      message = { commit, path: '', message: true, lines: [] };
+      files.push(message);
+      state = 'message';
       continue;
     }
-    if (lineText.startsWith('diff --git ')) {
+    if (lineText.startsWith('diff --git ') || lineText.startsWith('diff --cc ') || lineText.startsWith('diff --combined ')) {
       current = null;
       state = 'header';
       continue;
@@ -235,48 +266,121 @@ export function parsePatch(text) {
       }
     }
     if ((state === 'header' || state === 'between') && lineText.startsWith('@@')) {
+      const combined = lineText.match(COMBINED_HUNK_HEADER);
+      if (combined) {
+        const parents = combined[1].length - 1;
+        const ranges = combined[2].trim().split(' ');
+        if (ranges.length !== parents) continue;
+        hunk = {
+          parents,
+          oldLeft: ranges.map((range) => (range.includes(',') ? Number(range.split(',')[1]) : 1)),
+          newLeft: combined[4] === undefined ? 1 : Number(combined[4]),
+        };
+        lineNo = Number(combined[3]);
+        state = 'hunk';
+        continue;
+      }
       const m = lineText.match(HUNK_HEADER);
       if (!m) continue;
-      oldLeft = m[1] === undefined ? 1 : Number(m[1]);
+      hunk = {
+        parents: 1,
+        oldLeft: [m[1] === undefined ? 1 : Number(m[1])],
+        newLeft: m[3] === undefined ? 1 : Number(m[3]),
+      };
       lineNo = Number(m[2]);
-      newLeft = m[3] === undefined ? 1 : Number(m[3]);
       state = 'hunk';
     }
   }
   return files;
 }
 
+/**
+ * Commit message lines to scan. The e-mail in a "Co-authored-by: Name <mail>" style trailer is a
+ * git identity (public in every commit's author field anyway), so only that part is dropped;
+ * the rest of the line is still scanned.
+ */
+export function messageLinesForScan(lines) {
+  return lines.map((row) => ({ ...row, text: row.text.replace(/^([A-Za-z][A-Za-z-]*-by:[^<\n]*)<[^<>\s@]+@[^<>\s]+>\s*$/i, '$1') }));
+}
+
+// Images, fonts, audio and video: scanned by path only (their bytes are not text).
+const MEDIA_EXT = /\.(?:png|jpe?g|gif|webp|avif|ico|bmp|tiff?|woff2?|ttf|otf|eot|mp4|webm|mov|mp3|wav|ogg|m4a)$/i;
+
 function scanPatchFiles(files, ctx) {
   const findings = [];
   for (const file of files) {
+    if (file.message) {
+      // Commit messages are public too; path rules do not apply to them.
+      const label = `${file.commit.slice(0, 10)}:commit-message`;
+      for (const finding of scanLines('', messageLinesForScan(file.lines), ctx)) findings.push({ ...finding, path: label });
+      continue;
+    }
     const label = file.commit ? `${file.commit.slice(0, 10)}:${file.path}` : file.path;
     const pathFinding = scanPath(file.path, ctx);
     if (pathFinding) findings.push({ ...pathFinding, path: label });
-    if (file.binary) continue;
+    if (file.binary || MEDIA_EXT.test(file.path)) continue;
     for (const finding of scanLines(file.path, file.lines, ctx)) findings.push({ ...finding, path: label });
   }
   return findings;
 }
 
-const PATCH_ARGS = ['-p', '-U0', '--no-color', '--no-ext-diff', '--no-textconv', '--diff-filter=ACMR', '--format=%x01commit %H'];
+/**
+ * Diff options that do not depend on the user's git config: no rename detection (a 100% rename
+ * has no '+++' header and no content lines), fixed a/ b/ prefixes (diff.noprefix and
+ * diff.mnemonicPrefix change them), whole-repo paths (diff.relative), every file as text (a
+ * secret in a file git thinks is binary is still found), no external diff or textconv.
+ * Deleted files need no filter: their header is '+++ /dev/null' and they add no lines. (On
+ * `git log`, --diff-filter would also drop whole commits, and with them their messages.)
+ */
+export const DIFF_ARGS = [
+  '-U0', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--no-relative', '--text',
+  '--src-prefix=a/', '--dst-prefix=b/',
+];
+// --cc: merge commits show the lines that differ from every parent, so a secret written while
+// resolving a conflict (or added to a merge with --amend) is scanned; regular commits as usual.
+const LOG_ARGS = ['-p', '--cc', '--no-show-signature', ...DIFF_ARGS, `--format=%x01commit %H%n%B%n${MESSAGE_END}`];
 
 export function scanStaged(cwd, ctx) {
-  const patch = gitText(['diff', '--cached', '-U0', '--no-color', '--no-ext-diff', '--no-textconv', '--diff-filter=ACMR'], { cwd });
+  const patch = gitText(['diff', '--cached', ...DIFF_ARGS, '--diff-filter=ACMR'], { cwd });
   return scanPatchFiles(parsePatch(patch), ctx);
 }
 
 export function scanRevisions(cwd, revArgs, ctx) {
-  const patch = gitText(['log', '--no-merges', ...PATCH_ARGS, ...revArgs], { cwd });
+  const patch = gitText(['log', ...LOG_ARGS, ...revArgs], { cwd });
   return scanPatchFiles(parsePatch(patch), ctx);
 }
 
-/** pre-push stdin: "<local ref> <local sha> <remote ref> <remote sha>" per line. */
-export function prePushRevArgs(stdinText) {
+/** The commit-msg hook: the message file, without git's '#' comment lines and what follows a scissors line. */
+export function scanCommitMessageFile(file, ctx) {
+  const lines = [];
+  for (const row of splitLines(readFileSync(file, 'utf8'))) {
+    if (/^# -+ >8 -+$/.test(row.text)) break;
+    if (row.text.startsWith('#')) continue;
+    lines.push(row);
+  }
+  return scanLines('', messageLinesForScan(lines), ctx).map((finding) => ({ ...finding, path: 'commit-message' }));
+}
+
+export function commitExists(cwd, sha) {
+  try {
+    git(['cat-file', '-e', `${sha}^{commit}`], { cwd });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * pre-push stdin: "<local ref> <local sha> <remote ref> <remote sha>" per line. When the remote
+ * sha is unknown here (someone else pushed it), scan everything not on any remote-tracking ref.
+ */
+export function prePushRevArgs(stdinText, { hasCommit = () => true } = {}) {
   const sets = [];
   for (const line of String(stdinText || '').split(/\r?\n/)) {
     const [localRef, localSha, , remoteSha] = line.trim().split(/\s+/);
     if (!localRef || !localSha || ZERO_SHA.test(localSha)) continue;
-    sets.push(remoteSha && !ZERO_SHA.test(remoteSha) ? [`${remoteSha}..${localSha}`] : [localSha, '--not', '--remotes']);
+    const known = remoteSha && !ZERO_SHA.test(remoteSha) && hasCommit(remoteSha);
+    sets.push(known ? [`${remoteSha}..${localSha}`] : [localSha, '--not', '--remotes']);
   }
   return sets;
 }
@@ -345,7 +449,8 @@ function summarize(findings) {
 export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), env = process.env, stdinText } = {}) {
   const flags = new Set(argv.filter((arg) => arg.startsWith('--')));
   const rangeIndex = argv.indexOf('--range');
-  const files = argv.filter((arg, i) => !arg.startsWith('--') && argv[i - 1] !== '--range');
+  const messageIndex = argv.indexOf('--commit-msg');
+  const files = argv.filter((arg, i) => !arg.startsWith('--') && argv[i - 1] !== '--range' && argv[i - 1] !== '--commit-msg');
   const ctx = buildContext(cwd, { env, useEnv: !flags.has('--no-env'), useRetired: !flags.has('--no-retired') });
 
   let mode = 'files';
@@ -353,9 +458,13 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
   if (flags.has('--staged')) {
     mode = 'staged';
     findings = scanStaged(cwd, ctx);
+  } else if (messageIndex >= 0) {
+    mode = 'commit-msg';
+    const file = argv[messageIndex + 1];
+    findings = scanCommitMessageFile(isAbsolute(file) ? file : resolve(cwd, file), ctx);
   } else if (flags.has('--pre-push')) {
     mode = 'pre-push';
-    const sets = prePushRevArgs(stdinText ?? readStdin());
+    const sets = prePushRevArgs(stdinText ?? readStdin(), { hasCommit: (sha) => commitExists(cwd, sha) });
     for (const revArgs of sets) findings.push(...scanRevisions(cwd, revArgs, ctx));
   } else if (rangeIndex >= 0) {
     mode = 'range';
@@ -372,7 +481,7 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
   } else if (files.length) {
     findings = scanFiles(files, ctx);
   } else {
-    console.error('usage: secret-scan.mjs --staged | --pre-push | --range A..B | --tracked | --history | --stdin | <files…>');
+    console.error('usage: secret-scan.mjs --staged | --commit-msg <file> | --pre-push | --range A..B | --tracked | --history | --stdin | <files…>');
     return 2;
   }
   if (flags.has('--secrets-only')) findings = findings.filter((f) => f.kind === 'secret');
@@ -398,7 +507,7 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
   console.log(
     `secret-scan (${mode}): ${findings.length} finding(s): ${counts.secret} secret, ${counts.pii} client data, ${counts.path} path (${sources}).`
   );
-  if (['staged', 'pre-push'].includes(mode)) {
+  if (['staged', 'commit-msg', 'pre-push'].includes(mode)) {
     console.log('This repo is public. Remove the value or file. A fake test value can be allowlisted in .secret-scan-allowlist.json with a reason.');
   }
   return 1;

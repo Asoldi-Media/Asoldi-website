@@ -32,7 +32,8 @@ export const SECRET_RULES = [
   { id: 'slack-token', re: /\bxox[abprs]-[A-Za-z0-9-]{10,}/g },
   { id: 'aws-access-key', re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g },
   { id: 'supabase-pat', re: /\bsbp_[a-f0-9]{40}\b/g },
-  { id: 'url-credentials', re: /\b[a-z][a-z0-9+.-]*:\/\/([^\s/:@'"`<>]+:[^\s/@'"`<>]{6,})@[A-Za-z0-9.-]+/g, group: 1 },
+  // Anchored on '://': the scheme part backtracks quadratically over long dotted runs.
+  { id: 'url-credentials', re: /\b[a-z][a-z0-9+.-]*:\/\/([^\s/:@'"`<>]+:[^\s/@'"`<>]{6,})@[A-Za-z0-9.-]+/g, group: 1, anchor: '://', precheck: urlCredentialsPrecheck },
   { id: 'service-role-jwt', re: /\beyJ[A-Za-z0-9_-]{10,}\.(eyJ[A-Za-z0-9_-]{10,})\.[A-Za-z0-9_-]{10,}/g, check: jwtIsServiceRole },
   {
     id: 'secret-assignment',
@@ -86,8 +87,16 @@ export function looksFake(value) {
 
 // ---------------------------------------------------------------- client personal data (public repo)
 
+// Run through anchoredMatches on '@': on a long dotted run the local part backtracks quadratically.
 const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})\b/g;
 const PHONE_RE = /(?<![\w+])(?:\+47|0047)[\s.-]?(?:\d[\s.-]?){7}\d\b/g;
+// Norwegian mobile numbers written without +47: 8 digits starting with 4 or 9. Not part of a longer
+// number, id, version, decimal or spaced digit group (a card number, an org number, a timestamp).
+// Grouped as people write them: 9xx xx xxx, 9x xx xx xx, 9xxx xxxx (\s also covers a no-break space).
+const LOCAL_PHONE_GROUPED_RE = /(?<![\w.+/-]|\d\s)[49]\d(?:\d\s\d{2}\s\d{3}|\s\d{2}\s\d{2}\s\d{2}|\d{2}\s\d{4})(?!\w|[.,/:-]\d|\s\d)/g;
+// Unbroken 9xxxxxxx is also how ids look, so it counts only as a whole quoted value or on a line about a phone.
+const LOCAL_PHONE_PLAIN_RE = /(?<![\w.+/-]|\d\s)[49]\d{7}(?!\w|[.,/:-]\d|\s\d)/g;
+const PHONE_HINT_RE = /tlf|telefon|phone|mobil|whatsapp|\bsms\b|\btel\b|\bring\b|\bmob\b/i;
 const NATIONAL_ID_RE = /(?<!\d)(\d{6})[ ]?(\d{5})(?!\d)/g;
 const CARD_RE = /(?<![\d-])(?:\d[ -]?){12,18}\d(?![\d-])/g;
 
@@ -165,6 +174,14 @@ export function isNorwegianNationalId(value) {
 /** Last 8 digits: the Norwegian number without +47 / 0047. */
 function nationalPhone(value) {
   return String(value || '').replace(/\D/g, '').slice(-8);
+}
+
+/** Fixture numbers: few distinct digits, a run like 1234 / 9876, 0000, or pairs like 99887766. */
+export function phoneLooksFake(national) {
+  const digits = String(national || '');
+  if (new Set(digits).size <= 3) return true;
+  if (/0000|0123|1234|2345|3456|4567|5678|6789|9876|8765|7654|6543|5432|4321/.test(digits)) return true;
+  return /^(\d)\1(\d)\2(\d)\3(\d)\4$/.test(digits);
 }
 
 function domainAllowed(domain, allowedDomains) {
@@ -323,7 +340,51 @@ export function retiredHitsInLine(line, matcher) {
 // ---------------------------------------------------------------- scanning
 
 /**
- * Scans lines of one file. `lines` is [{ line: number, text: string }].
+ * Matches of a global regex that contain `anchor`, found by running the regex only on a slice
+ * around each occurrence of the anchor. Linear in the line length, so a single-line JSON dump or
+ * minified bundle of any size is scanned, while a regex whose leading part can backtrack (an
+ * e-mail local part, a URL scheme) never runs over the whole line. `match.index` is absolute.
+ */
+export function* anchoredMatches(text, re, anchor, { before = 128, after = 320, precheck = null } = {}) {
+  const seen = new Set();
+  for (let at = text.indexOf(anchor); at !== -1; at = text.indexOf(anchor, at + anchor.length)) {
+    if (precheck && !precheck(text, at)) continue;
+    const start = Math.max(0, at - before);
+    const slice = text.slice(start, at + anchor.length + after);
+    re.lastIndex = 0;
+    for (const match of slice.matchAll(re)) {
+      const absStart = start + match.index;
+      if (absStart > at || absStart + match[0].length <= at || seen.has(absStart)) continue;
+      seen.add(absStart);
+      match.index = absStart;
+      yield match;
+    }
+  }
+}
+
+// Cheap tests before the slice regex runs, so a line with very many '@' or '://' stays fast.
+const EMAIL_DOMAIN_AT = /[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/y;
+function emailPrecheck(text, at) {
+  if (!/[A-Za-z0-9._%+-]/.test(text[at - 1] || '')) return false;
+  EMAIL_DOMAIN_AT.lastIndex = at + 1;
+  return EMAIL_DOMAIN_AT.test(text);
+}
+function urlCredentialsPrecheck(text, at) {
+  // A bounded look ahead: indexOf over the rest of the line would be quadratic again.
+  return text.slice(at + 3, at + 320).includes('@');
+}
+
+/** Unbroken 8-digit local numbers count when quoted on their own or on a line about a phone. */
+function plainLocalPhoneCounts(text, match) {
+  const before = text[match.index - 1];
+  const after = text[match.index + match[0].length];
+  if ((before === '"' || before === "'") && after === before) return true;
+  return PHONE_HINT_RE.test(text);
+}
+
+/**
+ * Scans lines of one file. `lines` is [{ line: number, text: string }]. Lines of any length are
+ * scanned (a JSON dump or minified bundle is one line): every rule is linear in the line length.
  * Returns findings: { path, line, rule, kind: 'secret'|'pii'|'path', hint, allowlisted?, reason? }.
  */
 export function scanLines(path, lines, { allowlist = normalizeAllowlist(), knownValues = [], retired = null } = {}) {
@@ -331,11 +392,14 @@ export function scanLines(path, lines, { allowlist = normalizeAllowlist(), known
   const push = (finding) => findings.push({ path, ...finding });
 
   for (const { line, text } of lines) {
-    if (!text || text.length > 200_000) continue;
+    if (!text) continue;
 
     for (const rule of SECRET_RULES) {
       rule.re.lastIndex = 0;
-      for (const match of text.matchAll(rule.re)) {
+      const matches = rule.anchor
+        ? anchoredMatches(text, rule.re, rule.anchor, { precheck: rule.precheck })
+        : text.matchAll(rule.re);
+      for (const match of matches) {
         const value = rule.group ? match[rule.group] : match[0];
         if (rule.check && !rule.check(value, match)) continue;
         const entry = allowEntry(allowlist, path, rule.id);
@@ -359,7 +423,7 @@ export function scanLines(path, lines, { allowlist = normalizeAllowlist(), known
       push({ line, rule: 'retired-secret', kind: 'secret', hint: label });
     }
 
-    for (const match of text.matchAll(EMAIL_RE)) {
+    for (const match of anchoredMatches(text, EMAIL_RE, '@', { precheck: emailPrecheck })) {
       const address = match[0].toLowerCase();
       if (domainAllowed(match[1], allowlist.emailDomains) || allowlist.emails.has(address)) continue;
       if (/\.(?:png|jpe?g|gif|svg|webp|avif|js|css)$/i.test(address)) continue; // image@2x.png and similar
@@ -367,9 +431,14 @@ export function scanLines(path, lines, { allowlist = normalizeAllowlist(), known
       push({ line, rule: 'email', kind: 'pii', hint: '' });
     }
 
-    for (const match of text.matchAll(PHONE_RE)) {
+    const phones = [
+      ...text.matchAll(PHONE_RE),
+      ...text.matchAll(LOCAL_PHONE_GROUPED_RE),
+      ...[...text.matchAll(LOCAL_PHONE_PLAIN_RE)].filter((match) => plainLocalPhoneCounts(text, match)),
+    ];
+    for (const match of phones) {
       const national = nationalPhone(match[0]);
-      if (allowlist.phones.has(national) || new Set(national).size <= 3) continue;
+      if (allowlist.phones.has(national) || phoneLooksFake(national)) continue;
       if (allowEntry(allowlist, path, 'phone')) continue;
       push({ line, rule: 'phone', kind: 'pii', hint: '' });
     }

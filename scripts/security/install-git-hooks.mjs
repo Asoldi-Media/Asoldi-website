@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Points this clone at the versioned hooks in .githooks (pre-commit: secret scan of the
- * staged lines; pre-push: secret scan of every commit being pushed, then npm test).
+ * staged lines; commit-msg: the same scan of the message; pre-push: secret scan of every commit
+ * being pushed, its message and merge-resolution lines, then npm test).
  *
  *   npm run hooks:install          set core.hooksPath=.githooks for this clone
  *   node scripts/security/install-git-hooks.mjs --check
@@ -15,7 +16,7 @@ import { chmodSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const HOOKS = ['pre-commit', 'pre-push'];
+export const HOOKS = ['pre-commit', 'commit-msg', 'pre-push'];
 
 function git(args, cwd) {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -62,7 +63,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       process.exit(0);
     }
     const { hooksPath } = installHooks();
-    console.log(`hooks: core.hooksPath=${hooksPath}. pre-commit scans staged lines; pre-push scans pushed commits and runs npm test.`);
+    console.log(`hooks: core.hooksPath=${hooksPath}. pre-commit scans staged lines, commit-msg the message; pre-push scans pushed commits and runs npm test.`);
   } catch (error) {
     console.error(`hooks: ${error?.message || error}`);
     process.exit(1);

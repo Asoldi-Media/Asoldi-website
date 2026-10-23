@@ -75,11 +75,15 @@ To switch the push webhook to the new secret, whenever convenient:
   repos, `~/.asoldi-website-data/production.env`), compared in memory;
 - retired secrets: salted hashes in `~/.asoldi-secrets/retired.json` (never in a repo);
 - client personal data: e-mail addresses outside `asoldi.com`/`example.*`/test domains, `+47`
-  numbers, fødselsnummer, card numbers;
+  numbers, 8-digit mobile numbers without `+47` (grouped like `9xx xx xxx`, or unbroken when
+  quoted on their own or on a line about a phone), fødselsnummer, card numbers. Numbers that look
+  like fixtures (`1234`, `0000`, `99887766`) are skipped;
 - paths for secrets and client data (`.env`, keys, data JSON, transcripts, `docs/daily-logs/`,
   `tmp/`, private fixtures).
 
-Output names the path, line, rule and env key or retired label, never the value.
+Output names the path, line, rule and env key or retired label, never the value. Lines of any
+length are scanned (a JSON dump or a minified bundle is one line); every rule is linear in the
+line length.
 
 ```bash
 npm run hooks:install       # once per clone: core.hooksPath=.githooks
@@ -88,9 +92,15 @@ npm run scan:public         # tracked files, secrets + client data, counts per r
 node scripts/security/secret-scan.mjs --history --secrets-only   # every commit
 ```
 
-- `pre-commit` scans the staged lines.
+- `pre-commit` scans the staged lines; `commit-msg` scans the message (commit messages are
+  public too; the e-mail of a `Co-authored-by:` style trailer is skipped).
 - `pre-push` scans every commit being pushed (a secret added and removed again is still
-  caught), then runs `npm test`. A push to main deploys asoldi.com, so a failing test blocks it.
+  caught), its message, and the lines written while resolving a merge (`--cc`), then runs
+  `npm test`. A push to main deploys asoldi.com, so a failing test blocks it. When the remote
+  sha is not in this clone, it scans everything that is on no remote-tracking branch.
+- The diffs are read with `--no-renames` (a file moved into `secrets/` is a new file),
+  fixed `a/` `b/` prefixes and `--text`, so `diff.noprefix`, `diff.mnemonicPrefix`,
+  `diff.renames` or `diff.relative` in a user's git config cannot change what is scanned.
 
 Test fixtures use `example.com` addresses and values that look fake (`fake`, `test`,
 `0000` …). A fixture that must match a secret pattern goes in `.secret-scan-allowlist.json`
