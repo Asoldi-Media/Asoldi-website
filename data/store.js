@@ -1,7 +1,7 @@
 import { readFileSync, existsSync } from 'fs';
 import bcrypt from 'bcryptjs';
 import { getDataFilePath, ensurePersistentDataDir, writeDataJson } from './storage-path.js';
-import { bumpSubjectTokenVersion } from './security-settings.js';
+import { adminSubject, bumpSubjectTokenVersion } from './security-settings.js';
 
 const USERS_PATH = getDataFilePath('users.json');
 const ADMIN_PATH = getDataFilePath('admin.json');
@@ -59,6 +59,12 @@ export async function setAdminCredentials(username, password) {
   // Keep the sender profile (name / fromEmail / phone) — only the credentials change here.
   const current = readAdmin() || {};
   writeAdmin({ ...current, username, passwordHash: hash });
+  // Replacing existing credentials logs the admin out on every device (old and new username).
+  if (current.passwordHash) {
+    for (const subject of new Set([adminSubject(current.username), adminSubject(username)])) {
+      if (subject) revokeSubjectSessions(subject, 'admin-password-changed');
+    }
+  }
 }
 
 export async function verifyAdmin(username, password) {
@@ -352,12 +358,16 @@ export async function updateAdminSender(patch = {}) {
 }
 
 // A password change, role change or deactivation logs the user out on every device.
-function revokeUserSessions(id, reason) {
+function revokeSubjectSessions(subject, reason) {
   try {
-    bumpSubjectTokenVersion(`u:${id}`, { reason });
+    bumpSubjectTokenVersion(subject, { reason });
   } catch (error) {
-    console.warn(`[security] could not revoke sessions for a user (${reason}): ${error?.code || error?.message || error}`);
+    console.warn(`[security] could not revoke sessions (${reason}): ${error?.code || error?.message || error}`);
   }
+}
+
+function revokeUserSessions(id, reason) {
+  revokeSubjectSessions(`u:${id}`, reason);
 }
 
 export async function updateUserPassword(id, newPassword) {

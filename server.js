@@ -83,7 +83,7 @@ import {
   resolveHubSecret,
   safeEqual,
 } from './lib/auth-hardening.js';
-import { isTokenAccepted, stampTokenVersion } from './lib/token-policy.js';
+import { isTokenAccepted, runTokenPolicyBootMigrations, stampTokenVersion } from './lib/token-policy.js';
 import { noteSecurityEvent } from './lib/security-counters.js';
 import { registerSecurityAdminRoutes } from './lib/security-admin-routes.js';
 import { applyPersistentProductionEnv } from './lib/persistent-env.js';
@@ -508,6 +508,8 @@ const publicPath = join(__dirname, 'public');
 // Env wins unless it is a known default or shorter than 16; otherwise a random secret kept in <dataDir>/secrets/.
 const ADMIN_SECRET_SOURCE = resolveHubSecret({ envValue: process.env.ADMIN_SECRET, dataDir: getPersistentDataDir(), name: 'admin-secret' });
 const ADMIN_SECRET = ADMIN_SECRET_SOURCE.secret;
+// One-time revocations (admin/staff tokens from before the leaked admin password was retired).
+runTokenPolicyBootMigrations();
 const loginLimiter = createLoginLimiter();
 
 function signToken(payload) {
@@ -2805,11 +2807,19 @@ function getMakerCallbackToken() {
   return makerCallbackTokenCache;
 }
 
-function isMakerStatusCallbackAuthorized(req) {
-  const requiredToken = getMakerCallbackToken();
-  const provided = sanitizeText(req.headers['x-sales-callback-token'] || req.headers['x-maker-callback-token']);
-  const ok = Boolean(provided) && safeEqual(provided, requiredToken);
-  if (!ok && provided) noteSecurityEvent('maker-callback-rejected');
+function makerCallbackTokenFrom(req) {
+  return sanitizeText(req.headers['x-sales-callback-token'] || req.headers['x-maker-callback-token']);
+}
+
+// Header-less calls are counted too: that is what unauthenticated probing looks like.
+function noteMakerCallbackRejected(req) {
+  noteSecurityEvent(makerCallbackTokenFrom(req) ? 'maker-callback-rejected' : 'maker-callback-missing-token');
+}
+
+function isMakerStatusCallbackAuthorized(req, { count = true } = {}) {
+  const provided = makerCallbackTokenFrom(req);
+  const ok = Boolean(provided) && safeEqual(provided, getMakerCallbackToken());
+  if (!ok && count) noteMakerCallbackRejected(req);
   return ok;
 }
 
@@ -9998,8 +10008,9 @@ app.post('/api/admin/change-password', adminAuth, async (req, res) => {
   if (!valid) return res.status(401).json({ message: 'Current password is wrong' });
   const admin = await store.getAdmin();
   if (!admin) return res.status(500).json({ message: 'Admin not found' });
+  // Logs the admin out on every device (data/store.js); this browser gets a fresh token.
   await store.setAdminCredentials(admin.username, newPassword);
-  res.json({ ok: true });
+  res.json({ ok: true, token: signToken({ role: 'admin', username: admin.username, at: Date.now() }) });
 });
 
 // The Maker sends this token as x-sales-callback-token on status callbacks and preview pushes.
@@ -18270,10 +18281,11 @@ function readRequestZipBuffer(req) {
 }
 
 function isMakerPreviewPushAuthorized(req) {
-  if (isMakerStatusCallbackAuthorized(req)) return true;
+  if (isMakerStatusCallbackAuthorized(req, { count: false })) return true;
   const apiKey = sanitizeText(process.env.WEBSITE_MAKER_API_KEY || process.env.WEBSITEMAKER_API_KEY);
   const providedKey = sanitizeText(req.headers['x-api-key']);
   if (apiKey && providedKey && secureStringEqual(providedKey, apiKey)) return true;
+  noteMakerCallbackRejected(req);
   return false;
 }
 

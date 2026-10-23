@@ -2,8 +2,9 @@
  * Hub token policy kept on the data disk (no env change needed):
  *
  * <dataDir>/security-settings.json
- *   { version, maxTokenAgeDays, revokedBefore: { all, admin, staff, client }, updatedAt, updatedBy }
+ *   { version, maxTokenAgeDays, revokedBefore: { all, admin, staff, client }, migrations, updatedAt, updatedBy }
  *   revokedBefore.<scope>: tokens of that class issued before this ISO time are refused.
+ *   migrations.<name>: when a one-time boot migration ran (see runSecurityBootMigrations).
  *
  * <dataDir>/token-revocations.json
  *   { version, subjects: { "u:<userId>" | "admin:<username>": { tokenVersion, revokedAt, reason } } }
@@ -11,15 +12,25 @@
  *   version logs that user out everywhere.
  *
  * Neither file holds a secret. They are written atomically, without the
- * data/backups snapshots, so a restore of old JSON cannot undo a revocation.
+ * data/backups snapshots, so a restore of old JSON cannot undo a revocation. Every
+ * change is a locked read-modify-write on a fresh read, so a change made by another
+ * hub process a moment earlier is never lost.
  */
 import { join } from 'path';
-import { readJsonCached, writeJsonAtomic } from './atomic-json.js';
+import { readJsonCached, updateJsonLocked } from './atomic-json.js';
 import { getPersistentDataDir } from './storage-path.js';
 
 export const DEFAULT_MAX_TOKEN_AGE_DAYS = 30;
 export const REVOKE_SCOPES = ['all', 'admin', 'staff', 'client'];
 const MAX_TOKEN_AGE_DAYS_LIMIT = 365;
+
+/**
+ * One-time migrations run at hub boot. The old hub admin password was public (it sat in this
+ * public repo), so admin and staff tokens issued before the first boot of this code are refused:
+ * a token obtained with that password dies on deploy with no owner step.
+ */
+export const LEAKED_ADMIN_PASSWORD_MIGRATION = 'leakedAdminPassword2026_10';
+const BOOT_MIGRATIONS = [{ name: LEAKED_ADMIN_PASSWORD_MIGRATION, revokeScopes: ['admin', 'staff'] }];
 
 // The data dir is fixed for the life of the process; resolve it once (this runs on every token check).
 let defaultDataDir = '';
@@ -48,86 +59,152 @@ function cleanIso(value) {
   return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
 }
 
-export function readSecuritySettings({ dataDir } = {}) {
-  const raw = readJsonCached(securitySettingsPath(dataDir)) || {};
-  const revoked = raw.revokedBefore && typeof raw.revokedBefore === 'object' ? raw.revokedBefore : {};
+function isoAt(now) {
+  return new Date(now ?? Date.now()).toISOString();
+}
+
+function normalizeSettings(raw) {
+  const source = raw && typeof raw === 'object' ? raw : {};
+  const revoked = source.revokedBefore && typeof source.revokedBefore === 'object' ? source.revokedBefore : {};
+  const migrationsRaw = source.migrations && typeof source.migrations === 'object' && !Array.isArray(source.migrations)
+    ? source.migrations
+    : {};
+  const migrations = {};
+  for (const [name, at] of Object.entries(migrationsRaw)) {
+    const iso = cleanIso(at);
+    if (iso) migrations[name] = iso;
+  }
   return {
     version: 1,
-    maxTokenAgeDays: cleanDays(raw.maxTokenAgeDays) || DEFAULT_MAX_TOKEN_AGE_DAYS,
-    maxTokenAgeDaysStored: cleanDays(raw.maxTokenAgeDays),
+    maxTokenAgeDays: cleanDays(source.maxTokenAgeDays) || DEFAULT_MAX_TOKEN_AGE_DAYS,
+    maxTokenAgeDaysStored: cleanDays(source.maxTokenAgeDays),
     revokedBefore: Object.fromEntries(REVOKE_SCOPES.map((scope) => [scope, cleanIso(revoked[scope])])),
-    updatedAt: cleanIso(raw.updatedAt),
-    updatedBy: typeof raw.updatedBy === 'string' ? raw.updatedBy : null,
+    migrations,
+    updatedAt: cleanIso(source.updatedAt),
+    updatedBy: typeof source.updatedBy === 'string' ? source.updatedBy : null,
   };
 }
 
-function writeSettings(next, { dataDir, by, now }) {
-  const { maxTokenAgeDaysStored, ...rest } = next;
-  return writeJsonAtomic(
+export function readSecuritySettings({ dataDir } = {}) {
+  return normalizeSettings(readJsonCached(securitySettingsPath(dataDir)));
+}
+
+function serializeSettings(next, { by, now }) {
+  const { maxTokenAgeDaysStored, maxTokenAgeDays: _effective, ...rest } = next;
+  return {
+    ...rest,
+    maxTokenAgeDays: maxTokenAgeDaysStored ?? null,
+    updatedAt: isoAt(now),
+    updatedBy: String(by || 'admin').slice(0, 80),
+  };
+}
+
+/** change(current) returns the next normalized settings, or undefined to keep the file as it is. */
+function changeSettings(change, { dataDir, by, now }) {
+  updateJsonLocked(
     securitySettingsPath(dataDir),
-    {
-      ...rest,
-      maxTokenAgeDays: maxTokenAgeDaysStored ?? null,
-      updatedAt: new Date(now ?? Date.now()).toISOString(),
-      updatedBy: String(by || 'admin').slice(0, 80),
+    (raw) => {
+      const next = change(normalizeSettings(raw));
+      return next === undefined ? undefined : serializeSettings(next, { by, now });
     },
     { mode: 0o600 }
   );
+  return readSecuritySettings({ dataDir });
 }
 
 /** maxTokenAgeDays: a number of days (0 < d ≤ 365), or null to go back to the default. */
 export function updateSecuritySettings(patch = {}, { dataDir, by, now } = {}) {
-  const current = readSecuritySettings({ dataDir });
-  const next = { ...current };
+  let stored;
   if (Object.prototype.hasOwnProperty.call(patch, 'maxTokenAgeDays')) {
     if (patch.maxTokenAgeDays === null || patch.maxTokenAgeDays === '') {
-      next.maxTokenAgeDaysStored = null;
+      stored = null;
     } else {
-      const days = cleanDays(patch.maxTokenAgeDays);
-      if (!days) throw new Error('maxTokenAgeDays must be a number of days between 0 and 365.');
-      next.maxTokenAgeDaysStored = days;
+      stored = cleanDays(patch.maxTokenAgeDays);
+      if (!stored) throw new Error('maxTokenAgeDays must be a number of days between 0 and 365.');
     }
   }
-  writeSettings(next, { dataDir, by, now });
-  return readSecuritySettings({ dataDir });
+  return changeSettings(
+    (current) => (stored === undefined ? current : { ...current, maxTokenAgeDaysStored: stored }),
+    { dataDir, by, now }
+  );
 }
 
 /** Every token of `scope` issued before now stops working. */
 export function revokeTokensBefore(scope, { dataDir, by, now } = {}) {
   if (!REVOKE_SCOPES.includes(scope)) throw new Error(`scope must be one of ${REVOKE_SCOPES.join(', ')}`);
-  const current = readSecuritySettings({ dataDir });
-  const at = new Date(now ?? Date.now()).toISOString();
-  writeSettings({ ...current, revokedBefore: { ...current.revokedBefore, [scope]: at } }, { dataDir, by, now });
-  return readSecuritySettings({ dataDir });
+  const at = isoAt(now);
+  return changeSettings(
+    (current) => ({ ...current, revokedBefore: { ...current.revokedBefore, [scope]: at } }),
+    { dataDir, by, now }
+  );
 }
 
-function readRevocations(dataDir) {
-  const raw = readJsonCached(tokenRevocationsPath(dataDir)) || {};
-  return raw.subjects && typeof raw.subjects === 'object' && !Array.isArray(raw.subjects) ? raw.subjects : {};
+/**
+ * Runs each one-time boot migration that has not run on this data dir yet: exactly once,
+ * also when several hub processes boot together. Returns the names that ran now.
+ */
+export function runSecurityBootMigrations({ dataDir, now } = {}) {
+  const ran = [];
+  const at = isoAt(now);
+  changeSettings(
+    (current) => {
+      const pending = BOOT_MIGRATIONS.filter((migration) => !current.migrations[migration.name]);
+      if (!pending.length) return undefined;
+      const revokedBefore = { ...current.revokedBefore };
+      const migrations = { ...current.migrations };
+      for (const migration of pending) {
+        for (const scope of migration.revokeScopes) {
+          // Never move an existing cutoff backwards.
+          if (!revokedBefore[scope] || Date.parse(revokedBefore[scope]) < Date.parse(at)) revokedBefore[scope] = at;
+        }
+        migrations[migration.name] = at;
+        ran.push(migration.name);
+      }
+      return { ...current, revokedBefore, migrations };
+    },
+    { dataDir, by: 'boot-migration', now }
+  );
+  return ran;
+}
+
+/** Revocation subject of the single hub admin (admin.json), the same key token-policy derives. */
+export function adminSubject(username) {
+  const name = String(username || '').trim().toLowerCase();
+  return name ? `admin:${name}` : '';
+}
+
+function subjectsOf(raw) {
+  return raw?.subjects && typeof raw.subjects === 'object' && !Array.isArray(raw.subjects) ? raw.subjects : {};
+}
+
+function versionOf(row) {
+  const version = Number(row?.tokenVersion);
+  return Number.isInteger(version) && version > 0 ? version : 0;
 }
 
 export function subjectTokenVersion(subject, { dataDir } = {}) {
   if (!subject) return 0;
-  const row = readRevocations(dataDir)[subject];
-  const version = Number(row?.tokenVersion);
-  return Number.isInteger(version) && version > 0 ? version : 0;
+  return versionOf(subjectsOf(readJsonCached(tokenRevocationsPath(dataDir)))[subject]);
 }
 
 /** Logs the subject out everywhere: tokens signed before this call are refused. Returns the new version. */
 export function bumpSubjectTokenVersion(subject, { dataDir, reason = 'logout-everywhere', now } = {}) {
   const key = String(subject || '').trim();
   if (!key) throw new Error('subject required');
-  const subjects = { ...readRevocations(dataDir) };
-  const tokenVersion = subjectTokenVersion(key, { dataDir }) + 1;
-  subjects[key] = {
-    tokenVersion,
-    revokedAt: new Date(now ?? Date.now()).toISOString(),
-    reason: String(reason || '').slice(0, 80),
-  };
-  writeJsonAtomic(tokenRevocationsPath(dataDir), { version: 1, subjects }, { mode: 0o600 });
+  let tokenVersion = 0;
+  updateJsonLocked(
+    tokenRevocationsPath(dataDir),
+    (raw) => {
+      const subjects = { ...subjectsOf(raw) };
+      tokenVersion = versionOf(subjects[key]) + 1;
+      subjects[key] = { tokenVersion, revokedAt: isoAt(now), reason: String(reason || '').slice(0, 80) };
+      return { version: 1, subjects };
+    },
+    { mode: 0o600 }
+  );
   return tokenVersion;
 }
 
 export function countRevokedSubjects({ dataDir } = {}) {
-  return Object.keys(readRevocations(dataDir)).length;
+  return Object.keys(subjectsOf(readJsonCached(tokenRevocationsPath(dataDir)))).length;
 }

@@ -3,8 +3,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, createHmac } from 'node:crypto';
-import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -180,5 +180,191 @@ test('hub processes booting at once produce one admin secret', async () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+  }
+});
+
+// ------------------------------------------------------------------ admin password, boot migration
+
+test('changing the hub admin password logs the admin out everywhere (old and new username)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'asoldi-admin-pw-'));
+  try {
+    // store.js binds its admin.json path at import, so it runs in a child with its own data dir.
+    const script = `
+      const store = await import(${JSON.stringify(pathToFileURL(join(repoRoot, 'data', 'store.js')).href)});
+      const settings = await import(${JSON.stringify(pathToFileURL(join(repoRoot, 'data', 'security-settings.js')).href)});
+      const out = {};
+      await store.setAdminCredentials('Asoldi.com', 'first-admin-password');
+      out.afterCreate = settings.subjectTokenVersion('admin:asoldi.com');
+      await store.setAdminCredentials('Asoldi.com', 'second-admin-password');
+      out.afterChange = settings.subjectTokenVersion('admin:asoldi.com');
+      await store.setAdminCredentials('new-admin', 'third-admin-password');
+      out.oldName = settings.subjectTokenVersion('admin:asoldi.com');
+      out.newName = settings.subjectTokenVersion('admin:new-admin');
+      process.stdout.write(JSON.stringify(out));`;
+    const out = await new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, ['--input-type=module', '-e', script], { env: { ...process.env, APP_DATA_DIR: dir } });
+      let text = '';
+      let err = '';
+      child.stdout.on('data', (chunk) => { text += chunk; });
+      child.stderr.on('data', (chunk) => { err += chunk; });
+      child.on('exit', (code) => (code === 0 ? resolve(JSON.parse(text)) : reject(new Error(`exit ${code}: ${err}`))));
+    });
+    assert.deepEqual(out, { afterCreate: 0, afterChange: 1, oldName: 2, newName: 1 });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('an admin token from before a password change is refused; the fresh one works', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'asoldi-admin-tv-'));
+  try {
+    const opts = { env: NO_ENV, dataDir: dir };
+    const before = policy.stampTokenVersion({ role: 'admin', username: 'Asoldi.com', at: Date.now() }, { dataDir: dir });
+    assert.equal(policy.isTokenAccepted(before, opts), true);
+    settings.bumpSubjectTokenVersion(settings.adminSubject('ASOLDI.COM'), { dataDir: dir, reason: 'admin-password-changed' });
+    assert.equal(policy.isTokenAccepted(before, opts), false);
+    const fresh = policy.stampTokenVersion({ role: 'admin', username: 'asoldi.com', at: Date.now() }, { dataDir: dir });
+    assert.equal(fresh.tv, 1);
+    assert.equal(policy.isTokenAccepted(fresh, opts), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('boot migration: admin and staff tokens from before the first boot die once; clients and later logins are fine', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'asoldi-boot-migration-'));
+  try {
+    const bootAt = Date.now();
+    const opts = { env: NO_ENV, dataDir: dir, now: bootAt + 10 };
+    const oldAdmin = { role: 'admin', username: 'asoldi.com', at: bootAt - 60_000 };
+    const oldStaff = { role: 'sales', userId: 's-old', at: bootAt - 60_000 };
+    const oldClient = { role: 'client', userId: 'c-old', at: bootAt - 60_000 };
+    const logs = [];
+    const log = { log: (line) => logs.push(line), warn: (line) => logs.push(line) };
+    assert.deepEqual(policy.runTokenPolicyBootMigrations({ dataDir: dir, now: bootAt, log }), [settings.LEAKED_ADMIN_PASSWORD_MIGRATION]);
+    assert.match(logs[0], /one-time migration leakedAdminPassword2026_10/);
+    assert.equal(policy.isTokenAccepted(oldAdmin, opts), false);
+    assert.equal(policy.isTokenAccepted(oldStaff, opts), false);
+    assert.equal(policy.isTokenAccepted(oldClient, opts), true, 'client portal sessions are not touched');
+    assert.equal(policy.isTokenAccepted({ role: 'admin', username: 'asoldi.com', at: bootAt + 5 }, opts), true);
+
+    // A later boot (restart, second process) does nothing: tokens issued since stay valid.
+    const second = policy.runTokenPolicyBootMigrations({ dataDir: dir, now: bootAt + 3_600_000, log });
+    assert.deepEqual(second, []);
+    assert.equal(policy.isTokenAccepted({ role: 'admin', username: 'asoldi.com', at: bootAt + 5 }, { ...opts, now: bootAt + 3_600_000 }), true);
+    const stored = JSON.parse(readFileSync(join(dir, 'security-settings.json'), 'utf8'));
+    assert.equal(stored.migrations.leakedAdminPassword2026_10, new Date(bootAt).toISOString());
+    assert.equal(stored.revokedBefore.admin, new Date(bootAt).toISOString());
+    assert.equal(stored.revokedBefore.client, null);
+    assert.equal(stored.updatedBy, 'boot-migration');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('boot migration never moves a later cutoff backwards and keeps other settings', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'asoldi-boot-migration-'));
+  try {
+    const later = Date.now() + 60_000;
+    settings.updateSecuritySettings({ maxTokenAgeDays: 7 }, { dataDir: dir, by: 'test' });
+    settings.revokeTokensBefore('admin', { dataDir: dir, by: 'test', now: later });
+    settings.runSecurityBootMigrations({ dataDir: dir, now: later - 30_000 });
+    const after = settings.readSecuritySettings({ dataDir: dir });
+    assert.equal(after.revokedBefore.admin, new Date(later).toISOString());
+    assert.equal(after.revokedBefore.staff, new Date(later - 30_000).toISOString());
+    assert.equal(after.maxTokenAgeDaysStored, 7);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/** Runs `body` (module source using `m`, the imported module) in N processes that start together. */
+function runInProcesses(n, modulePath, body, env) {
+  const moduleUrl = pathToFileURL(join(repoRoot, modulePath)).href;
+  const script = `const m = await import(${JSON.stringify(moduleUrl)});
+    const wait = Number(process.env.START_AT) - Date.now();
+    if (wait > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait);
+    ${body}`;
+  const startAt = String(Date.now() + 1500);
+  return Promise.all(Array.from({ length: n }, (_, index) => new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['--input-type=module', '-e', script], {
+      env: { ...process.env, ...env, START_AT: startAt, INDEX: String(index) },
+    });
+    let out = '';
+    let err = '';
+    child.stdout.on('data', (chunk) => { out += chunk; });
+    child.stderr.on('data', (chunk) => { err += chunk; });
+    child.on('exit', (code) => (code === 0 ? resolve(out) : reject(new Error(`exit ${code}: ${err}`))));
+  })));
+}
+
+test('processes booting together run the boot migration exactly once', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'asoldi-boot-migration-race-'));
+  try {
+    const outs = await runInProcesses(6, 'data/security-settings.js',
+      'process.stdout.write(JSON.stringify(m.runSecurityBootMigrations({ dataDir: process.env.RACE_DIR })));',
+      { RACE_DIR: dir });
+    const ran = outs.map((text) => JSON.parse(text)).filter((names) => names.length);
+    assert.equal(ran.length, 1, `ran in ${ran.length} processes`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('"log out everywhere" and revocations in several processes at once lose nothing', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'asoldi-revocation-race-'));
+  try {
+    // Each process first reads the file (warming its 1-second cache), then writes.
+    await runInProcesses(6, 'data/security-settings.js', `
+      m.subjectTokenVersion('u:warm', { dataDir: process.env.RACE_DIR });
+      m.readSecuritySettings({ dataDir: process.env.RACE_DIR });
+      for (let i = 0; i < 5; i += 1) m.bumpSubjectTokenVersion('u:' + process.env.INDEX, { dataDir: process.env.RACE_DIR });
+      m.revokeTokensBefore(['all', 'admin', 'staff', 'client'][Number(process.env.INDEX) % 4], { dataDir: process.env.RACE_DIR, by: 'p' + process.env.INDEX });`,
+    { RACE_DIR: dir });
+    const subjects = JSON.parse(readFileSync(join(dir, 'token-revocations.json'), 'utf8')).subjects;
+    assert.deepEqual(Object.keys(subjects).sort(), ['u:0', 'u:1', 'u:2', 'u:3', 'u:4', 'u:5']);
+    for (const row of Object.values(subjects)) assert.equal(row.tokenVersion, 5);
+    const revoked = JSON.parse(readFileSync(join(dir, 'security-settings.json'), 'utf8')).revokedBefore;
+    for (const scope of ['all', 'admin', 'staff', 'client']) assert.ok(revoked[scope], `revokedBefore.${scope} kept`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ------------------------------------------------------------------ file permissions
+
+test('secret and policy files are private: 0600 files and a 0700 folder on POSIX, a user-only ACL on Windows', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'asoldi-modes-'));
+  try {
+    hardening.readOrCreateDiskSecret(dir, 'admin-secret');
+    settings.revokeTokensBefore('client', { dataDir: dir, by: 'test' });
+    settings.bumpSubjectTokenVersion('u:mode', { dataDir: dir });
+    const files = [
+      join(dir, 'secrets', 'admin-secret'),
+      join(dir, 'security-settings.json'),
+      join(dir, 'token-revocations.json'),
+    ];
+    if (process.platform !== 'win32') {
+      for (const file of files) assert.equal(statSync(file).mode & 0o777, 0o600, file);
+      assert.equal(statSync(join(dir, 'secrets')).mode & 0o777, 0o700);
+      return;
+    }
+    // icacls prints the path first; only the entries after it matter.
+    const acl = (path) => execFileSync('icacls', [path], { encoding: 'utf8' }).slice(path.length);
+    const broad = /Everyone|BUILTIN\\Users|Authenticated Users|BUILTIN\\Administrators|NT AUTHORITY\\SYSTEM/i;
+    const folderAcl = acl(join(dir, 'secrets'));
+    const fileAcl = acl(files[0]);
+    for (const text of [folderAcl, fileAcl]) {
+      assert.doesNotMatch(text, broad);
+      assert.match(text, new RegExp(`${process.env.USERNAME}:\\(`, 'i'));
+    }
+    assert.match(folderAcl, /\(OI\)\(CI\)\(F\)/);
+    // A secret written later inherits the same single entry.
+    const later = join(dir, 'secrets', 'later');
+    writeFileSync(later, 'x');
+    assert.doesNotMatch(acl(later), broad);
+    assert.match(acl(later), /:\(I\)\(F\)/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
