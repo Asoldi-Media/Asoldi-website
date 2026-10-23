@@ -165,7 +165,7 @@ export function SecurityCard() {
                 <div className="flex flex-wrap gap-2">
                   {(['client', 'staff', 'admin', 'all'] as const).map((scope) => (
                     <button key={scope} type="button" disabled={busy} onClick={() => void revoke(scope)} className={`${button} border border-white/20 text-gray-200 hover:bg-white/10`}>
-                      Log out {scope === 'all' ? 'everyone' : `all ${scope}s`}
+                      {{ client: 'Log out all clients', staff: 'Log out all staff', admin: 'Log out other admins', all: 'Log out everyone' }[scope]}
                     </button>
                   ))}
                 </div>
