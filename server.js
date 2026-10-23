@@ -85,6 +85,7 @@ import {
 } from './lib/auth-hardening.js';
 import { isTokenAccepted, stampTokenVersion } from './lib/token-policy.js';
 import { noteSecurityEvent } from './lib/security-counters.js';
+import { registerSecurityAdminRoutes } from './lib/security-admin-routes.js';
 import { applyPersistentProductionEnv } from './lib/persistent-env.js';
 import { applyProxyKeepAlive, describeProxyTimeouts, proxyHttpServerOptions } from './lib/http-server-timeouts.js';
 import {
@@ -10006,6 +10007,9 @@ app.get('/api/admin/system/maker-callback-token', adminAuth, (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.json({ token: getMakerCallbackToken() });
 });
+
+// Security status, Fireflies webhook secret (disk), token revocation, client "log out everywhere".
+registerSecurityAdminRoutes(app, { adminAuth, clientAuth, signToken, adminSecret: ADMIN_SECRET_SOURCE });
 
 app.get('/api/admin/employees/overview', adminAuth, async (_req, res) => {
   const users = await store.getAllUsers();
