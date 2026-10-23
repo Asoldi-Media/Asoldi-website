@@ -1,0 +1,12 @@
+#!/bin/sh
+# A push to main deploys asoldi.com. Refuse it when any commit being pushed adds a
+# secret or client data, or when npm test fails. git passes the refs on stdin.
+# Installed with: npm run hooks:install
+node scripts/security/secret-scan.mjs --pre-push || {
+  echo "pre-push: the secret scan found something; push refused."
+  exit 1
+}
+npm test || {
+  echo "pre-push: npm test failed; push refused."
+  exit 1
+}
