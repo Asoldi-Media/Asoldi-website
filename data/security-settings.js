@@ -21,12 +21,20 @@ export const DEFAULT_MAX_TOKEN_AGE_DAYS = 30;
 export const REVOKE_SCOPES = ['all', 'admin', 'staff', 'client'];
 const MAX_TOKEN_AGE_DAYS_LIMIT = 365;
 
-export function securitySettingsPath(dataDir = getPersistentDataDir()) {
-  return join(dataDir, 'security-settings.json');
+// The data dir is fixed for the life of the process; resolve it once (this runs on every token check).
+let defaultDataDir = '';
+function dirOf(dataDir) {
+  if (dataDir) return dataDir;
+  if (!defaultDataDir) defaultDataDir = getPersistentDataDir();
+  return defaultDataDir;
 }
 
-export function tokenRevocationsPath(dataDir = getPersistentDataDir()) {
-  return join(dataDir, 'token-revocations.json');
+export function securitySettingsPath(dataDir) {
+  return join(dirOf(dataDir), 'security-settings.json');
+}
+
+export function tokenRevocationsPath(dataDir) {
+  return join(dirOf(dataDir), 'token-revocations.json');
 }
 
 function cleanDays(value) {

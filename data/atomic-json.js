@@ -19,25 +19,38 @@ function parse(path) {
   }
 }
 
+// Another process's write shows up here within this long; writes from this process at once.
+const STAT_TTL_MS = 1000;
+
 /** Parsed object, or null when the file is missing or not a JSON object. */
 export function readJsonCached(path) {
-  let mtimeMs;
+  const now = Date.now();
+  const hit = cache.get(path);
+  if (hit && now - hit.checkedAt < STAT_TTL_MS) return hit.value;
+  let mtimeMs = -1;
   try {
-    mtimeMs = statSync(path).mtimeMs;
+    // Called on every token check: a missing file must not cost an exception.
+    const stat = statSync(path, { throwIfNoEntry: false });
+    if (stat) mtimeMs = stat.mtimeMs;
   } catch {
-    cache.delete(path);
+    mtimeMs = -1;
+  }
+  if (mtimeMs < 0) {
+    cache.set(path, { mtimeMs, value: null, checkedAt: now });
     return null;
   }
-  const hit = cache.get(path);
-  if (hit && hit.mtimeMs === mtimeMs) return hit.value;
+  if (hit && hit.mtimeMs === mtimeMs) {
+    hit.checkedAt = now;
+    return hit.value;
+  }
   const value = parse(path);
-  cache.set(path, { mtimeMs, value });
+  cache.set(path, { mtimeMs, value, checkedAt: now });
   return value;
 }
 
 function remember(path, value) {
   try {
-    cache.set(path, { mtimeMs: statSync(path).mtimeMs, value });
+    cache.set(path, { mtimeMs: statSync(path).mtimeMs, value, checkedAt: Date.now() });
   } catch {
     cache.delete(path);
   }

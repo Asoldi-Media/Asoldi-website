@@ -19,8 +19,11 @@ import { getPersistentDataDir } from './storage-path.js';
 
 const FILE_NAME = 'webhooks.json';
 
-export function webhookSecretsPath(dataDir = getPersistentDataDir()) {
-  return join(dataDir, 'secrets', FILE_NAME);
+let defaultDataDir = '';
+
+export function webhookSecretsPath(dataDir) {
+  if (!dataDir && !defaultDataDir) defaultDataDir = getPersistentDataDir();
+  return join(dataDir || defaultDataDir, 'secrets', FILE_NAME);
 }
 
 function nowIso(now) {
