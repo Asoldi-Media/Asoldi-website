@@ -17,7 +17,7 @@
  * hub process a moment earlier is never lost.
  */
 import { join } from 'path';
-import { readJsonCached, updateJsonLocked } from './atomic-json.js';
+import { readJsonCached, readJsonFresh, updateJsonLocked } from './atomic-json.js';
 import { getPersistentDataDir } from './storage-path.js';
 
 export const DEFAULT_MAX_TOKEN_AGE_DAYS = 30;
@@ -182,9 +182,14 @@ function versionOf(row) {
   return Number.isInteger(version) && version > 0 ? version : 0;
 }
 
-export function subjectTokenVersion(subject, { dataDir } = {}) {
+/**
+ * fresh: read the file now instead of through the 1-second cache. Signing uses it, so a login
+ * served by one hub process right after a "log out everywhere" in another gets the new version.
+ */
+export function subjectTokenVersion(subject, { dataDir, fresh = false } = {}) {
   if (!subject) return 0;
-  return versionOf(subjectsOf(readJsonCached(tokenRevocationsPath(dataDir)))[subject]);
+  const path = tokenRevocationsPath(dataDir);
+  return versionOf(subjectsOf(fresh ? readJsonFresh(path) : readJsonCached(path))[subject]);
 }
 
 /** Logs the subject out everywhere: tokens signed before this call are refused. Returns the new version. */

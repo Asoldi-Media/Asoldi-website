@@ -137,13 +137,19 @@ export function readJsonFresh(path) {
   return remember(path, parse(path));
 }
 
+// EPERM with no lock file to wait for: a folder this process may not write to (fails at once
+// after these retries), or Windows still deleting a released lock (gone within milliseconds).
+const MAX_EPERM_WITHOUT_LOCK = 20;
+
 /**
  * Exclusive lock file next to `path` ('wx' create). Writers hold it for a few milliseconds;
- * a lock older than `staleMs` belongs to a crashed process and is broken.
+ * a lock older than `staleMs` belongs to a crashed process and is broken. Never spins: every
+ * retry pauses, and a folder that refuses the lock file makes this throw instead of waiting.
  */
 function acquireLock(path, { timeoutMs = 5000, staleMs = 2000 } = {}) {
   const lockPath = `${path}.lock`;
   const started = Date.now();
+  let permWithoutLock = 0;
   for (;;) {
     try {
       const fd = openSync(lockPath, 'wx', 0o600);
@@ -158,12 +164,23 @@ function acquireLock(path, { timeoutMs = 5000, staleMs = 2000 } = {}) {
     } catch (error) {
       // Windows reports EPERM while another process is deleting the lock file.
       if (error?.code !== 'EEXIST' && error?.code !== 'EPERM') throw error;
+      if (error.code === 'EPERM' && !existsSync(lockPath)) {
+        permWithoutLock += 1;
+        if (permWithoutLock > MAX_EPERM_WITHOUT_LOCK || Date.now() - started > timeoutMs) throw error;
+        pause(5 + Math.floor(Math.random() * 10));
+        continue;
+      }
     }
     let ageMs = 0;
     try {
       ageMs = Date.now() - statSync(lockPath).mtimeMs;
-    } catch {
-      continue; // released between our attempt and the stat
+    } catch (error) {
+      // Released between our attempt and the stat; try again after a short pause.
+      if (Date.now() - started > timeoutMs) {
+        throw Object.assign(new Error(`could not lock ${lockPath}`), { code: error?.code || 'ELOCKED' });
+      }
+      pause(2);
+      continue;
     }
     if (ageMs > staleMs || Date.now() - started > timeoutMs) {
       try { unlinkSync(lockPath); } catch { /* another waiter broke it first */ }

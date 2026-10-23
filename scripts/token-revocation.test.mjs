@@ -3,8 +3,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, createHmac } from 'node:crypto';
-import { execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -18,6 +18,7 @@ const policy = await import('../lib/token-policy.js');
 const settings = await import('../data/security-settings.js');
 const hardening = await import('../lib/auth-hardening.js');
 const store = await import('../data/store.js');
+const { windowsAccountName } = await import('../data/private-dir.js');
 
 const DAY = 24 * 60 * 60 * 1000;
 const NO_ENV = {};
@@ -365,6 +366,71 @@ test('secret and policy files are private: 0600 files and a 0700 folder on POSIX
     assert.doesNotMatch(acl(later), broad);
     assert.match(acl(later), /:\(I\)\(F\)/);
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ------------------------------------------------------------------ locks and other processes
+
+test('a token signed right after a revocation in another process is not refused a second later', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'asoldi-stamp-fresh-'));
+  try {
+    const subject = 'u:fresh-sign';
+    settings.bumpSubjectTokenVersion('u:other', { dataDir: dir });
+    // This process caches token-revocations.json (version 0 for the subject) for one second.
+    assert.equal(settings.subjectTokenVersion(subject, { dataDir: dir }), 0);
+    const moduleUrl = pathToFileURL(join(repoRoot, 'data/security-settings.js')).href;
+    execFileSync(process.execPath, ['--input-type=module', '-e',
+      `const m = await import(${JSON.stringify(moduleUrl)}); m.bumpSubjectTokenVersion(${JSON.stringify(subject)}, { dataDir: ${JSON.stringify(dir)} });`]);
+    // Signed in this process while its cache still says version 0.
+    const stamped = policy.stampTokenVersion({ userId: 'fresh-sign', role: 'client', at: Date.now() }, { dataDir: dir });
+    assert.equal(stamped.tv, 1, 'signing reads the revocation the other process wrote');
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    assert.equal(policy.tokenRevocationReason(stamped, { dataDir: dir }), '', 'still accepted once the cache refreshes');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a folder that refuses the lock file makes a locked write fail fast instead of hanging the hub', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'asoldi-lock-denied-'));
+  const account = process.platform === 'win32' ? windowsAccountName() : '';
+  const isRoot = typeof process.getuid === 'function' && process.getuid() === 0;
+  if (process.platform !== 'win32' && isRoot) {
+    rmSync(dir, { recursive: true, force: true });
+    return; // root ignores folder modes; the Linux run uses a non-root user
+  }
+  try {
+    if (process.platform === 'win32') execFileSync('icacls', [dir, '/deny', `${account}:(W)`, '/Q'], { stdio: 'ignore' });
+    else chmodSync(dir, 0o500);
+    const atomicUrl = pathToFileURL(join(repoRoot, 'data/atomic-json.js')).href;
+    const policyUrl = pathToFileURL(join(repoRoot, 'lib/token-policy.js')).href;
+    // In a child with a hard timeout: the old code spun here forever.
+    const script = `
+      const atomic = await import(${JSON.stringify(atomicUrl)});
+      const policy = await import(${JSON.stringify(policyUrl)});
+      const dir = ${JSON.stringify(dir)};
+      const out = {};
+      let t = Date.now();
+      try { atomic.updateJsonLocked(dir + '/security-settings.json', () => ({ a: 1 })); out.write = 'wrote'; }
+      catch (error) { out.write = error.code || error.message; }
+      out.writeMs = Date.now() - t;
+      t = Date.now();
+      out.boot = policy.runTokenPolicyBootMigrations({ dataDir: dir, log: { log() {}, warn() {} } });
+      out.bootMs = Date.now() - t;
+      process.stdout.write(JSON.stringify(out));`;
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', timeout: 20_000 });
+    assert.equal(result.signal, null, `the locked write hung (killed): ${result.stderr}`);
+    const out = JSON.parse(result.stdout);
+    assert.ok(['EPERM', 'EACCES'].includes(out.write), JSON.stringify(out));
+    assert.ok(out.writeMs < 3000, `took ${out.writeMs} ms`);
+    assert.deepEqual(out.boot, [], 'the boot migration gives up without stopping the hub');
+    assert.ok(out.bootMs < 3000, `boot took ${out.bootMs} ms`);
+  } finally {
+    try {
+      if (process.platform === 'win32') execFileSync('icacls', [dir, '/remove:d', account, '/Q'], { stdio: 'ignore' });
+      else chmodSync(dir, 0o700);
+    } catch { /* best effort */ }
     rmSync(dir, { recursive: true, force: true });
   }
 });
