@@ -15,7 +15,7 @@
  *                 pendingAdmin / clientAdmin (--site-domain is required with --expect-prod)
  *   recordings    /myphoner-recordings/… without a login gets exactly 401 (the staff gate)
  *   fireflies     /api/webhooks/fireflies reports an API key, so the pull ingest runs
- *   counters      (admin token only) rejected or header-less Maker callbacks, leaked Fireflies
+ *   counters      (admin token only) rejected or header-less Maker callbacks, retired Fireflies
  *                 credentials and throttled logins in the last hour stay under their thresholds
  *
  * DNS: by default the target host is resolved over DNS-over-HTTPS (1.1.1.1, then 8.8.8.8) and the

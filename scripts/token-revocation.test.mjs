@@ -241,8 +241,8 @@ test('boot migration: admin and staff tokens from before the first boot die once
     const oldClient = { role: 'client', userId: 'c-old', at: bootAt - 60_000 };
     const logs = [];
     const log = { log: (line) => logs.push(line), warn: (line) => logs.push(line) };
-    assert.deepEqual(policy.runTokenPolicyBootMigrations({ dataDir: dir, now: bootAt, log }), [settings.LEAKED_ADMIN_PASSWORD_MIGRATION]);
-    assert.match(logs[0], /one-time migration leakedAdminPassword2026_10/);
+    assert.deepEqual(policy.runTokenPolicyBootMigrations({ dataDir: dir, now: bootAt, log }), [settings.ADMIN_SESSION_RESET_MIGRATION]);
+    assert.match(logs[0], /one-time migration adminSessionReset2026_10/);
     assert.equal(policy.isTokenAccepted(oldAdmin, opts), false);
     assert.equal(policy.isTokenAccepted(oldStaff, opts), false);
     assert.equal(policy.isTokenAccepted(oldClient, opts), true, 'client portal sessions are not touched');
@@ -253,7 +253,7 @@ test('boot migration: admin and staff tokens from before the first boot die once
     assert.deepEqual(second, []);
     assert.equal(policy.isTokenAccepted({ role: 'admin', username: 'asoldi.com', at: bootAt + 5 }, { ...opts, now: bootAt + 3_600_000 }), true);
     const stored = JSON.parse(readFileSync(join(dir, 'security-settings.json'), 'utf8'));
-    assert.equal(stored.migrations.leakedAdminPassword2026_10, new Date(bootAt).toISOString());
+    assert.equal(stored.migrations.adminSessionReset2026_10, new Date(bootAt).toISOString());
     assert.equal(stored.revokedBefore.admin, new Date(bootAt).toISOString());
     assert.equal(stored.revokedBefore.client, null);
     assert.equal(stored.updatedBy, 'boot-migration');

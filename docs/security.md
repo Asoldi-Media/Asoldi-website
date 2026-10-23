@@ -34,7 +34,7 @@ Status pages report the source of a secret, never the value.
   so every older token for that user is refused.
 - The hub admin (`admin.json`) works the same way: changing the admin password logs the admin
   out on every device (old and new username); the browser that changed it gets a fresh token.
-- One-time boot migration `leakedAdminPassword2026_10`: the old admin password was public, so
+- One-time boot migration `adminSessionReset2026_10`, a reset of admin and staff sessions:
   the first boot of this code sets `revokedBefore.admin` and `revokedBefore.staff` to the boot
   time and records the migration. Admin and staff sign in again once (the Maker re-logs in on
   its own); client portal sessions are not touched. It runs exactly once per data dir, also when

@@ -508,7 +508,7 @@ const publicPath = join(__dirname, 'public');
 // Env wins unless it is a known default or shorter than 16; otherwise a random secret kept in <dataDir>/secrets/.
 const ADMIN_SECRET_SOURCE = resolveHubSecret({ envValue: process.env.ADMIN_SECRET, dataDir: getPersistentDataDir(), name: 'admin-secret' });
 const ADMIN_SECRET = ADMIN_SECRET_SOURCE.secret;
-// One-time revocations (admin/staff tokens from before the leaked admin password was retired).
+// One-time boot migrations (a reset of admin and staff sessions; see data/security-settings.js).
 runTokenPolicyBootMigrations();
 const loginLimiter = createLoginLimiter();
 

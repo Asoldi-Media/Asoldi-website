@@ -4,7 +4,7 @@
  * recognise it in commits after the live value has changed.
  *
  *   echo -n "<value>" | node scripts/security/retire-secret.mjs --label "hub admin password 2026-10" --stdin
- *   node scripts/security/retire-secret.mjs --label "FIREFLIES_WEBHOOK_TOKEN (leaked)" --env-file ../asoldi-website/.env --key FIREFLIES_WEBHOOK_TOKEN
+ *   node scripts/security/retire-secret.mjs --label "FIREFLIES_WEBHOOK_TOKEN (retired)" --env-file ../asoldi-website/.env --key FIREFLIES_WEBHOOK_TOKEN
  *   node scripts/security/retire-secret.mjs --list
  *
  * File: ~/.asoldi-secrets/retired.json (or ASOLDI_RETIRED_SECRETS), mode 0600, user-only ACL on

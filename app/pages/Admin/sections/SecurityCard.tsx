@@ -188,7 +188,7 @@ export function SecurityCard() {
                   </p>
                   {(ff.retiredEnvPresent.secret || ff.retiredEnvPresent.token) && (
                     <p className="text-xs text-gray-500">
-                      FIREFLIES_WEBHOOK_SECRET / FIREFLIES_WEBHOOK_TOKEN in the env leaked and are retired: requests using them get 401
+                      FIREFLIES_WEBHOOK_SECRET / FIREFLIES_WEBHOOK_TOKEN in the env are retired: requests using them get 401
                       {ff.counters['fireflies-webhook-retired-credential'] ? ` (${ff.counters['fireflies-webhook-retired-credential'].total} since restart)` : ''}.
                     </p>
                   )}

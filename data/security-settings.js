@@ -25,12 +25,12 @@ export const REVOKE_SCOPES = ['all', 'admin', 'staff', 'client'];
 const MAX_TOKEN_AGE_DAYS_LIMIT = 365;
 
 /**
- * One-time migrations run at hub boot. The old hub admin password was public (it sat in this
- * public repo), so admin and staff tokens issued before the first boot of this code are refused:
- * a token obtained with that password dies on deploy with no owner step.
+ * One-time migrations run at hub boot. adminSessionReset2026_10 resets admin and staff sessions
+ * once: tokens of those classes issued before the first boot of this code are refused, so admin
+ * and staff sign in again once after the deploy, with no owner step.
  */
-export const LEAKED_ADMIN_PASSWORD_MIGRATION = 'leakedAdminPassword2026_10';
-const BOOT_MIGRATIONS = [{ name: LEAKED_ADMIN_PASSWORD_MIGRATION, revokeScopes: ['admin', 'staff'] }];
+export const ADMIN_SESSION_RESET_MIGRATION = 'adminSessionReset2026_10';
+const BOOT_MIGRATIONS = [{ name: ADMIN_SESSION_RESET_MIGRATION, revokeScopes: ['admin', 'staff'] }];
 
 // The data dir is fixed for the life of the process; resolve it once (this runs on every token check).
 let defaultDataDir = '';

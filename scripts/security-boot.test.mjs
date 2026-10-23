@@ -24,8 +24,8 @@ import { PRODUCTION_ENV_KEYS } from '../lib/persistent-env.js';
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const serverPath = join(repoRoot, 'server.js');
 const egressGuard = pathToFileURL(join(repoRoot, 'scripts', 'security', 'loopback-only-egress.mjs')).href;
-const LEAKED_SECRET = 'fake-leaked-fireflies-signing-secret-boot';
-const LEAKED_TOKEN = 'fake-leaked-fireflies-url-token-boot';
+const RETIRED_SECRET = 'fake-retired-fireflies-signing-secret-boot';
+const RETIRED_TOKEN = 'fake-retired-fireflies-url-token-boot';
 const BODY = '{"meeting_id":"BOOTTEST","event":"meeting.bot_joined"}';
 
 // Credential-like names among the hub's env keys, plus outbound keys that are not in that list.
@@ -65,8 +65,8 @@ function bootEnv({ dataDir, home, port }) {
     HUB_SAFE_MODE: '1',
     // The public default must be ignored: the hub falls back to a disk secret.
     ADMIN_SECRET: 'change-me-in-production',
-    FIREFLIES_WEBHOOK_SECRET: LEAKED_SECRET,
-    FIREFLIES_WEBHOOK_TOKEN: LEAKED_TOKEN,
+    FIREFLIES_WEBHOOK_SECRET: RETIRED_SECRET,
+    FIREFLIES_WEBHOOK_TOKEN: RETIRED_TOKEN,
     WEBSITE_MAKER_LOCAL_URL: 'http://127.0.0.1:9',
   };
 }
@@ -159,7 +159,7 @@ test('local hub boot: forged and stale tokens, password change, logout everywher
 
     // 2. The one-time boot migration refuses admin tokens issued before this code first booted.
     const settingsFile = JSON.parse(readFileSync(join(dataDir, 'security-settings.json'), 'utf8'));
-    assert.ok(settingsFile.migrations.leakedAdminPassword2026_10);
+    assert.ok(settingsFile.migrations.adminSessionReset2026_10);
     const cutoff = Date.parse(settingsFile.revokedBefore.admin);
     assert.equal(settingsFile.revokedBefore.staff, settingsFile.revokedBefore.admin);
     const preBoot = forge(diskSecret, { role: 'admin', username: 'asoldi.com', at: cutoff - 60_000 });
@@ -209,19 +209,19 @@ test('local hub boot: forged and stale tokens, password change, logout everywher
     assert.equal(overview.adminSecretEnvRejected, 'known-default');
     assert.equal(overview.tokens.maxTokenAgeDays, 30);
 
-    // 6. Fireflies: the leaked env credentials get 401; the disk secret gets 200.
-    const leakedSigned = await fetch(`${base}/api/webhooks/fireflies`, {
+    // 6. Fireflies: the retired env credentials get 401; the disk secret gets 200.
+    const retiredSigned = await fetch(`${base}/api/webhooks/fireflies`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-hub-signature': hubSign(LEAKED_SECRET, BODY) },
+      headers: { 'content-type': 'application/json', 'x-hub-signature': hubSign(RETIRED_SECRET, BODY) },
       body: BODY,
     });
-    assert.equal(leakedSigned.status, 401);
-    const leakedQuery = await fetch(`${base}/api/webhooks/fireflies?token=${encodeURIComponent(LEAKED_TOKEN)}`, {
+    assert.equal(retiredSigned.status, 401);
+    const retiredQuery = await fetch(`${base}/api/webhooks/fireflies?token=${encodeURIComponent(RETIRED_TOKEN)}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: BODY,
     });
-    assert.equal(leakedQuery.status, 401);
+    assert.equal(retiredQuery.status, 401);
     const reveal = await (await fetch(`${base}/api/admin/security/fireflies-webhook/reveal`, { method: 'POST', headers: admin() })).json();
     assert.match(reveal.secret, /^[0-9a-f]{64}$/);
     const good = await fetch(`${base}/api/webhooks/fireflies`, {

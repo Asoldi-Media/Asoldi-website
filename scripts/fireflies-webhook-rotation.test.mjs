@@ -1,4 +1,4 @@
-// WS0.9: Fireflies webhook credentials live on the data disk; the leaked env values are refused.
+// WS0.9: Fireflies webhook credentials live on the data disk; the retired env values are refused.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, createHmac } from 'node:crypto';
@@ -18,12 +18,12 @@ const ff = await import('../lib/fireflies-webhook.js');
 const counters = await import('../lib/security-counters.js');
 const routes = await import('../lib/security-admin-routes.js');
 
-// Fake values standing in for the leaked env credentials (never real ones).
-const LEAKED_SECRET = 'fake-leaked-fireflies-signing-secret-0000';
-const LEAKED_TOKEN = 'fake-leaked-fireflies-url-token-0000';
+// Fake values standing in for the retired env credentials (never real ones).
+const RETIRED_SECRET = 'fake-retired-fireflies-signing-secret-0000';
+const RETIRED_TOKEN = 'fake-retired-fireflies-url-token-0000';
 const ENV = {
-  FIREFLIES_WEBHOOK_SECRET: LEAKED_SECRET,
-  FIREFLIES_WEBHOOK_TOKEN: LEAKED_TOKEN,
+  FIREFLIES_WEBHOOK_SECRET: RETIRED_SECRET,
+  FIREFLIES_WEBHOOK_TOKEN: RETIRED_TOKEN,
   FIREFLIES_API: 'fake-fireflies-api-key-alias',
 };
 
@@ -81,9 +81,9 @@ test('config trusts only disk credentials and keeps the env ones as retired', ()
   const config = ff.readFirefliesWebhookConfig(ENV);
   assert.deepEqual(config.secrets, [row.secret]);
   assert.equal(config.token, row.token);
-  assert.deepEqual(config.retiredSecrets, [LEAKED_SECRET]);
-  assert.equal(config.retiredToken, LEAKED_TOKEN);
-  assert.equal(config.secrets.includes(LEAKED_SECRET), false);
+  assert.deepEqual(config.retiredSecrets, [RETIRED_SECRET]);
+  assert.equal(config.retiredToken, RETIRED_TOKEN);
+  assert.equal(config.secrets.includes(RETIRED_SECRET), false);
 });
 
 test('FIREFLIES_API is an alias of FIREFLIES_API_KEY, which wins when both are set', () => {
@@ -117,12 +117,12 @@ test('the disk URL token works until query tokens are switched off', () => {
   secrets.setFirefliesQueryTokenAccepted(true);
 });
 
-test('the leaked env secret and token are recognised and refused with 401', () => {
+test('the retired env secret and token are recognised and refused with 401', () => {
   counters.resetSecurityCounters();
   const config = ff.readFirefliesWebhookConfig(ENV);
-  const signed = ff.decideFirefliesWebhookAuth({ headers: { 'x-hub-signature': sign(LEAKED_SECRET, BODY) }, query: {}, rawBody: BODY }, config);
+  const signed = ff.decideFirefliesWebhookAuth({ headers: { 'x-hub-signature': sign(RETIRED_SECRET, BODY) }, query: {}, rawBody: BODY }, config);
   assert.deepEqual(signed, { ok: false, status: 401, reason: 'retired-credential' });
-  const queried = ff.decideFirefliesWebhookAuth({ headers: {}, query: { token: LEAKED_TOKEN }, rawBody: BODY }, config);
+  const queried = ff.decideFirefliesWebhookAuth({ headers: {}, query: { token: RETIRED_TOKEN }, rawBody: BODY }, config);
   assert.deepEqual(queried, { ok: false, status: 401, reason: 'retired-credential' });
   const unknown = ff.decideFirefliesWebhookAuth({ headers: { 'x-hub-signature': sign('nope', BODY) }, query: {}, rawBody: BODY }, config);
   assert.deepEqual(unknown, { ok: false, status: 401, reason: 'unauthorized' });
@@ -133,7 +133,7 @@ test('the live path counts retired-credential attempts', () => {
   const saved = { ...process.env };
   try {
     Object.assign(process.env, ENV);
-    const verdict = ff.authorizeFirefliesWebhook({ headers: {}, query: { token: LEAKED_TOKEN }, rawBody: BODY });
+    const verdict = ff.authorizeFirefliesWebhook({ headers: {}, query: { token: RETIRED_TOKEN }, rawBody: BODY });
     assert.equal(verdict.reason, 'retired-credential');
     assert.equal(counters.securityCounters()['fireflies-webhook-retired-credential'].total, 1);
   } finally {
@@ -144,11 +144,11 @@ test('the live path counts retired-credential attempts', () => {
   }
 });
 
-test('with no disk credentials the leaked env values still give 401, anything else 503', () => {
+test('with no disk credentials the retired env values still give 401, anything else 503', () => {
   const config = ff.readFirefliesWebhookConfig(ENV, { webhookSecrets: null });
   assert.equal(ff.isFirefliesWebhookConfigured(config), false);
-  const leaked = ff.decideFirefliesWebhookAuth({ headers: {}, query: { token: LEAKED_TOKEN }, rawBody: BODY }, config);
-  assert.equal(leaked.status, 401);
+  const retired = ff.decideFirefliesWebhookAuth({ headers: {}, query: { token: RETIRED_TOKEN }, rawBody: BODY }, config);
+  assert.equal(retired.status, 401);
   const other = ff.decideFirefliesWebhookAuth({ headers: {}, query: { token: 'x' }, rawBody: BODY }, config);
   assert.equal(other.status, 503);
 });
@@ -218,8 +218,8 @@ test('admin routes: status shows sources but no values; reveal and rotate are ad
     const statusText = await statusRes.text();
     assert.equal(statusText.includes(row.secret), false);
     assert.equal(statusText.includes(row.token), false);
-    assert.equal(statusText.includes(LEAKED_SECRET), false);
-    assert.equal(statusText.includes(LEAKED_TOKEN), false);
+    assert.equal(statusText.includes(RETIRED_SECRET), false);
+    assert.equal(statusText.includes(RETIRED_TOKEN), false);
     const status = JSON.parse(statusText);
     assert.equal(status.webhookUrl, 'https://hub.example.test/api/webhooks/fireflies');
     assert.equal(status.envRetired, true);
