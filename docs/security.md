@@ -41,6 +41,15 @@ Status pages report the source of a secret, never the value.
   several processes boot together, and never moves a later cutoff backwards.
 - Admin → Manage clients → Security can log out all clients, all staff, all admins (the admin
   pressing it gets a fresh token) or everyone.
+- Failed logins are limited per account (10 per 15 minutes) and per client address (50). The
+  address is the right-most `X-Forwarded-For` entry that is not an internal proxy address
+  (`lib/auth-hardening.js` `clientIpFromRequest`): the left entries come from the client and
+  can be forged, so changing them does not reset the count.
+- Tokens are stamped with the user's token version from a fresh read of
+  `token-revocations.json`, so a login served by one hub process right after a "log out
+  everywhere" in another is not refused a second later.
+- A data folder that refuses the lock file (no write access) makes a locked write fail within
+  a fraction of a second; the boot migration then logs a warning and the hub starts.
 
 Routes (admin token): `GET /api/admin/system/security`, `PUT /api/admin/security/token-settings`,
 `POST /api/admin/security/revoke-tokens` (`{scope}` or `{userId}`). Client token:
