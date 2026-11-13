@@ -1,13 +1,10 @@
-import { existsSync, mkdirSync, readFileSync, appendFileSync, readdirSync, lstatSync, unlinkSync } from 'fs';
-import { isAbsolute, join, relative, resolve, sep } from 'path';
+import { existsSync, mkdirSync, readFileSync, appendFileSync, readdirSync } from 'fs';
+import { join } from 'path';
 import { getDataFilePath, getPersistentDataDir, writeDataJson } from './storage-path.js';
-import { siteKeysFor } from './hub.js';
 
 const SNAPSHOTS_FILE = 'client-maps-ranking.json';
 const GBP_FILE = 'client-google-business.json';
 const TRAFFIC_DIR = 'client-analytics-traffic';
-const TRAFFIC_RETENTION_REPORT = 'client-analytics-traffic-retention.json';
-const DAY_FILE_RE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
 const COMMERCE_FILE = 'client-commerce-snapshots.json';
 
 function nowIso() {
@@ -45,41 +42,6 @@ function trafficDir() {
   return dir;
 }
 
-/** The traffic folder path. Does not create it. */
-function trafficRoot() {
-  return join(getPersistentDataDir(), TRAFFIC_DIR);
-}
-
-/** True when the traffic folder is a real directory. A symbolic link or junction does not count. */
-function isRealDirectory(path) {
-  try {
-    const st = lstatSync(path);
-    return st.isDirectory() && !st.isSymbolicLink();
-  } catch {
-    return false;
-  }
-}
-
-/** Whether the traffic folder exists. Does not create it. */
-export function trafficFolderExists() {
-  return isRealDirectory(trafficRoot());
-}
-
-/**
- * The row for a key in a map keyed by business id or site key. When the key has no row of its own and
- * it is a site key that was replaced (or replaced another), the rows under the site's other keys are
- * tried. A key with a row, or a site never rekeyed, behaves as a plain lookup.
- */
-function rowForKey(map, key) {
-  const own = map[key];
-  if (own && typeof own === 'object') return own;
-  for (const other of siteKeysFor(key).slice(1)) {
-    const row = map[other];
-    if (row && typeof row === 'object') return row;
-  }
-  return null;
-}
-
 function subjectKey({ businessId = '', siteKey = '' } = {}) {
   return compact(businessId) || compact(siteKey);
 }
@@ -88,7 +50,8 @@ export function getMapsRankingRecord(id) {
   const key = compact(id);
   if (!key) return null;
   const map = readJson(snapshotsPath(), {});
-  return rowForKey(map, key);
+  const row = map[key];
+  return row && typeof row === 'object' ? row : null;
 }
 
 export function listMapsRankingDue(intervalMs, now = Date.now()) {
@@ -140,7 +103,8 @@ export function getGoogleBusinessConnection(businessId) {
   const key = compact(businessId);
   if (!key) return null;
   const map = readJson(gbpPath(), {});
-  return rowForKey(map, key);
+  const row = map[key];
+  return row && typeof row === 'object' ? row : null;
 }
 
 export function listGoogleBusinessConnections() {
@@ -202,15 +166,6 @@ export function appendTrafficEvents(siteKey, events = []) {
 export function readTrafficEvents(siteKey, fromMs, toMs) {
   const key = compact(siteKey);
   if (!key) return [];
-  const keys = siteKeysFor(key);
-  if (keys.length === 1) return readTrafficEventsForKey(key, fromMs, toMs);
-  // A rekeyed site: rows written under the old key and under the new one, oldest first.
-  return keys
-    .flatMap((each) => readTrafficEventsForKey(compact(each), fromMs, toMs))
-    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-}
-
-function readTrafficEventsForKey(key, fromMs, toMs) {
   const dir = join(trafficDir(), key.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80) || 'unknown');
   if (!existsSync(dir)) return [];
   const fromDay = new Date(fromMs).toISOString().slice(0, 10);
@@ -234,92 +189,6 @@ function readTrafficEventsForKey(key, fromMs, toMs) {
     }
   }
   return out;
-}
-
-/**
- * Every day file directly inside a site folder. Does not create the traffic folder, and does not
- * follow a symbolic link or junction (lstat): anything that is not a real directory or a regular
- * file is skipped, and every other file name is ignored.
- */
-export function listTrafficDayFiles() {
-  const root = trafficRoot();
-  if (!isRealDirectory(root)) return [];
-  const out = [];
-  for (const site of readdirSync(root)) {
-    const siteDir = join(root, site);
-    if (!isRealDirectory(siteDir)) continue;
-    for (const name of readdirSync(siteDir)) {
-      const match = DAY_FILE_RE.exec(name);
-      if (!match) continue;
-      const path = join(siteDir, name);
-      let st;
-      try {
-        st = lstatSync(path);
-      } catch {
-        continue;
-      }
-      if (!st.isFile() || st.isSymbolicLink()) continue;
-      out.push({ siteDir, day: match[1], path, bytes: st.size });
-    }
-  }
-  return out;
-}
-
-/** Current size of a listed day file, or the size from the listing when the file cannot be read. */
-export function trafficDayFileBytes(entry) {
-  try {
-    return lstatSync(entry.path).size;
-  } catch {
-    return entry?.bytes;
-  }
-}
-
-/**
- * Deletes one day file. The resolved path must sit inside the traffic folder, two levels down,
- * and the name must be a UTC day. Anything else, including a directory or a link, is left in place.
- */
-export function removeTrafficDayFile(entry) {
-  const raw = entry && typeof entry.path === 'string' ? entry.path : '';
-  if (!raw) return false;
-  const root = resolve(trafficRoot());
-  if (!isRealDirectory(root)) return false;
-  const file = resolve(raw);
-  const rel = relative(root, file);
-  if (!rel || rel.startsWith('..') || isAbsolute(rel)) return false;
-  const parts = rel.split(sep);
-  if (parts.length !== 2 || parts.some((part) => part === '' || part === '.' || part === '..')) return false;
-  if (!DAY_FILE_RE.test(parts[1])) return false;
-  let walked = root;
-  for (let i = 0; i < parts.length; i += 1) {
-    walked = join(walked, parts[i]);
-    let st;
-    try {
-      st = lstatSync(walked);
-    } catch {
-      return false;
-    }
-    if (st.isSymbolicLink()) return false;
-    const last = i === parts.length - 1;
-    if (!last && !st.isDirectory()) return false;
-    if (last && !st.isFile()) return false;
-  }
-  try {
-    unlinkSync(file);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** Counts from the visit-statistics retention job. The path is `file` so the writer scan stays on the existing row. */
-export function writeTrafficRetentionReport(report) {
-  const file = join(getPersistentDataDir(), TRAFFIC_RETENTION_REPORT);
-  writeJson(file, report);
-}
-
-export function readTrafficRetentionReport() {
-  const file = join(getPersistentDataDir(), TRAFFIC_RETENTION_REPORT);
-  return readJson(file, null);
 }
 
 export function publicGbpStatus(row) {
@@ -361,7 +230,8 @@ export function getCommerceSnapshot(siteKey) {
   const key = compact(siteKey);
   if (!key) return null;
   const map = readJson(commercePath(), {});
-  return rowForKey(map, key);
+  const row = map[key];
+  return row && typeof row === 'object' ? row : null;
 }
 
 export { subjectKey };

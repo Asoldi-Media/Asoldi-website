@@ -40,7 +40,6 @@ import { normalizeDeveloperGoals } from '../lib/developer-goals.js';
 import { normalizeDueDate } from '../lib/website-due.js';
 import { listSalesOffers, normalizeOfferSentContent } from './sales-offers.js';
 import { legalSnapshotPatch } from '../lib/legal/binding.js';
-import { contractTermsExtOnWrite } from '../lib/contract-terms-version.js';
 import {
   carryFutureKeys,
   FUTURE_CLIENT_KEYS,
@@ -1035,9 +1034,7 @@ function updateSalesClientInternal(id, updates = {}) {
     updatedAt: nowIso(),
   };
   const legalExt = legalExtOnSigning(current, merged);
-  const signingExt = earlierSignatureExt(current, merged, legalExt);
-  const ext = extWithContractTerms(current, merged, signingExt || legalExt, true);
-  const next = normalizeSalesClient(ext ? { ...merged, ext } : merged);
+  const next = normalizeSalesClient(legalExt ? { ...merged, ext: legalExt } : merged);
   state[index] = next;
   writeState(state);
   return next;
@@ -1060,37 +1057,6 @@ function legalExtOnSigning(current, merged) {
   } catch (error) {
     console.error('[legal] signing snapshot failed', current?.id, error?.message || error);
     return undefined;
-  }
-}
-
-// The earliest signature time that was recorded and later removed, so a corrected tick keeps it.
-function earlierSignatureExt(current, merged, legalExt) {
-  if (current?.progression?.contractSigned !== true || merged?.progression?.contractSigned === true) return undefined;
-  try {
-    const currentMs = Date.parse(String(current?.contractSignedAt ?? ''));
-    if (!Number.isFinite(currentMs)) return undefined;
-    const source = legalExt || merged?.ext;
-    const base = source && typeof source === 'object' && !Array.isArray(source) ? source : {};
-    const previous = base.contractSigning;
-    const signing = previous && typeof previous === 'object' && !Array.isArray(previous) ? previous : {};
-    const earlierMs = Date.parse(String(signing.earlierSignedAt ?? ''));
-    const chosen = Number.isFinite(earlierMs) && earlierMs < currentMs ? earlierMs : currentMs;
-    return {
-      ...base,
-      contractSigning: { ...signing, earlierSignedAt: new Date(chosen).toISOString() },
-    };
-  } catch (error) {
-    console.error('[contract-terms] earlier signature time was not stored', current?.id, error?.message || error);
-    return undefined;
-  }
-}
-
-function extWithContractTerms(current, merged, baseExt, recordEarlier) {
-  try {
-    return contractTermsExtOnWrite(current, merged, baseExt, { now: nowIso(), recordEarlier });
-  } catch (error) {
-    console.error('[contract-terms] stamp was not stored', current?.id, error?.message || error);
-    return baseExt;
   }
 }
 
@@ -1150,8 +1116,7 @@ export function patchSalesClientsById(entries = []) {
       updatedAt: Object.prototype.hasOwnProperty.call(patch, 'updatedAt') ? patch.updatedAt : client.updatedAt,
     };
     const legalExt = legalExtOnSigning(client, merged);
-    const ext = extWithContractTerms(client, merged, legalExt, false);
-    return normalizeSalesClient(ext ? { ...merged, ext } : merged);
+    return normalizeSalesClient(legalExt ? { ...merged, ext: legalExt } : merged);
   });
   if (updated) writeState(next);
   return { total: state.length, updated };

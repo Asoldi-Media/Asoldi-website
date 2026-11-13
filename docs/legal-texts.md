@@ -13,69 +13,12 @@ recorded from the code before the catalog (`node scripts/legal/dark-surface.mjs 
 export of that code). The baseline covers every contract fixture both as a sent offer and as an
 unsent one (draft, review requested, verified), which is what the preview, the PDF attached at send
 and the signed contract show. A hub that never turned the switch on writes no new data: the signing
-snapshot needs an offer stamped while the switch was on. Before switching on,
-`retention.analyticsTraffic` must be enabled in `auto` (the settings save refuses otherwise), and
-each client CMS must also be running its own deletion rule for visit rows; the hub cannot see a
-CMS's rule, so that is checked by hand per CMS. A later save may turn the deletion off, switch it
-to shadow or pause it, and a pause must always work. While the legal texts stay on and
-`retention.analyticsTraffic` is not running in auto, the settings screen shows a warning and the
-retention job logs one.
+snapshot needs an offer stamped while the switch was on.
 
 Turning the switch off after an on-period stops new catalog contracts, but keeps what was sent: an
 offer stamped while the switch was on keeps rendering its version (preview, PDF, the signed copy
 stored at acceptance), and `GET /api/legal/texts/<vilkar|personvern|databehandleravtale>?version=<n>`
 keeps answering once stamped offers exist, so the links in those contracts resolve.
-
-## Contract period wording by signature time
-
-Section 3 of a contract has two wordings for moving to a lower tier. Version 1, the sentence a
-contract kept when it was signed before the current wording, says the client cannot downgrade once
-higher-level functionality has been added (`Kunden kan ikke nedgradere til et lavere nivå etter at
-funksjonalitet fra et høyere nivå er lagt til.` / `Clients cannot downgrade to a lower tier once
-higher-level functionality has been added.`). Version 2, the current wording, says the client can
-move down to a lower tier by agreement with Asoldi.
-
-A signature recorded by this build is stamped with the wording version in force at that moment, on
-`client.ext.contractTerms`. A signed contract renders the stamped version of the signature that
-applies to that offer. A signature with no stamp was recorded by the earlier build and renders
-version 1. An offer that is not signed renders the current version. Nothing reads a clock or a
-file while rendering. A stamp version higher than the current one renders as the current version.
-A stamp counts only when its version is a whole number of at least 1.
-
-The signature that applies is the earliest recorded time at or after the offer's send time, chosen
-from the client's `contractSignedAt` (the current signature) and the remembered earlier time
-`ext.contractSigning.earlierSignedAt` (the earliest signature time that was recorded and later
-removed; a change of several clients in one write does not record it). When those two times are
-equal, the current signature applies. When the offer has no send time, the earliest of those times
-is used. When every recorded time is before the send time, the offer counts as signed only when the
-client's site plan names that offer (the site-plan signature); its time is then the latest
-`offer-upgrade` entry in the plan history at or after the send time, or the send time when there is
-no such entry. When nothing was recorded, the offer is signed with no time.
-
-The current signature renders the version on `ext.contractTerms.signed` when that stamp is valid,
-and version 1 when it is missing or not. The stamp is valid when its version is a whole number of
-at least 1 and `signedAt` is the same text as the client's stored `contractSignedAt` (surrounding
-space removed on both). The earlier signature renders `ext.contractTerms.earlierVersion` when that
-is a valid version, and version 1 when it is absent or not. The site-plan signature renders
-`ext.contractTerms.plan.version` when `plan.offerId` is that offer's id and the version is valid,
-and version 1 otherwise.
-
-`ext.contractTerms.signed` is `{ version, signedAt, at }`, written when the signed tick turns on.
-`signedAt` is the `contractSignedAt` the store keeps after that write, or `''` when the write
-recorded no time. `at` is when the stamp was written. `earlierVersion` is the version of the
-signature whose time is kept in `ext.contractSigning.earlierSignedAt`; it is omitted when that
-signature had no valid stamp. `plan` is `{ offerId, version, at }`, written when an offer is taken
-into the site plan. `ext.contractSigning` still holds only `earlierSignedAt`. A signed PDF already
-filed is never rewritten.
-
-**Limits.** The recorded time is when the hub recorded the signature, not the moment of signing. A
-paper contract signed earlier and first ticked under this build is stamped with the current
-version, and so is a signed PDF that was sent out by the earlier build and arrives by mail after
-this build went live (the filed signed PDF itself is never rewritten). Correcting such a stamp is a
-manual data change for the owner. A tick set by mistake after the offer was sent and removed again
-still counts as the first recorded time. A rollback needs no step: the earlier build ignores
-`ext.contractTerms`, and signatures it records get no stamp and so keep version 1 after a later
-deploy.
 
 ## Parts
 
@@ -88,8 +31,7 @@ deploy.
 | Host snapshots | `scripts/legal/hosts-{hub,maker,cms}.json`, written by `scripts/legal/scan-hosts.mjs` |
 | DPA versions and signing | `lib/legal/dpa.js` |
 | Version binding | `lib/legal/binding.js`; offers stamped in `data/sales-offers.js`, signing snapshot in `data/sales.js` |
-| Terms update list, notice draft and notice record | `lib/legal/terms-update.js` (drafts and records; does not send) |
-| Terms update notice mail | `lib/legal/terms-update-send.js`, `POST /api/admin/legal/terms-update/:clientId/send` |
+| Terms update list, notice draft and notice record | `lib/legal/terms-update.js` (sends nothing) |
 | Routes | `lib/routes/legal-routes.js` |
 | Pages | `app/pages/legal/CatalogLegalPage.tsx`, `app/data/catalogLegalTexts.js`, `app/components/client/ClientLegalCard.tsx`, the portal plan picker and checkout |
 
@@ -112,21 +54,13 @@ Asoldi's own terms are between businesses. Clauses about what a client's site sa
 consumers (shop, bookings, legal pages) are marked `consumerFacing` and follow Forbrukertilsynet's
 standard terms of sale.
 
-## What the clauses cover
-
-Besides the services and add-ons, the catalog has clauses for: changing the plan (`general.planChange`: an upgrade is a new offer that applies from acceptance and never changes a signed offer; a downgrade is agreed with Asoldi; `general.term` says the same: a downgrade is by agreement, applies from the time Asoldi records it, and the higher-tier functions are removed from the site); the end of the agreement (SEO maintenance stops with the other running services at the end of the paid period, the site stays up for the grace days, the export that exists today); the self-booking link (`privacy.booking`: a signed single-use link that expires after three weeks; the nonce is kept with the client id, purpose and booked time until a later booking clears the log, at the earliest 60 days after the link expired); statistics without cookies or browser storage and click-to-load embeds (`privacy.siteAnalytics`: one stored row per event with the event type, a visitor key and a session key that change every day, the device class, the page address, on a click the address of the clicked link, the referrer, the host, the time on the page and the time, deleted automatically after 26 months, in the CMS and at Asoldi, also when the agreement ended before that; click-to-load covers third-party frames (iframe) only, other third-party content such as fonts, scripts and images loads without a click, and a remembered frame choice is a necessary cookie for 180 days); automatic mail from a client's site (`dpa.siteMail`: double opt-in, abandoned cart only with the buyer's consent, back in stock, review request, win-back, every mail with an unsubscribe link); and the retention schedule of the CMS (`dpa.cmsRetention`: report mode first, deletion only when Asoldi has turned it on for the site after reading the report, with a backup before the first deletion; orders and the other shop rows have no automatic deletion period; visit statistics are kept 26 months). The link network clause says links end with the subscription. `scripts/legal-catalog.test.mjs` checks that these clauses reach the rendered documents, and that the statistics clause names every field of a stored visit row (`lib/site-public-guards.js`, `data/client-analytics.js`) and that rows older than 26 months are removed by the retention job; `scripts/plan-change.test.mjs` checks the downgrade wording next to the downgrade itself. A stored field the clause does not name fails the test until the clause is updated.
-
 ## Versions
 
 - Every change to a clause, to the register or to a rendered document needs a new
-  `CATALOG_VERSION` once that version is released; a change to the DPA or its appendix also needs
-  a new `DPA_VERSION`. `node scripts/legal-render.mjs --write` writes a missing archive and the other
-  generated files, and refuses to change an archive that exists with other texts: bump
-  `CATALOG_VERSION` first, then `--write`, and the previous file stays. Only while no client is bound
-  to the version (catalog version 1 until the legal texts are switched on) may
-  `--write --unreleased` rewrite that version's archive in place. `--check` (part of
-  `npm run test:legal`) fails when anything is stale, and that failure still says to bump
-  `CATALOG_VERSION`.
+  `CATALOG_VERSION`; a change to the DPA or its appendix also needs a new `DPA_VERSION`.
+  `node scripts/legal-render.mjs --write` archives the new version and rewrites the generated files;
+  it refuses to rewrite an archived version with different content. `--check` (part of
+  `npm run test:legal`) fails when anything is stale.
 - Published texts never depend on stored settings. The archive is rendered with the code defaults of
   the automation settings and the personal-data registry's retention text
   (`archiveRenderOptions()` in `lib/legal/texts.js`), records those values under `published`
@@ -137,13 +71,8 @@ Besides the services and add-ons, the catalog has clauses for: changing the plan
   `settingsDrift`: stored settings (grace days, one-time multiplier and months, change time,
   retention) that differ from the published values. Publishing a new value needs a new version.
 - The archive also holds the wording a catalog contract adds around the clauses (the introduction's
-  legal sentence and Section 4 from `lib/legal/contract.js`, under `contract`). A contract bound to
-  an older version renders that wording from the archive. The current version is rendered from the
-  code, which is what `--check` compares with the archive, so a wording change fails `--check`
-  until the current file is refreshed or a new `CATALOG_VERSION` is archived.
-- Published Vilkår name each tier without a list price and say the price is in the offer. The
-  price stays on the offer (stamped when it is sent) and on the pricing cards. A contract's own
-  lines still come from the offer.
+  legal sentence and Section 4 from `lib/legal/contract.js`, under `contract`), so `--check` fails
+  when that wording changes without a new `CATALOG_VERSION`.
 - An offer sent while the switch is on carries `dpaVersion` (also on each alternative) and
   `ext.legal = {catalogVersion, stampedAt, tiers, agreedKeywordsText?}`: what each tier contained
   and the client's agreed keywords at send. Its contract renders that version with that scope,
@@ -244,9 +173,8 @@ module evaluation (`personalDataReady`, `seoModulesReady`), so they may import t
 |---|---|---|
 | `GET /api/legal/texts/:doc?version=` | public | `vilkar`, `personvern`, `databehandleravtale` (`version=<n>` an archived version, `version=legacy` `{legacy:true}`), `salg` (with `checkoutPromises`), `kontrakt?tier=<tier id>`, `dpa-vedlegg` |
 | `GET /api/client/legal` | client | the bound version, the DPA status, the links to the texts in force and `canSign` |
-| `POST /api/client/dpa/sign` | client (owner or admin of the business that owns the resolved offer) | signs the current DPA (idempotent); `403 {code:'not-authorized'}` for a collaborator or an inactive membership |
-| `GET /api/admin/legal/terms-update` | admin | clients on an older version with a draft notice each, `settingsDrift`; `sends: false` (this list sends nothing) |
-| `POST /api/admin/legal/terms-update/:clientId/send` | admin | sends that client's terms-update notice; see below |
+| `POST /api/client/dpa/sign` | client (owner or admin of the business) | signs the current DPA (idempotent); `403 {code:'not-authorized'}` for other members |
+| `GET /api/admin/legal/terms-update` | admin | clients on an older version with a draft notice each, `settingsDrift`; `sends: false` |
 
 ## Sales copy and portal
 
@@ -255,57 +183,9 @@ With the switch on, the pricing cards and the portal plan picker and checkout sh
 today), so the static "30 dager penger tilbake", "Ingen oppstartsgebyr" and "24/7 support" promises
 are not shown.
 
-## Signing, older versions and English contracts
-
-`canSign` is the membership of the business that owns the resolved offer (the offer's `businessId`,
-or the portal profile linked to the offer's sales client), not the business that happens to be
-active in the portal. An owner or admin of that business may sign. A collaborator, or a membership
-that is not active, gets `canSign: false` and `403 {code:'not-authorized'}`. An account with no
-business memberships may still sign, as before.
-
-An English catalog contract explains Section 5 from the clauses' English texts for every tier,
-including a custom plan. A custom plan with no services has no Section 5 lines. It does not fall
-back to the static English service text.
-
-With the switch off, unsent offers (draft, review requested, verified) stay on the static contract.
-`scripts/contract-copy.test.mjs` compares them with the baseline, and a change to that static text
-makes the comparison fail. The baseline file is not rewritten for that.
-
-An accepted upgrade offer (`lifecycle.planChange` in auto, for a pilot) rebinds `client.ext.legal`
-to the accepted offer's stamped catalog version, offer id and DPA version. The notice and any other
-`ext` keys stay. An offer with no stamp changes nothing, whatever the legal switch is.
-
-## Terms update notice
-
-A staff member sends the notice. Nothing sends it on a timer.
-
-`POST /api/admin/legal/terms-update/:clientId/send` (admin). While `legal.catalogTexts` is off the
-route answers `404 {code:'disabled'}`, before authentication, like the other legal routes. Without
-admin credentials it answers 401.
-
-The client must be on an older version, and must not already have a pending notice for the current
-version. Otherwise the route answers `409 {code:'no-update'}`. Other refusals have their own code:
-`409 no-recipient` (the client has no contact e-mail), `409 busy` (another send holds the lease) and
-`409 already-sent`. A mail transport that throws gives `502 {code:'send-failed'}` and records nothing.
-
-The mail kind is `emails.termsUpdate` (service sender, not legacy, release-gated, default shadow).
-Its mode is its own (`spineModeForClient('emails.termsUpdate')`), not the delivery gate. The service
-sender is `sender.service`: account key `damian` is `damian@asoldi.com`, and the reply-to is the one
-in settings (`alexander@asoldi.com`).
-
-- off or paused: `409 {code:'off'|'paused'}`, nothing written.
-- shadow: one draft in the safe-mode outbox (channel `delivery-shadow`). Nothing is recorded on the client.
-- auto: sent through `deliverDeliveryEmail` (`lib/email.js`, so safe mode applies), then
-  `termsNoticePatch` records `client.ext.legal.notice`, and a delivery-audit row is written. A second
-  send is refused while that notice is pending. Auto still requires the client to be in `pilotClientIds`.
-
-`PUT /api/admin/automation-settings` cannot set `emails.termsUpdate.mode` to `auto` until
-`recordReleasePass('emails.termsUpdate', ...)` has recorded a pass.
-
-The end-to-end release case is added when the release-suite harness is merged. It is not on this tree.
-
 ## Not in this part
 
-- The DPA signing mail.
+- The terms-update notice mail and its email kind (sent by the release suite), and the DPA signing
+  mail.
 - Client-site legal pages built from the same clauses: they will read `GET /api/legal/texts/:doc`
   and the `consumerFacing` clauses.

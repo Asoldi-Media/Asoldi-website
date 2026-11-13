@@ -4,7 +4,6 @@ import { API, authHeaders } from '../shared';
 import { FirefliesHealthCard } from './FirefliesHealthCard';
 import { MakerHostsCard } from './MakerHostsCard';
 import { AiStatusCard } from './AiStatusCard';
-import { CmsRolloutCard } from './CmsRolloutCard';
 
 type EgressRule = { key: string; label: string; on: boolean; readOnly: boolean; hosts: string[] };
 type Intent = { at: string; kind: string; detail: string; layer?: string; host?: string };
@@ -166,7 +165,6 @@ export function SystemSafetySection() {
       <div key="fireflies-health"><FirefliesHealthCard /></div>
       <MakerHostsCard />
       <AiStatusCard />
-      <CmsRolloutCard />
 
       {snapshot.safeMode && (
         <div className="grid gap-4 md:grid-cols-3">

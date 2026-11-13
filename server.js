@@ -38,8 +38,6 @@ import { createHeartbeatLimits, heartbeatMarksSeen, registerSiteCredentialRoutes
 import { registerDeliveryRoutes } from './lib/routes/delivery-routes.js';
 import { registerCmsFeatureRoutes } from './lib/routes/cms-feature-routes.js';
 import { registerOptionalRoutes } from './lib/routes/optional-routes.js';
-import { startEmailLogPruneLoop } from './lib/email-log.js';
-import { startTrafficRetentionLoop } from './lib/analytics-traffic-retention.js';
 import { websitePlanForNewSite } from './lib/cms-entitlements.js';
 import { runDeliverySchemaStartupSnapshot } from './lib/delivery-snapshots.js';
 import { chosenWebsiteTier, makerSitePlanPayload, websiteTierIdForClient } from './lib/site-plan.js';
@@ -123,7 +121,6 @@ import { registerSecurityAdminRoutes } from './lib/security-admin-routes.js';
 import { createMakerAuth } from './lib/maker-auth.js';
 import { registerMakerHostRoutes } from './lib/routes/maker-host-routes.js';
 import { developmentGetLoopScope, startDeliveryLoop } from './lib/delivery-loop.js';
-import { startCmsFleetMonitor, startCmsWakePing } from './lib/cms-fleet-monitor.js';
 import { noteMakerAuthAlert } from './lib/delivery-alerts.js';
 import { noteDeveloperHandoffAccepted } from './lib/delivery-jobs.js';
 import { readBuildInfo } from './lib/build-info.js';
@@ -2994,15 +2991,6 @@ function getMakerCallbackToken() {
 // are counted (also header-less ones: that is what unauthenticated probing looks like).
 const makerAuth = createMakerAuth({ legacyHolder: MAKER_CALLBACK_TOKEN_HOLDER, dataDir: getPersistentDataDir(), onAlert: noteMakerAuthAlert });
 const { requireMakerHost } = makerAuth;
-// The two read routes the Maker handoff and run adoption call: staff sign-in as before, or a Maker host
-// token holding the sales-read scope (GET only; every other admin route refuses the token).
-const salesOrMakerRead = makerAuth.hostReadOr('sales-read', (req, res, next) => salesAuth(req, res, next), (result) => ({
-  accountKey: `maker-host:${result.hostId}`,
-  isAdmin: true,
-  role: 'admin',
-  username: 'maker-host',
-  makerHost: true,
-}));
 
 function secureStringEqual(left = '', right = '') {
   const a = String(left || '');
@@ -10111,7 +10099,7 @@ app.post('/api/admin/users', adminAuth, async (req, res) => {
     return res.status(400).json({ message: 'Send-from must be an @asoldi.com address, for example alexander@asoldi.com.' });
   }
   if (phoneIsInvalid(phone)) {
-    return res.status(400).json({ message: 'Phone number must be a valid number, for example +47 400 00 000.' });
+    return res.status(400).json({ message: 'Phone number must be a valid number, for example +47 923 31 098.' });
   }
   if (role === 'sales' && !store.normalizePhone(phone)) {
     return res.status(400).json({ message: PHONE_REQUIRED_MESSAGE });
@@ -10133,7 +10121,7 @@ app.put('/api/admin/users/:id', adminAuth, async (req, res) => {
   const existing = await store.getUserById(id);
   if (!existing) return res.status(404).json({ message: 'User not found' });
   if (phoneIsInvalid(phone)) {
-    return res.status(400).json({ message: 'Phone number must be a valid number, for example +47 400 00 000.' });
+    return res.status(400).json({ message: 'Phone number must be a valid number, for example +47 923 31 098.' });
   }
   // Sales reps are required to have a number: block clearing it, and block the role change without one.
   const nextPhone = phone === undefined ? store.normalizePhone(existing.phone) : store.normalizePhone(phone);
@@ -10189,7 +10177,7 @@ app.put('/api/admin/me/sender', adminAuth, async (req, res) => {
     return res.status(400).json({ message: 'Send-from must be an @asoldi.com address.' });
   }
   if (phoneIsInvalid(phone)) {
-    return res.status(400).json({ message: 'Phone number must be a valid number, for example +47 400 00 000.' });
+    return res.status(400).json({ message: 'Phone number must be a valid number, for example +47 923 31 098.' });
   }
   if (phone !== undefined && !store.normalizePhone(phone)) {
     return res.status(400).json({ message: 'Admin must have a phone number — it is printed in offers and confirmations you send.' });
@@ -12643,10 +12631,6 @@ async function handleStripeWebhook(req, res) {
         const invoice = event.data.object || {};
         const profile = clientPortal.getClientProfileByStripeCustomerId(sanitizeText(invoice.customer));
         if (profile) clientPortal.setClientPayment(profile.userId, { status: 'past_due' });
-        // Cancellation switch: the delivery state notes the failed payment (nothing while it is off).
-        await import('./lib/delivery-lifecycle.js')
-          .then((lifecycle) => lifecycle.onPaymentFailed(invoice))
-          .catch((error) => console.error('[lifecycle] payment failed', sanitizeText(error?.message) || error));
         break;
       }
       case 'customer.subscription.deleted': {
@@ -12659,17 +12643,6 @@ async function handleStripeWebhook(req, res) {
             canceledAt: nowIso(),
           });
         }
-        // Cancellation switch: the delivery state notes the cancellation (nothing while it is off).
-        await import('./lib/delivery-lifecycle.js')
-          .then((lifecycle) => lifecycle.onSubscriptionEnded(sub))
-          .catch((error) => console.error('[lifecycle] subscription ended', sanitizeText(error?.message) || error));
-        break;
-      }
-      case 'invoice.paid': {
-        // Cancellation switch: a paid invoice ends a failed-payment state (nothing while it is off).
-        await import('./lib/delivery-lifecycle.js')
-          .then((lifecycle) => lifecycle.onPaymentRecovered(event.data.object || {}))
-          .catch((error) => console.error('[lifecycle] payment recovered', sanitizeText(error?.message) || error));
         break;
       }
       default:
@@ -14042,7 +14015,7 @@ app.get('/api/admin/sales/preview-backfill', salesAuth, (req, res) => {
 });
 
 // Debug: list the files stored for a client's public preview snapshot.
-app.get('/api/admin/sales/:id/preview-files', salesOrMakerRead, async (req, res) => {
+app.get('/api/admin/sales/:id/preview-files', salesAuth, async (req, res) => {
   const client = sales.getSalesClientById(req.params.id);
   if (!client) return res.status(404).json({ message: 'Sales client not found.' });
   if (!canAccessSalesClient(req, client)) return res.status(403).json({ message: 'Not your sales client.' });
@@ -14221,16 +14194,9 @@ app.post('/api/admin/sales/refresh-upcoming-links', salesAuth, async (req, res) 
   res.json({ ok: true, count: results.length, results });
 });
 
-app.get('/api/admin/sales', salesOrMakerRead, async (req, res) => {
+app.get('/api/admin/sales', salesAuth, async (req, res) => {
   const all = cachedSalesListRows();
   const productFilter = sanitizeText(req.query?.product).toLowerCase();
-  if (req.makerHostRead) {
-    // A Maker host reads the client rows only: no calendar, sender or owner list.
-    const rows = productFilter === 'asoldi' || productFilter === 'ssu'
-      ? all.filter((client) => sales.normalizeSalesProduct(client.product) === productFilter)
-      : all;
-    return res.json({ clients: rows, isAdmin: false });
-  }
   const owned = req.salesUser.isAdmin
     ? all
     : all.filter((client) => canAccessSalesClient(req, client));
@@ -15849,11 +15815,44 @@ async function sendDueWorkshopDeskEmails() {
 }
 
 async function sendIterationMeetingEmail(client, meeting, salesUser) {
-  const { sendIterationMeetingMail } = await import('./lib/meeting-booking.js');
-  return sendIterationMeetingMail(client, meeting, {
-    resolveSender: () => resolveSalesSenderForAccount(salesUser),
-    bcc: (to) => salesEmailCopyBcc(to),
+  const recipient = sanitizeText(client?.contactEmail);
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) {
+    return { sent: false, warning: 'Iterasjons-e-post ble ikke sendt: kunden mangler e-post.' };
+  }
+  if (!emailLib.canSendEmail()) {
+    return { sent: false, warning: 'Iterasjons-e-post ble ikke sendt: e-post er ikke konfigurert.' };
+  }
+  const sender = await resolveSalesSenderForAccount(salesUser);
+  const calendar = { meetLink: meeting.meetLink, eventId: meeting.calendarEventId };
+  const built = await tryBuildSalesIterationEmail(client, calendar, {
+    sender,
+    iteration: {
+      dueAt: meeting.dueAt,
+      meetLink: meeting.meetLink,
+    },
   });
+  if (!built) {
+    return { sent: false, warning: '' };
+  }
+  const synthetic = buildIterationSyntheticMeetingClient(client, meeting);
+  const invite = buildSalesCalendarInvite(synthetic, calendar, {
+    organizerEmail: DAMIAN_WORKSHOP_CALENDAR_EMAIL,
+    organizerName: 'Damian',
+    durationMinutes: ITERATION_DURATION_MINUTES,
+    summary: `Asoldi · ${ITERATION_DEFAULT_NAME} · ${sanitizeText(client.businessName) || 'kunde'}`,
+  });
+  await emailLib.sendEmail({
+    to: recipient,
+    from: built.from,
+    replyTo: built.replyTo,
+    bcc: salesEmailCopyBcc(recipient),
+    subject: built.subject,
+    text: built.text,
+    html: built.html,
+    attachments: built.attachments,
+    icalEvent: invite || undefined,
+  });
+  return { sent: true };
 }
 
 app.patch('/api/admin/sales/:id/workshop-action', salesAuth, async (req, res) => {
@@ -16192,16 +16191,98 @@ app.post('/api/admin/sales/:id/workshop/iteration-meeting', salesAuth, async (re
   if (!requireOfferAdmin(req, res)) return;
   const existing = sales.getSalesClientById(req.params.id);
   if (!existing) return res.status(404).json({ message: 'Sales client not found.' });
+  const record = getWorkshopRecord(existing);
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const nextMeeting = normalizeIterationMeeting({
+    ...record.iterationMeeting,
+    dueAt: Object.prototype.hasOwnProperty.call(body, 'dueAt') ? body.dueAt : record.iterationMeeting.dueAt,
+    format: Object.prototype.hasOwnProperty.call(body, 'format') ? body.format : record.iterationMeeting.format,
+    addToCalendar: Object.prototype.hasOwnProperty.call(body, 'addToCalendar')
+      ? body.addToCalendar
+      : record.iterationMeeting.addToCalendar,
+    calendarEventId: record.iterationMeeting.calendarEventId,
+    meetLink: record.iterationMeeting.meetLink,
+    firefliesMeetingId: record.iterationMeeting.firefliesMeetingId,
+    confirmationSentAt: record.iterationMeeting.confirmationSentAt,
+  });
+  const send = Boolean(body.send);
+  if (send && !nextMeeting.dueAt) {
+    return res.status(400).json({ message: 'Sett tid før du sender iterasjonsmøtet.' });
+  }
+  const late = rejectActionAfterDueDate(nextMeeting.dueAt, existing);
+  if (late) return res.status(400).json({ message: late });
+  if (!send) {
+    const updated = sales.setSalesWorkshop(existing.id, mergeWorkshopRecord(record, {
+      iterationMeeting: nextMeeting,
+    }));
+    return res.json({ client: jsonSalesClient(updated), warnings: [] });
+  }
   try {
-    const { bookIterationMeeting } = await import('./lib/meeting-booking.js');
-    const result = await bookIterationMeeting(existing, req.body, {
-      sendMail: (client, meeting) => sendIterationMeetingEmail(client, meeting, req.salesUser),
+    const sync = await syncIterationCalendar({
+      client: existing,
+      previousMeeting: record.iterationMeeting,
+      nextMeeting,
     });
-    if (result.kick) kickFirefliesLiveJoins(result.payload.client);
-    const payload = { ...result.payload };
-    if (Object.prototype.hasOwnProperty.call(result.payload, 'client')) payload.client = jsonSalesClient(result.payload.client);
-    if (result.status === 200) return res.json(payload);
-    return res.status(result.status).json(payload);
+    const warnings = [...(sync.warnings || [])];
+    if (sync.error) {
+      const meeting = {
+        ...sync.meeting,
+        confirmationSentAt: record.iterationMeeting.confirmationSentAt,
+        sentAt: '',
+      };
+      const updated = sales.setSalesWorkshop(existing.id, mergeWorkshopRecord(record, {
+        iterationMeeting: meeting,
+      }));
+      return res.status(409).json({
+        message: sync.error,
+        warnings,
+        client: jsonSalesClient(updated || existing),
+        emailSent: false,
+      });
+    }
+    let meeting = {
+      ...sync.meeting,
+      confirmationSentAt: record.iterationMeeting.confirmationSentAt,
+    };
+    let emailSent = false;
+    if (iterationEmailShouldSend(record.iterationMeeting, meeting, { send }) && iterationInvitesClient(meeting)) {
+      const hostOk = workshopInviteHostOk({
+        googleEmail: DAMIAN_WORKSHOP_CALENDAR_EMAIL,
+        organizerEmail: DAMIAN_WORKSHOP_CALENDAR_EMAIL,
+        meetLink: meeting.meetLink,
+        firefliesInvited: Boolean(meeting.firefliesInvitedAt),
+      });
+      if (!hostOk) {
+        const updated = sales.setSalesWorkshop(existing.id, mergeWorkshopRecord(record, {
+          iterationMeeting: {
+            ...meeting,
+            confirmationSentAt: record.iterationMeeting.confirmationSentAt,
+            sentAt: '',
+          },
+        }));
+        return res.status(409).json({
+          message: 'Google Meet ble ikke opprettet med damian@asoldi.com som eier. E-posten ble ikke sendt.',
+          warnings,
+          client: jsonSalesClient(updated || existing),
+          emailSent: false,
+        });
+      }
+      try {
+        const mailed = await sendIterationMeetingEmail(existing, meeting, req.salesUser);
+        emailSent = Boolean(mailed.sent);
+        if (mailed.warning) warnings.push(mailed.warning);
+        if (emailSent) meeting = { ...meeting, confirmationSentAt: new Date().toISOString() };
+      } catch (error) {
+        warnings.push(`Iterasjons-e-post feilet: ${sanitizeText(error?.message) || 'ukjent feil'}`);
+      }
+    }
+    const updated = sales.setSalesWorkshop(existing.id, mergeWorkshopRecord(record, {
+      iterationMeeting: meeting,
+    }));
+    const client = updated || existing;
+    // The live-join loop sends Fireflies at the iteration start, mail or not.
+    kickFirefliesLiveJoins(client);
+    return res.json({ client: jsonSalesClient(client), warnings, emailSent });
   } catch (error) {
     return res.status(httpStatusFromError(error, 400)).json({
       message: sanitizeText(error?.message) || 'Kunne ikke sende iterasjonsmøtet.',
@@ -22057,10 +22138,6 @@ function startBackgroundJobs() {
     },
     inboxBot: () => startInboxBotLoop(),
     delivery: () => startDeliveryLoop({ sales, hub, listDeveloperOwnerOptions: () => listDeveloperOwnerOptions({ isAdmin: true }) }),
-    emailLogPrune: () => startEmailLogPruneLoop(),
-    analyticsTrafficRetention: () => startTrafficRetentionLoop(),
-    cmsEnforcement: () => startCmsFleetMonitor({ hub }),
-    cmsWakePing: () => startCmsWakePing({ hub }),
     signedContractBackfill: () => runSignedContractBackfillOnce().catch((error) => {
       console.error('[signed-contract] startup backfill failed', sanitizeText(error?.message) || error);
     }),

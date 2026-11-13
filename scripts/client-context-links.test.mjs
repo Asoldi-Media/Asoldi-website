@@ -10,74 +10,74 @@ import {
 
 const client = {
   id: 'c1',
-  businessName: 'Havnegata Grill',
-  meetingPlace: 'Havnegata 1, Oslo',
+  businessName: 'Frogner Grill',
+  meetingPlace: 'Frognerveien 1, Oslo',
 };
 
-const nordvik = {
-  businessName: 'Nordvik Bydelskafe',
-  websiteUrl: 'https://nordvikcafe.test',
+const byneset = {
+  businessName: 'Byneset Bydelskafe',
+  websiteUrl: 'https://bynesetcafe.no',
 };
 
 test('one Google query uses the business name without quotes', () => {
   const queries = buildContextSearchQueries(client);
   assert.equal(queries.length, 1);
-  assert.equal(queries[0], 'Havnegata Grill');
+  assert.equal(queries[0], 'Frogner Grill');
 });
 
 test('legal AS is stripped from the search name', () => {
   assert.equal(buildContextSearchQueries({
-    businessName: 'Havnegata Grill AS',
+    businessName: 'Frogner Grill AS',
     industry: 'restaurant',
-  })[0], 'Havnegata Grill');
+  })[0], 'Frogner Grill');
 });
 
 test('short names get the industry on the query', () => {
   assert.equal(buildContextSearchQueries({
-    businessName: 'Kvist AS',
+    businessName: 'Rosto AS',
     industry: 'restaurant',
-  })[0], 'Kvist restaurant');
+  })[0], 'Rosto restaurant');
 });
 
 test('a foreign restaurant with the same short name is dropped', () => {
   const verdict = scoreContextLink({
-    url: 'https://www.tripadvisor.com/Restaurant_Review-g1-d1-Reviews-Restaurant_Kvist-Leiden_South_Holland_Province.html',
-    title: 'RESTAURANT KVIST, Leiden - Restaurant Reviews',
-    snippet: 'Restaurant Kvist in Leiden, Netherlands.',
-  }, { businessName: 'Kvist', industry: 'restaurant' });
+    url: 'https://www.tripadvisor.com/Restaurant_Review-g188630-d23560936-Reviews-Restaurant_Rosto-Leiden_South_Holland_Province.html',
+    title: 'RESTAURANT ROSTO, Leiden - Restaurant Reviews',
+    snippet: 'Restaurant Rosto in Leiden, Netherlands.',
+  }, { businessName: 'Rosto', industry: 'restaurant' });
   assert.equal(verdict.keep, false);
   assert.equal(verdict.reason, 'not-norway');
 });
 
-test('Nordvik Bydelskafe is searched as typed and does not append the place', () => {
+test('Byneset Bydelskafe is searched as typed and does not append the place', () => {
   const queries = buildContextSearchQueries({
-    ...nordvik,
-    place: 'Nordvik',
-    meetingPlace: 'Nordvik',
+    ...byneset,
+    place: 'Byneset',
+    meetingPlace: 'Byneset',
   });
-  assert.equal(queries[0], 'Nordvik Bydelskafe');
+  assert.equal(queries[0], 'Byneset Bydelskafe');
 });
 
 test('maps, email, Instagram and Google search pages are not kept', () => {
   assert.equal(scoreContextLink({
     url: 'https://www.google.com/maps?cid=1',
-    title: 'Havnegata Grill',
-    snippet: 'Havnegata Grill on Maps',
+    title: 'Frogner Grill',
+    snippet: 'Frogner Grill on Maps',
   }, client).keep, false);
   assert.equal(scoreContextLink({
-    url: 'mailto:post@example.com',
+    url: 'mailto:post@frognergrill.no',
     title: 'email',
     snippet: '',
   }, client).keep, false);
   assert.equal(scoreContextLink({
-    url: 'https://www.instagram.com/havnegatagrill/',
-    title: 'Havnegata Grill',
-    snippet: 'Havnegata Grill on Instagram',
+    url: 'https://www.instagram.com/frognergrill/',
+    title: 'Frogner Grill',
+    snippet: 'Frogner Grill on Instagram',
   }, client).keep, false);
   assert.equal(scoreContextLink({
-    url: 'https://www.google.com/search?q=havnegata',
+    url: 'https://www.google.com/search?q=frogner',
     title: 'Google',
-    snippet: 'Havnegata Grill',
+    snippet: 'Frogner Grill',
   }, client).keep, false);
 });
 
@@ -91,72 +91,72 @@ test('a result about another business is rejected', () => {
   assert.equal(verdict.reason, 'name-not-in-result');
 });
 
-test('sharing one name word is not enough — Nordvik Golf is not the cafe', () => {
+test('sharing one name word is not enough — Byneset Golf is not the cafe', () => {
   const verdict = scoreContextLink({
-    url: 'https://www.nordvikgolf.no/',
-    title: 'Nordvik Golf',
-    snippet: 'Velkommen til Nordvik Golf. Treningsstudio åpent hver dag.',
-  }, nordvik);
+    url: 'https://www.bynesetgolf.no/',
+    title: 'Byneset Golf',
+    snippet: 'Velkommen til Byneset Golf. Treningsstudio åpent hver dag.',
+  }, byneset);
   assert.equal(verdict.keep, false);
   assert.equal(verdict.reason, 'name-not-in-result');
 });
 
 test('directories, wikipedia and the own website are dropped', () => {
   assert.equal(scoreContextLink({
-    url: 'https://www.1881.no/restaurant/lundsvik/nordvik-bydelscafe',
-    title: 'Nordvik Bydelscafe, Lundsvik, Trondheim',
-    snippet: 'Adressen til Nordvik Bydelscafe er Granveien 2',
-  }, nordvik).reason, 'directory-duplicate');
+    url: 'https://www.1881.no/restaurant/spongdal/byneset-bydelscafe',
+    title: 'Byneset Bydelscafe, Spongdal, Trondheim',
+    snippet: 'Adressen til Byneset Bydelscafe er Bråmyra 2',
+  }, byneset).reason, 'directory-duplicate');
   assert.equal(scoreContextLink({
-    url: 'https://www.proff.no/selskap/nordvik-bydelscafe/lundsvik/912345678',
-    title: 'Nordvik Bydelscafe - Org.nr. 912 345 678',
-    snippet: 'Nordvik Bydelscafe. Org nr 912 345 678.',
-  }, nordvik).reason, 'already-have');
+    url: 'https://www.proff.no/selskap/byneset-bydelscafe/spongdal/997078748',
+    title: 'Byneset Bydelscafe - Org.nr. 997 078 748',
+    snippet: 'Byneset Bydelscafe. Org nr 997 078 748.',
+  }, byneset).reason, 'already-have');
   assert.equal(scoreContextLink({
-    url: 'https://www.cylex.no/restaurant/nordvik-bydelskafe',
-    title: 'Nordvik Bydelskafe, Lundsvik - Restaurant',
-    snippet: 'Nordvik Bydelskafe, Lundsvik. Ring 400 00 000',
-  }, nordvik).reason, 'directory-duplicate');
+    url: 'https://www.cylex.no/restaurant/byneset-bydelskafe',
+    title: 'Byneset Bydelskafe, Spongdal - Restaurant',
+    snippet: 'Byneset Bydelskafe, Spongdal. Ring 928 35 560',
+  }, byneset).reason, 'directory-duplicate');
   assert.equal(scoreContextLink({
-    url: 'https://restaurantguru.com/Nordvik-Bydelskafe-Lundsvik',
-    title: 'Nordvik Bydelskafe, Lundsvik',
-    snippet: 'Nordvik Bydelskafe in Lundsvik rated 3.2 out of 5',
-  }, nordvik).reason, 'directory-duplicate');
+    url: 'https://restaurantguru.com/Byneset-Bydelskafe-Spongdal',
+    title: 'Byneset Bydelskafe, Spongdal',
+    snippet: 'Byneset Bydelskafe in Spongdal rated 3.2 out of 5',
+  }, byneset).reason, 'directory-duplicate');
   assert.equal(scoreContextLink({
-    url: 'https://no.wikipedia.org/wiki/Nordvik',
-    title: 'Nordvik – Wikipedia',
-    snippet: 'Nordvik er en tidligere kommune i Sør-Trøndelag.',
-  }, nordvik).reason, 'encyclopedia');
+    url: 'https://no.wikipedia.org/wiki/Byneset',
+    title: 'Byneset – Wikipedia',
+    snippet: 'Byneset er en tidligere kommune i Sør-Trøndelag.',
+  }, byneset).reason, 'encyclopedia');
   assert.equal(scoreContextLink({
-    url: 'https://nordvikcafe.test/meny',
-    title: 'Meny | Nordvik Bydelskafe',
-    snippet: 'Koselig nabolagskafé i Nordvik, Trondheim.',
-  }, nordvik).reason, 'already-have');
+    url: 'https://bynesetcafe.no/meny',
+    title: 'Meny | Byneset Bydelskafe',
+    snippet: 'Koselig nabolagskafé i Byneset, Trondheim.',
+  }, byneset).reason, 'already-have');
 });
 
 test('news and independent reviews about this business are kept', () => {
   const picked = pickContextLinks([
     {
-      url: 'https://www.avisagaula.no/nordvik-bydelskaf-gi-godt-skussmal',
-      title: 'Nordvik bydelskafe: – Gi godt skussmål til stedet.',
-      snippet: 'På Velferdssenteret på Lundsvik er det både eldreboliger og kafe.',
+      url: 'https://www.avisagaula.no/byneset-bydelskaf-gi-godt-skussmal',
+      title: 'Byneset bydelskafe: – Gi godt skussmål til stedet.',
+      snippet: 'På Velferdssenteret på Spongdal er det både eldreboliger og kafe.',
     },
     {
-      url: 'https://www.trustpilot.com/review/nordvikcafe.test',
-      title: 'Nordvik Bydelskafe Reviews | Trustpilot',
-      snippet: 'Read reviews of Nordvik Bydelskafe in Trondheim.',
+      url: 'https://www.trustpilot.com/review/bynesetcafe.no',
+      title: 'Byneset Bydelskafe Reviews | Trustpilot',
+      snippet: 'Read reviews of Byneset Bydelskafe.',
     },
     {
-      url: 'https://www.thefork.no/restaurant/havnegata-grill-oslo',
-      title: 'Havnegata Grill Oslo – TheFork',
-      snippet: 'Book Havnegata Grill.',
+      url: 'https://www.thefork.no/restaurant/frogner-grill-oslo',
+      title: 'Frogner Grill Oslo – TheFork',
+      snippet: 'Book Frogner Grill.',
     },
     {
-      url: 'https://www.1881.no/nordvik-bydelskafe',
-      title: 'Nordvik Bydelskafe',
-      snippet: 'Nordvik Bydelskafe i Lundsvik',
+      url: 'https://www.1881.no/byneset-bydelskafe',
+      title: 'Byneset Bydelskafe',
+      snippet: 'Byneset Bydelskafe i Spongdal',
     },
-  ], nordvik);
+  ], byneset);
   assert.equal(picked.kept.length, 2);
   assert.ok(picked.kept.some((entry) => entry.url.includes('avisagaula.no')));
   assert.ok(picked.kept.some((entry) => entry.url.includes('trustpilot.com')));
@@ -164,9 +164,9 @@ test('news and independent reviews about this business are kept', () => {
 
 test('at most three extra links are kept', () => {
   const results = [1, 2, 3, 4].map((n) => ({
-    url: `https://www.adressa.no/nyheter/havnegata-grill-${n}`,
-    title: `Havnegata Grill sak ${n}`,
-    snippet: 'Havnegata Grill i Oslo.',
+    url: `https://www.adressa.no/nyheter/frogner-grill-${n}`,
+    title: `Frogner Grill sak ${n}`,
+    snippet: 'Frogner Grill i Oslo.',
   }));
   const picked = pickContextLinks(results, client);
   assert.equal(picked.kept.length, 3);
@@ -177,7 +177,7 @@ test('AI judge can drop directory-like leftovers and keep 0-3 novel links', asyn
     { url: 'https://www.avisagaula.no/a', title: 'A', snippet: '', kind: 'news', score: 9 },
     { url: 'https://www.trustpilot.com/review/x', title: 'B', snippet: '', kind: 'reviews', score: 8 },
     { url: 'https://www.adressa.no/b', title: 'C', snippet: '', kind: 'news', score: 7 },
-  ], nordvik, {
+  ], byneset, {
     maxKeep: 3,
     judge: async () => [{ url: 'https://www.avisagaula.no/a' }],
   });
@@ -187,30 +187,30 @@ test('AI judge can drop directory-like leftovers and keep 0-3 novel links', asyn
 
 test('a news article that names the cafe in the snippet is keepable', () => {
   const verdict = scoreContextLink({
-    url: 'https://www.avisagaula.no/12-pa-gata-er-du-fornoyd-med-lonna-di/s/5-156-10002',
+    url: 'https://www.avisagaula.no/12-pa-gata-er-du-fornoyd-med-lonna-di/s/5-156-28739',
     title: '12 på gata: Er du fornøyd med lønna di?',
-    snippet: 'Daglig leder Nordvik bydelskafé. Vil ikke oppgi lønn.',
-  }, nordvik);
+    snippet: 'Daglig leder Byneset bydelskafé. Vil ikke oppgi lønn.',
+  }, byneset);
   assert.equal(verdict.keep, true);
   assert.equal(verdict.kind, 'news');
 });
 
 test('google news feature about the cafe is kept even without a snippet', () => {
   const verdict = scoreContextLink({
-    url: 'https://www.avisagaula.no/nordvik-bydelskaf-gi-godt-skussmal-til-stedet-det-er-litt-stas-med-buffeen/s/5-156-10003',
-    title: 'Nordvik bydelskafé: – Gi godt skussmål til stedet. Det er litt stas med buffeen',
+    url: 'https://www.avisagaula.no/byneset-bydelskaf-gi-godt-skussmal-til-stedet-det-er-litt-stas-med-buffeen/s/5-156-17070',
+    title: 'Byneset bydelskafé: – Gi godt skussmål til stedet. Det er litt stas med buffeen',
     snippet: '',
-  }, nordvik);
+  }, byneset);
   assert.equal(verdict.keep, true);
   assert.equal(verdict.kind, 'news');
 });
 
-test('a Nordvik news story that is not about the cafe is dropped', () => {
+test('a Byneset news story that is not about the cafe is dropped', () => {
   const verdict = scoreContextLink({
-    url: 'https://www.avisagaula.no/ny-gangvei-apnet-i-nordvik/s/5-156-10001',
-    title: 'Nordvik og Leinstrand, Lokalnytt | Ny gangvei er åpnet',
+    url: 'https://www.avisagaula.no/jakob-margido-esp-er-dod/s/5-156-29728',
+    title: 'Byneset og Leinstrand, Dødsfall | Jakob Margido Esp er død',
     snippet: '',
-  }, nordvik);
+  }, byneset);
   assert.equal(verdict.keep, false);
   assert.equal(verdict.reason, 'name-not-in-result');
 });
@@ -222,15 +222,15 @@ test('research uses the search callback and does not invent URLs', async () => {
       seen.push({ query, engine: engine || 'google' });
       if (engine === 'google_news') return [];
       return [{
-        url: 'https://www.trustpilot.com/review/havnegatagrill.no',
-        title: 'Havnegata Grill Reviews | Trustpilot',
-        snippet: 'Havnegata Grill in Oslo is rated on Trustpilot.',
+        url: 'https://www.trustpilot.com/review/frognergrill.no',
+        title: 'Frogner Grill Reviews | Trustpilot',
+        snippet: 'Frogner Grill is rated on Trustpilot.',
       }];
     },
   });
   assert.deepEqual(seen, [
-    { query: 'Havnegata Grill', engine: 'google' },
-    { query: 'Havnegata Grill', engine: 'google_news' },
+    { query: 'Frogner Grill', engine: 'google' },
+    { query: 'Frogner Grill', engine: 'google_news' },
   ]);
-  assert.equal(result.kept[0].url, 'https://www.trustpilot.com/review/havnegatagrill.no');
+  assert.equal(result.kept[0].url, 'https://www.trustpilot.com/review/frognergrill.no');
 });

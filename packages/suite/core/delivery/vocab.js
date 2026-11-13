@@ -23,9 +23,7 @@
 // 4: no id added, renamed or removed; the comments were reworded.
 // 5: settings keys for the legal texts switch and the SEO job gating, DataForSEO ledger and record pull switches.
 // 6: settings keys for the delivery loop, gate, brief, privacy, media and signing switches; brief and signing are release-gated.
-// 7: settings keys for the visit statistics retention, plan change, cancellation, booking link, intake steps, transcript keywords,
-// CMS fleet monitor and wake ping, and site rekey switches.
-export const VOCAB_VERSION = 7;
+export const VOCAB_VERSION = 6;
 
 function freezeList(list) {
   return Object.freeze(list.map((item) => (item && typeof item === 'object' ? Object.freeze({ ...item }) : item)));
@@ -414,7 +412,6 @@ export const EMAIL_KINDS = freezeList([
   { id: 'changeRequestDone', sender: 'service', legacy: false },
   { id: 'nurture', sender: 'scheduling', legacy: false },
   { id: 'dpaSigning', sender: 'service', legacy: false },
-  { id: 'termsUpdate', sender: 'service', legacy: false },
 ]);
 
 export const EMAIL_KIND_IDS = Object.freeze(EMAIL_KINDS.map((kind) => kind.id));
@@ -492,11 +489,6 @@ export const SETTINGS_KEYS = Object.freeze({
   retentionChangeRequestsMonths: 'retention.changeRequestsMonths',
   retentionNurtureProofYears: 'retention.nurtureProofYears',
   retentionInboxSkipLogDays: 'retention.inboxSkipLogDays',
-  // --- visit statistics retention
-  retentionAnalyticsTraffic: 'retention.analyticsTraffic.enabled',
-  retentionAnalyticsTrafficMode: 'retention.analyticsTraffic.mode',
-  retentionAnalyticsTrafficPaused: 'retention.analyticsTraffic.paused',
-  // --- end visit statistics retention
   storageBudgetFiles: 'storage.budgetFiles',
   storageBudgetMb: 'storage.budgetMb',
   alertsTo: 'alerts.to',
@@ -536,39 +528,6 @@ export const SETTINGS_KEYS = Object.freeze({
   signingMode: 'signing.mode',
   signingPaused: 'signing.paused',
   // --- end signing
-  // --- lifecycle
-  lifecyclePlanChangeEnabled: 'lifecycle.planChange.enabled',
-  lifecyclePlanChangeMode: 'lifecycle.planChange.mode',
-  lifecyclePlanChangePaused: 'lifecycle.planChange.paused',
-  lifecycleCancellationEnabled: 'lifecycle.cancellation.enabled',
-  lifecycleCancellationMode: 'lifecycle.cancellation.mode',
-  lifecycleCancellationPaused: 'lifecycle.cancellation.paused',
-  // --- end lifecycle
-  // --- booking
-  bookingSelfLinkEnabled: 'booking.selfLink.enabled',
-  bookingSelfLinkMode: 'booking.selfLink.mode',
-  bookingSelfLinkPaused: 'booking.selfLink.paused',
-  // --- end booking
-  // --- intake
-  intakeTierStepsEnabled: 'intake.tierSteps.enabled',
-  intakeTierStepsMode: 'intake.tierSteps.mode',
-  intakeTierStepsPaused: 'intake.tierSteps.paused',
-  intakeTranscriptKeywordsEnabled: 'intake.transcriptKeywords.enabled',
-  intakeTranscriptKeywordsMode: 'intake.transcriptKeywords.mode',
-  intakeTranscriptKeywordsPaused: 'intake.transcriptKeywords.paused',
-  // --- end intake
-  // --- cms fleet monitor
-  cmsFleetMonitor: 'cmsFleet.monitor.enabled',
-  cmsFleetMonitorMode: 'cmsFleet.monitor.mode',
-  cmsFleetMonitorPaused: 'cmsFleet.monitor.paused',
-  cmsFleetAutoApplyFlip: 'cmsFleet.autoApplyFlip',
-  cmsFleetWakePing: 'cmsFleet.wakePing.enabled',
-  cmsFleetWakePingPaused: 'cmsFleet.wakePing.paused',
-  // --- end cms fleet monitor
-  // --- site rekey
-  siteRekey: 'siteRekey.enabled',
-  siteRekeyPaused: 'siteRekey.paused',
-  // --- end site rekey
 });
 
 export const EMAIL_SETTINGS_FIELDS = Object.freeze(['enabled', 'mode', 'paused']);
@@ -590,16 +549,6 @@ export const RELEASE_GATED_SWITCHES = Object.freeze([
   // --- signing
   'signing',
   // --- end signing
-  // --- seo
-  'seo.jobGating',
-  // --- end seo
-  // --- lifecycle
-  'lifecycle.planChange',
-  'lifecycle.cancellation',
-  // --- end lifecycle
-  // --- booking
-  'booking.selfLink',
-  // --- end booking
   // release suite: the other delivery spine switches
   'delivery.loop',
   'gate',

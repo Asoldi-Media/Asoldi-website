@@ -73,8 +73,6 @@ const KIND_BASE_DEFAULTS = {
   workshopReminders: { enabled: false, mode: 'auto' },
   dataReminder: { enabled: false, mode: 'shadow' },
   nurture: { enabled: false, mode: 'shadow' },
-  // A terms-update notice is only ever sent by a person; the kind stays off until it is turned on.
-  termsUpdate: { enabled: false, mode: 'shadow' },
 };
 
 export function defaultAutomationSettings() {
@@ -123,18 +121,7 @@ export function defaultAutomationSettings() {
     },
     changeRequests: { enforce: 'track', slaWorkDays: 10, countAt: 'accepted' },
     pricing: { oneTimeMultiplier: 9, oneTimeMinExMva: 0, oneTimeMonths: 6 },
-    lifecycle: {
-      paymentGraceDays: 14,
-      cancellationGraceDays: CANCELLATION_GRACE_DAYS,
-      // --- lifecycle
-      // planChange: a plan change after signing (an accepted upgrade offer, a superadmin edit, an accepted
-      // Stripe conflict) goes through markPlanChanged. cancellation: a Stripe cancellation, a failed payment
-      // and un-signing (markContractUnsigned) change the delivery state. Off: today's paths, unchanged.
-      // shadow: today's paths plus a record of what would change. auto: pilot clients only.
-      planChange: { enabled: false, mode: 'shadow', paused: null },
-      cancellation: { enabled: false, mode: 'shadow', paused: null },
-      // --- end lifecycle
-    },
+    lifecycle: { paymentGraceDays: 14, cancellationGraceDays: CANCELLATION_GRACE_DAYS },
     promotion: { auto: true },
     guards: { errorRatePct: 20, bounceRatePct: 5, complaintsMax: 1, volumeSpikeFactor: 3, windowHours: 24, minSample: 5 },
     retention: {
@@ -144,12 +131,6 @@ export function defaultAutomationSettings() {
       changeRequestsMonths: 24,
       nurtureProofYears: 3,
       inboxSkipLogDays: 30,
-      // --- visit statistics retention
-      // Off: nothing runs and nothing is written. shadow: count day files older than 26 months
-      // and store a report, delete nothing. auto: delete those files (report only while safe mode is on).
-      // A paused switch ({reason}) counts as off.
-      analyticsTraffic: { enabled: false, mode: 'shadow', paused: null },
-      // --- end visit statistics retention
     },
     // privacy
     // privacy.archive: a copy of each linked transcript under transcript-archive/ (off: nothing written).
@@ -176,8 +157,7 @@ export function defaultAutomationSettings() {
     // seo
     // jobGating: off = the old gates decide automatic posts and Maps ranking; shadow = the old gates
     // still decide and every site where the feature-key gate would decide differently is logged; auto =
-    // the feature-key gate decides, and only after a release pass whose evidence names the reviewed
-    // output of scripts/seo-gating-diff.mjs. dfsLedger: DataForSEO spend is also booked into the monthly seo-ops
+    // the feature-key gate decides. dfsLedger: DataForSEO spend is also booked into the monthly seo-ops
     // ledger, which alerts at a cap and never stops a call. recordPull: the Maker may read a client's
     // SEO record. A paused switch ({reason}) counts as off.
     seo: {
@@ -202,45 +182,6 @@ export function defaultAutomationSettings() {
     // pilot clients only (lib/spine-mode.js); every other client stays in shadow.
     signing: { enabled: false, mode: 'shadow', paused: null },
     // --- end signing
-    // --- booking
-    // selfLink: signed links that let a client book its own workshop or iteration slot
-    // (lib/client-booking.js). Off: no link in any mail and the public booking routes answer 404.
-    // shadow: a record where a mail would have carried a link. auto: pilot clients only get the link.
-    booking: { selfLink: { enabled: false, mode: 'shadow', paused: null } },
-    // --- end booking
-    // --- intake
-    // intake.tierSteps: the client assistant also asks what the signed plan needs (shop terms for a shop,
-    // keywords and the service area for SEO, bookable services for booking). Off: today's six steps.
-    // Shadow: the extra steps are worked out and noted in the delivery audit; the client sees nothing new.
-    // Auto: pilot clients get the steps (lib/spine-mode.js); every other client stays in shadow.
-    // intake.transcriptKeywords: keyword talk in meeting transcripts becomes SEO keyword proposals, never
-    // approved automatically. Off: nothing runs. Shadow: the delivery loop notes what it would propose,
-    // with no model call and no SEO record write. Auto: pilot clients get the proposals.
-    intake: {
-      tierSteps: { enabled: false, mode: 'shadow', paused: null },
-      transcriptKeywords: { enabled: false, mode: 'shadow', paused: null },
-    },
-    // --- end intake
-    // --- cms fleet monitor
-    // cmsFleet.monitor: the daily review of the client CMS sites (lib/cms-fleet-monitor.js). Off: nothing
-    // runs and nothing is written. shadow: proposals and the digest are worked out and stored, no mail.
-    // auto: the digest is also mailed to alerts.to (the safe-mode outbox while safe mode is on).
-    // cmsFleet.autoApplyFlip: with the monitor in auto and safe mode off, a proposal nobody dismissed for
-    // 3 days is applied (featureEnforcement 'on').
-    // cmsFleet.wakePing: the hourly GET /api/cms/health on every CMS site (5 s timeout).
-    // A paused switch ({reason}) counts as off.
-    cmsFleet: {
-      monitor: { enabled: false, mode: 'shadow', paused: null },
-      autoApplyFlip: false,
-      wakePing: { enabled: false, paused: null },
-    },
-    // --- end cms fleet monitor
-    // --- site rekey
-    // siteRekey: the staff route POST /api/admin/sites/rekey (lib/routes/site-rekey-routes.js) that gives a
-    // site the key its published site carries, keeping the old key as an alias for 90 days. Off: the route
-    // answers 404 disabled and nothing is written. A paused switch ({reason}) counts as off.
-    siteRekey: { enabled: false, paused: null },
-    // --- end site rekey
   };
 }
 
@@ -366,23 +307,6 @@ const ENUMS = {
   // --- signing
   'signing.mode': ['shadow', 'auto'],
   // --- end signing
-  // --- lifecycle
-  'lifecycle.planChange.mode': ['shadow', 'auto'],
-  'lifecycle.cancellation.mode': ['shadow', 'auto'],
-  // --- end lifecycle
-  // --- booking
-  'booking.selfLink.mode': ['shadow', 'auto'],
-  // --- end booking
-  // --- intake
-  'intake.tierSteps.mode': ['shadow', 'auto'],
-  'intake.transcriptKeywords.mode': ['shadow', 'auto'],
-  // --- end intake
-  // --- cms fleet monitor
-  'cmsFleet.monitor.mode': ['shadow', 'auto'],
-  // --- end cms fleet monitor
-  // --- visit statistics retention
-  'retention.analyticsTraffic.mode': ['shadow', 'auto'],
-  // --- end visit statistics retention
 };
 
 const RANGES = {
@@ -446,28 +370,6 @@ const BOOLEANS = new Set([
   // --- signing
   'signing.enabled',
   // --- end signing
-  // --- lifecycle
-  'lifecycle.planChange.enabled',
-  'lifecycle.cancellation.enabled',
-  // --- end lifecycle
-  // --- booking
-  'booking.selfLink.enabled',
-  // --- end booking
-  // --- intake
-  'intake.tierSteps.enabled',
-  'intake.transcriptKeywords.enabled',
-  // --- end intake
-  // --- cms fleet monitor
-  'cmsFleet.monitor.enabled',
-  'cmsFleet.autoApplyFlip',
-  'cmsFleet.wakePing.enabled',
-  // --- end cms fleet monitor
-  // --- site rekey
-  'siteRekey.enabled',
-  // --- end site rekey
-  // --- visit statistics retention
-  'retention.analyticsTraffic.enabled',
-  // --- end visit statistics retention
 ]);
 
 function knownPaths() {
@@ -497,12 +399,6 @@ export function releasePassedFor(switchPath, settings) {
 }
 // end release suite
 
-/** seo.jobGating counts a pass only when its evidence names the reviewed gating diff. */
-function jobGatingReleasePassed(settings) {
-  const pass = settings?.releases?.['seo.jobGating'];
-  return Boolean(pass?.passedAt) && String(pass?.evidence || '').trim().length > 0;
-}
-
 /** Every release-gated switch that `settings` sets to auto without a recorded pass. */
 export function unreleasedAutoSwitches(settings) {
   const out = [];
@@ -514,11 +410,6 @@ export function unreleasedAutoSwitches(settings) {
     }
     if (switchId === 'development.autoQueue') {
       if (settings?.development?.autoQueue === true && !releasePassed(settings, switchId)) out.push(switchId);
-      continue;
-    }
-    if (switchId === 'seo.jobGating') {
-      const gating = getPath(settings, switchId);
-      if (isPlainObject(gating) && gating.mode === 'auto' && gating.enabled !== false && !jobGatingReleasePassed(settings)) out.push(switchId);
       continue;
     }
     const node = getPath(settings, switchId);
@@ -539,29 +430,6 @@ function normalizePaused(value, { by = '', now = new Date() } = {}) {
     by: String(value.by || by || '').slice(0, 120),
   };
 }
-
-// --- lifecycle
-/**
- * A pilot switch node ({ enabled, mode, paused }) at `path`: shadow or auto (old names normalized), a pause
- * needs a reason, and auto needs listed pilot clients. Used by the lifecycle and booking switches.
- */
-function validatePilotSwitch(value, path, { fail, by, now }) {
-  const node = getPath(value, path);
-  if (!isPlainObject(node)) {
-    fail(path, `Missing ${path} settings.`);
-    return;
-  }
-  const mode = normalizeAutomationMode(node.mode);
-  if (mode) node.mode = mode;
-  const paused = normalizePaused(node.paused, { by, now });
-  if (paused === undefined) fail(`${path}.paused`, 'Must be null or {reason}.');
-  else node.paused = paused;
-  const pilotList = Array.isArray(value.pilotClientIds) ? value.pilotClientIds : [];
-  if (node.enabled === true && node.mode === 'auto' && !pilotList.length) {
-    fail(`${path}.mode`, `${path} runs in auto only for listed pilot clients. Add pilotClientIds first, or keep it in shadow.`);
-  }
-}
-// --- end lifecycle
 
 /**
  * Merges `patch` into `current` (or the defaults) and validates the whole result.
@@ -663,59 +531,6 @@ export function validateAutomationSettings(patch, { current = null, by = '', now
     fail('signing', 'Missing signing settings.');
   }
   // --- end signing
-  // --- lifecycle
-  validatePilotSwitch(value, 'lifecycle.planChange', { fail, by, now });
-  validatePilotSwitch(value, 'lifecycle.cancellation', { fail, by, now });
-  // --- end lifecycle
-  // --- booking
-  validatePilotSwitch(value, 'booking.selfLink', { fail, by, now });
-  // --- end booking
-  // --- intake: 'auto' reaches pilot clients only, so it needs a pilot list; a pause needs a reason.
-  for (const name of ['tierSteps', 'transcriptKeywords']) {
-    const node = value.intake?.[name];
-    if (!isPlainObject(node)) continue;
-    const mode = normalizeAutomationMode(node.mode);
-    if (mode) node.mode = mode;
-    const paused = normalizePaused(node.paused, { by, now });
-    if (paused === undefined) fail(`intake.${name}.paused`, 'Must be null or {reason}.');
-    else node.paused = paused;
-    if (node.enabled === true && node.mode === 'auto' && !(Array.isArray(value.pilotClientIds) && value.pilotClientIds.length)) {
-      fail(`intake.${name}.mode`, `intake.${name} runs in auto only for listed pilot clients. Add pilotClientIds first, or keep it in shadow.`);
-    }
-  }
-  // --- end intake
-  // --- cms fleet monitor
-  for (const name of ['monitor', 'wakePing']) {
-    const node = value.cmsFleet?.[name];
-    if (!isPlainObject(node)) continue;
-    const paused = normalizePaused(node.paused, { by, now });
-    if (paused === undefined) fail(`cmsFleet.${name}.paused`, 'Must be null or {reason}.');
-    else node.paused = paused;
-  }
-  // --- end cms fleet monitor
-  // --- site rekey
-  if (isPlainObject(value.siteRekey)) {
-    const paused = normalizePaused(value.siteRekey.paused, { by, now });
-    if (paused === undefined) fail('siteRekey.paused', 'Must be null or {reason}.');
-    else value.siteRekey.paused = paused;
-  }
-  // --- end site rekey
-  // --- visit statistics retention
-  if (isPlainObject(value.retention?.analyticsTraffic)) {
-    const paused = normalizePaused(value.retention.analyticsTraffic.paused, { by, now });
-    if (paused === undefined) fail('retention.analyticsTraffic.paused', 'Must be null or {reason}.');
-    else value.retention.analyticsTraffic.paused = paused;
-  }
-  // --- end visit statistics retention
-  // --- legal texts need visit statistics retention
-  if (value.legal?.catalogTexts?.enabled === true && base.legal?.catalogTexts?.enabled !== true) {
-    const traffic = value.retention?.analyticsTraffic;
-    const retentionOn = traffic?.enabled === true && traffic?.mode === 'auto' && traffic?.paused === null;
-    if (!retentionOn) {
-      fail('legal.catalogTexts.enabled', 'The legal texts say that visit statistics are deleted after 26 months, so legal.catalogTexts can be switched on only while retention.analyticsTraffic is enabled in auto and not paused. Each client CMS must also run its own deletion rule; the hub cannot check that, so confirm it before switching on.');
-    }
-  }
-  // --- end legal texts need visit statistics retention
   const tiers = value.publish?.staging?.tiers;
   if (!Array.isArray(tiers) || tiers.some((tier) => !TIER_IDS.includes(tier))) {
     fail('publish.staging.tiers', `Must list tier ids (${TIER_IDS.join(', ')}).`);
@@ -947,9 +762,6 @@ export function recordReleasePass(switchId, { suite = '', evidence = '', by = 'r
   if (!RELEASE_GATED_SWITCHES.includes(switchId)) return { ok: false, error: `Not a release-gated switch: ${switchId}` };
   const suiteName = String(suite || '').trim().slice(0, 120);
   if (!suiteName) return { ok: false, error: 'A release pass names the suite that passed.' };
-  if (switchId === 'seo.jobGating' && !String(evidence || '').trim()) {
-    return { ok: false, error: 'seo.jobGating needs evidence naming the reviewed output of scripts/seo-gating-diff.mjs.' };
-  }
   let promotion = 'off';
   const result = writeSystemChange({
     dataDir, now, by, source: 'release', reason: `pre-release suite passed: ${suiteName}`,
@@ -1031,19 +843,6 @@ export function effectiveModeForClient(switchPath, client, options = {}) {
   return scope.live ? 'auto' : 'shadow';
 }
 
-// --- legal texts need visit statistics retention
-const LEGAL_RETENTION_WARNING = 'The legal texts are on and say that visit statistics are deleted after 26 months, but retention.analyticsTraffic is not running in auto. Switch the deletion back on, or switch legal.catalogTexts off.';
-
-/** Warnings for a saved settings object. Empty when the legal texts are off or visit-statistics deletion is running. */
-export function automationSettingsWarnings(settings) {
-  if (settings?.legal?.catalogTexts?.enabled !== true) return [];
-  const traffic = settings.retention?.analyticsTraffic;
-  const running = traffic?.enabled === true && traffic?.mode === 'auto' && !traffic?.paused;
-  if (running) return [];
-  return [{ path: 'legal.catalogTexts.enabled', message: LEGAL_RETENTION_WARNING }];
-}
-// --- end legal texts need visit statistics retention
-
 /** Superadmin view: settings, defaults, effective modes, env overrides and the audit list. */
 export function automationSettingsView({ dataDir, env = process.env } = {}) {
   const { settings, audit, stored } = readAutomationSettingsFile({ dataDir });
@@ -1058,7 +857,6 @@ export function automationSettingsView({ dataDir, env = process.env } = {}) {
   for (const target of ['staging', 'production']) {
     effective.publish[target] = { mode: effectiveSwitchMode(`publish.${target}`, { settings, env }) };
   }
-  const warnings = automationSettingsWarnings(settings);
   return {
     settings,
     stored,
@@ -1069,6 +867,5 @@ export function automationSettingsView({ dataDir, env = process.env } = {}) {
     pausable: [...PAUSABLE_SWITCHES],
     mailboxAllowlist: [...INBOX_MAILBOX_ALLOWLIST],
     audit,
-    ...(warnings.length ? { warnings } : {}),
   };
 }

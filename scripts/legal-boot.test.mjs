@@ -131,7 +131,6 @@ test('local hub in safe mode: legal routes are 404 while dark and serve the cata
       ['/api/client/legal', 'GET'],
       ['/api/client/dpa/sign', 'POST'],
       ['/api/admin/legal/terms-update', 'GET'],
-      ['/api/admin/legal/terms-update/boot-dark/send', 'POST'],
     ]) {
       const res = await json(path, { method, headers: { 'content-type': 'application/json' }, ...(method === 'POST' ? { body: '{}' } : {}) });
       assert.equal(res.status, 404, path);
@@ -155,14 +154,13 @@ test('local hub in safe mode: legal routes are 404 while dark and serve the cata
     assert.equal(darkWin.status, 200, JSON.stringify(darkWin.body).slice(0, 300));
     const dark = storedClient(dataDir, 'boot-dark');
     assert.equal(dark.progression.contractSigned, true);
-    assert.equal(dark.ext?.legal, undefined, 'no legal snapshot while dark');
-    assert.equal(dark.ext?.dpa, undefined);
+    assert.equal(dark.ext, undefined, 'no legal snapshot while dark');
     assert.doesNotMatch(readFileSync(join(dataDir, 'sales-clients.json'), 'utf8'), /"legal"|"dpa"/);
     const settingsFile = join(dataDir, 'automation-settings.json');
     assert.equal(existsSync(settingsFile), false, 'nothing stored while dark');
 
     // Switched on from Superadmin.
-    const on = await json('/api/admin/automation-settings', { method: 'PUT', headers: admin, body: JSON.stringify({ settings: { legal: { catalogTexts: { enabled: true } }, retention: { analyticsTraffic: { enabled: true, mode: 'auto' } } }, reason: 'boot test' }) });
+    const on = await json('/api/admin/automation-settings', { method: 'PUT', headers: admin, body: JSON.stringify({ settings: { legal: { catalogTexts: { enabled: true } } }, reason: 'boot test' }) });
     assert.equal(on.status, 200, JSON.stringify(on.body).slice(0, 300));
     await new Promise((resolve) => setTimeout(resolve, 50));
     const terms = await json('/api/legal/texts/vilkar');
@@ -199,13 +197,8 @@ test('local hub in safe mode: legal routes are 404 while dark and serve the cata
     const linked = await json('/api/legal/texts/vilkar?version=1');
     assert.equal(linked.status, 200, 'a stamped contract links /vilkar?versjon=1');
     assert.equal(linked.body.catalogVersion, 1);
-    for (const path of ['/api/legal/texts/vilkar', '/api/legal/texts/salg?version=1', '/api/admin/legal/terms-update', '/api/admin/legal/terms-update/boot-dark/send']) {
-      const init = { headers: admin };
-      if (path.endsWith('/send')) {
-        init.method = 'POST';
-        init.body = '{}';
-      }
-      assert.deepEqual((await json(path, init)).body, { code: 'disabled' }, path);
+    for (const path of ['/api/legal/texts/vilkar', '/api/legal/texts/salg?version=1', '/api/admin/legal/terms-update']) {
+      assert.deepEqual((await json(path, { headers: admin })).body, { code: 'disabled' }, path);
     }
   } catch (error) {
     error.message += `\n--- hub log ---\n${logs.slice(-4000)}`;

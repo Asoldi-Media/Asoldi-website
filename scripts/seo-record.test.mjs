@@ -245,8 +245,7 @@ test('contract text, agreedKeywordsFor and freezeAgreedKeywords', async () => {
   assert.equal(frozen.contractText, 'Avtalte søkeord: bakeri eksempelby, brød eksempelby');
   assert.ok(Object.isFrozen(frozen));
   assert.equal(record.readSeoRecord(id).history.at(-1).action, 'freeze');
-  // One step: keyword proposals from meetings, which stops at its own switch (off by default).
-  assert.deepEqual(record.tickSteps.map((step) => [step.name, step.scope]), [['seo-transcript-keywords', 'client']]);
+  assert.deepEqual(record.tickSteps, []);
   assert.ok(Object.isFrozen(record.tickSteps));
 });
 
@@ -319,9 +318,7 @@ test('each seo switch takes paused (null or {reason}), and a paused switch is of
     dfsLedger: { enabled: false, paused: null },
     recordPull: { enabled: false, paused: null },
   });
-  const current = settings.defaultAutomationSettings();
-  current.releases['seo.jobGating'] = { passedAt: '2026-11-01T00:00:00.000Z', suite: 'gating-diff', evidence: 'scripts/seo-gating-diff.mjs', by: 'test' };
-  const on = settings.validateAutomationSettings({ seo: { jobGating: { enabled: true, mode: 'auto' }, dfsLedger: { enabled: true }, recordPull: { enabled: true } } }, { current, by: 'test' });
+  const on = settings.validateAutomationSettings({ seo: { jobGating: { enabled: true, mode: 'auto' }, dfsLedger: { enabled: true }, recordPull: { enabled: true } } }, { by: 'test' });
   assert.equal(on.ok, true, JSON.stringify(on.errors));
   assert.deepEqual([seoJobGatingMode({ settings: on.value }), dfsLedgerEnabled({ settings: on.value }), seoRecordPullEnabled(on.value)], ['auto', true, true]);
   const reason = { reason: 'checking the gating diff' };
