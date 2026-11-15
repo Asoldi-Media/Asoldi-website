@@ -112,6 +112,8 @@ export function defaultAutomationSettings() {
       requireConfirmForCustom: true,
       previewJobs: false,
       seoJobs: false,
+      // Shows the delivery board view on the developer page.
+      boardV2: false,
       // Maker delivery events are recorded on makerRun only when set to 'record'.
       makerEvents: 'off',
     },
@@ -482,6 +484,7 @@ const BOOLEANS = new Set([
   'development.requireConfirmForCustom',
   'development.previewJobs',
   'development.seoJobs',
+  'development.boardV2',
   'promotion.auto',
   // ---- legal texts
   'legal.catalogTexts.enabled',
