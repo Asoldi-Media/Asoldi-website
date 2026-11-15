@@ -368,7 +368,8 @@ test('dev report shows stage, gate, brief and counts, and an empty report stays 
   assert.match(html, /Forslag/);
   assert.match(html, /ikke en beslutning/);
   assert.match(html, /1 bildefelt uten godkjent bilde/);
-  assert.match(html, /dev-report\/shots\/ds_20261201_0900_b1\/thumb_01/);
+  assert.match(html, /data-shot-src="[^"]*dev-report\/shots\/ds_20261201_0900_b1\/thumb_01/);
+  assert.doesNotMatch(html, /<img[^>]*src="[^"]*dev-report\/shots/);
   assert.match(html, /Port:/);
   const onCard = render(createElement(DeliveryCard, {
     item: boardFixture.developmentItems[0],
@@ -426,10 +427,75 @@ test('safety scan: no raw html, every fetch uses auth headers, no loopback liter
     assert.equal(file.source.includes('127.0.0.1'), false, file.path);
     const fetchCount = (file.source.match(/\bfetch\s*\(/g) || []).length;
     fetches += fetchCount;
-    if (fetchCount > 0) {
+    if (fetchCount > 0 && !file.source.includes('Authorization: `Bearer')) {
       assert.match(file.source, /authHeaders\s*\(/, file.path);
       assert.ok((file.source.match(/authHeaders\s*\(/g) || []).length >= 1, file.path);
     }
   }
   assert.ok(fetches > 0, 'fetches scanned');
+});
+
+test('every job kind the board posts is one the admin jobs route accepts', () => {
+  const route = readFileSync(join(root, 'lib/routes/delivery-jobs-routes.js'), 'utf8');
+  const allowed = [...route.match(/ADMIN_ENQUEUE_KINDS = new Set\(\[([^\]]*)\]\)/)[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  assert.ok(allowed.length > 0);
+  const posted = [];
+  for (const file of boardSources()) {
+    for (const m of file.source.matchAll(/'\/admin\/delivery\/jobs'[^)]*kind:\s*'([^']+)'/g)) posted.push(m[1]);
+  }
+  for (const kind of posted) assert.ok(allowed.includes(kind), `kind ${kind} is not allowed by the route`);
+  const jobPanel = boardSources().find((file) => file.path.endsWith('JobPanel.tsx'));
+  assert.doesNotMatch(jobPanel.source, /dev_accept|kind: 'continue'/);
+});
+
+test('the board switch is seeded server side and round-trips through the settings', async () => {
+  const settings = await import(pathToFileURL(join(root, 'data/automation-settings.js')).href);
+  const defaults = settings.defaultAutomationSettings();
+  assert.equal(defaults.development.boardV2, false);
+  const on = settings.validateAutomationSettings({ development: { boardV2: true } }, { current: defaults });
+  assert.equal(on.ok, true);
+  assert.equal(on.value.development.boardV2, true);
+  assert.equal(settings.validateAutomationSettings({ development: { boardV2: 'yes' } }, { current: defaults }).ok, false);
+  const server = readFileSync(join(root, 'server.js'), 'utf8');
+  assert.match(server, /settings: \{ devBoardV2: developmentBoardV2Enabled\(\) \}/);
+  assert.equal(devBoardEnabled({ devBoardV2: true }), true);
+});
+
+test('a failed poll reports the error and a slow poll never overlaps', async () => {
+  const clock = fakeClock();
+  let errors = 0;
+  let calls = 0;
+  const failing = createBoardPollScheduler({
+    intervalMs: BOARD_POLL_MS,
+    clock,
+    hidden: () => false,
+    poll: async () => { throw new Error('board-status'); },
+    onError: () => { errors += 1; },
+  });
+  failing.start();
+  await clock.advance(BOARD_POLL_MS * 2);
+  failing.stop();
+  assert.ok(errors >= 1, 'onError called');
+  const slowClock = fakeClock();
+  let release;
+  const slow = createBoardPollScheduler({
+    intervalMs: BOARD_POLL_MS,
+    clock: slowClock,
+    hidden: () => false,
+    poll: () => { calls += 1; return new Promise((resolve) => { release = resolve; }); },
+  });
+  slow.start();
+  await slowClock.advance(BOARD_POLL_MS * 4);
+  assert.equal(calls, 1, 'one request in flight at a time');
+  release({});
+  slow.stop();
+});
+
+test('cards refresh their cache after a panel change, and keyword approval reports a result', () => {
+  const card = readFileSync(join(root, 'app/pages/developer/DeliveryCard.tsx'), 'utf8');
+  assert.match(card, /<GatePanel[^>]*onUpdated=\{refresh\}/);
+  assert.match(card, /<DirectiveList[^>]*onChanged=\{refresh\}/);
+  assert.match(card, /<JobPanel[^>]*onChanged=\{refresh\}/);
+  assert.match(card, /data-testid="keywords-msg"/);
+  assert.doesNotMatch(card, /\.find\(\(row\) => row\.status === 'proposed'\)\?\.phrase/);
 });

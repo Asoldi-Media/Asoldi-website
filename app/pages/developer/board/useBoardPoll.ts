@@ -16,6 +16,8 @@ export type BoardPollOptions = {
   hidden: () => boolean;
   since?: number;
   poll: (since: number) => Promise<{ rev?: number } | void>;
+  onError?: () => void;
+  onSuccess?: () => void;
 };
 
 /**
@@ -30,20 +32,26 @@ export function createBoardPollScheduler(options: BoardPollOptions) {
   let stopped = false;
   let skip = 0;
   let backoff = 0;
+  let inFlight = false;
 
   async function tick() {
-    if (stopped || options.hidden()) return;
+    if (stopped || options.hidden() || inFlight) return;
     if (skip > 0) {
       skip -= 1;
       return;
     }
+    inFlight = true;
     try {
       const body = await options.poll(since);
       if (body && typeof body.rev === 'number' && Number.isFinite(body.rev)) since = body.rev;
       backoff = 0;
+      options.onSuccess?.();
     } catch {
       backoff = Math.min(backoff + 1, 4);
       skip = backoff;
+      options.onError?.();
+    } finally {
+      inFlight = false;
     }
   }
 
@@ -87,10 +95,13 @@ type HookOptions = {
   sinceRef: { current: number };
   onStatus: (body: BoardSnapshot) => void;
   onError?: () => void;
+  onSuccess?: () => void;
 };
 
 /** Starts the single board interval while `enabled` is true. */
-export function useBoardPoll({ enabled, sinceRef, onStatus, onError }: HookOptions) {
+export function useBoardPoll({ enabled, sinceRef, onStatus, onError, onSuccess }: HookOptions) {
+  const onSuccessRef = useRef(onSuccess);
+  onSuccessRef.current = onSuccess;
   const onStatusRef = useRef(onStatus);
   const onErrorRef = useRef(onError);
   onStatusRef.current = onStatus;
@@ -104,6 +115,8 @@ export function useBoardPoll({ enabled, sinceRef, onStatus, onError }: HookOptio
         setInterval: (fn, ms) => globalThis.setInterval(fn, ms),
         clearInterval: (id) => globalThis.clearInterval(id as ReturnType<typeof setInterval>),
       },
+      onError: () => onErrorRef.current?.(),
+      onSuccess: () => onSuccessRef.current?.(),
       hidden: () => typeof document !== 'undefined' && document.hidden === true,
       poll: async (since) => {
         const response = await boardFetch(`/admin/development/board-status?since=${encodeURIComponent(String(since))}`);

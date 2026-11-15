@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
 import { Loader2 } from 'lucide-react';
 import { DevelopmentClientsSection } from '../Admin/sections/DevelopmentClientsSection';
-import { API, authHeaders, getDevelopmentToken } from '../Admin/shared';
+import { API, getDevelopmentToken } from '../Admin/shared';
 import { DeliveryBoard } from './DeliveryBoard';
 
 type WorkspaceSettings = { devBoardV2?: boolean } | null | undefined;
@@ -36,7 +36,7 @@ export const DeveloperWorkspace = ({ initialStatus, settings, startLegacy = fals
     (async () => {
       try {
         const response = await fetch(`${API}/admin/development`, {
-          headers: { ...authHeaders(), Authorization: `Bearer ${token}` },
+          headers: { Authorization: `Bearer ${token}` },
         });
         if (!active) return;
         if (response.status === 401 || response.status === 403) {
@@ -44,7 +44,7 @@ export const DeveloperWorkspace = ({ initialStatus, settings, startLegacy = fals
           return;
         }
         try {
-          const body = await response.json();
+          const body = await response.clone().json();
           const nested = body && typeof body === 'object' ? body.settings : undefined;
           if (active && (devBoardEnabled(nested) || devBoardEnabled(body))) setBoardOn(true);
         } catch {

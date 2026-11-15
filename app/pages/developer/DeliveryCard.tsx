@@ -64,6 +64,7 @@ export function DeliveryCard({ item, pageHostname = '', defaultExpanded = false,
   const cache = useRef<CardCache | null>(initialCache);
   const [version, setVersion] = useState(0);
   const [failed, setFailed] = useState(false);
+  const [keywordMsg, setKeywordMsg] = useState('');
   const clientId = clientIdOf(item);
   const blocked = isBlocked(item);
   const stage = stageOf(item);
@@ -81,6 +82,28 @@ export function DeliveryCard({ item, pageHostname = '', defaultExpanded = false,
       setFailed(false);
       setVersion((value) => value + 1);
     }).catch(() => setFailed(true));
+  }
+
+  function refresh() {
+    cache.current = null;
+    load();
+  }
+
+  async function approveKeywords() {
+    if (!clientId) return;
+    setKeywordMsg('Godkjenner søkeord …');
+    try {
+      const answer = await fetchSeoRecord(clientId, staffHeaders);
+      const phrases = (answer.record?.agreedKeywords || []).filter((row) => row.status === 'proposed').map((row) => row.phrase);
+      if (!phrases.length) {
+        setKeywordMsg('Ingen foreslåtte søkeord å godkjenne.');
+        return;
+      }
+      for (const phrase of phrases) await approveSeoKeyword(clientId, phrase, staffHeaders);
+      setKeywordMsg(`${phrases.length} søkeord godkjent.`);
+    } catch {
+      setKeywordMsg('Søkeord ble ikke godkjent.');
+    }
   }
 
   function reveal() {
@@ -121,11 +144,11 @@ export function DeliveryCard({ item, pageHostname = '', defaultExpanded = false,
       {open ? (
         <div className="space-y-3" data-loaded={version}>
           {failed ? <p className="text-[11px] text-red-300">Detaljene kunne ikke hentes.</p> : null}
-          <BlockingFixActions item={item} pageHostname={pageHostname} onChanged={() => { cache.current = null; load(); }} />
-          <GatePanel item={item} detail={cached?.detail || null} />
+          <BlockingFixActions item={item} pageHostname={pageHostname} onChanged={refresh} />
+          <GatePanel item={item} detail={cached?.detail || null} onUpdated={refresh} />
           <BriefTabs item={item} detail={cached?.detail || null} />
-          <DirectiveList item={item} directives={cached?.directives || []} />
-          <JobPanel item={item} detail={cached?.detail || null} report={cached?.report || null} />
+          <DirectiveList item={item} directives={cached?.directives || []} onChanged={refresh} />
+          <JobPanel item={item} detail={cached?.detail || null} report={cached?.report || null} onChanged={refresh} />
           <ChangeRequestList item={item} detail={cached?.detail || null} />
           <CursorPromptButton item={item} />
           <LegacyChecklist item={item} />
@@ -133,17 +156,12 @@ export function DeliveryCard({ item, pageHostname = '', defaultExpanded = false,
           <button
             type="button"
             data-testid="keywords-approve"
-            onClick={() => {
-              if (!clientId) return;
-              void fetchSeoRecord(clientId, staffHeaders).then(async (answer) => {
-                const phrase = answer.record?.agreedKeywords?.find((row) => row.status === 'proposed')?.phrase;
-                if (phrase) await approveSeoKeyword(clientId, phrase, staffHeaders);
-              }).catch(() => undefined);
-            }}
+            onClick={() => void approveKeywords()}
             className="rounded-lg bg-white/10 px-2 py-1 text-[11px] text-white"
           >
             Godkjenn søkeord
           </button>
+          {keywordMsg ? <p data-testid="keywords-msg" className="text-[11px] text-gray-300">{keywordMsg}</p> : null}
           {makerHref ? (
             <a data-testid="open-maker" href={makerHref} className="inline-flex text-xs text-[#FF5B00] underline">Åpne Maker</a>
           ) : (

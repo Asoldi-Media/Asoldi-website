@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { API } from '../../Admin/shared';
 import type { BoardGate, DevPayload, DevReportResponse } from './types';
+import { boardFetch } from './useBoardPoll';
 
 function gateText(gate: BoardGate | null | undefined): string {
   if (!gate) return 'Ingen port';
@@ -15,6 +16,30 @@ function gateText(gate: BoardGate | null | undefined): string {
 
 function thumbSrc(itemId: string, sessionId: string, shot: string): string {
   return `${API}/admin/development/${encodeURIComponent(itemId)}/dev-report/shots/${encodeURIComponent(sessionId)}/${encodeURIComponent(shot)}`;
+}
+
+/** The shots route needs the Authorization header, which an img tag cannot send. The shot is fetched and shown through a blob URL. */
+function ShotImage({ alt, src }: { alt: string; src: string }) {
+  const [blobUrl, setBlobUrl] = useState('');
+  useEffect(() => {
+    let active = true;
+    let created = '';
+    void boardFetch(src)
+      .then(async (response) => {
+        if (!response.ok) return;
+        const blob = await response.blob();
+        if (!active) return;
+        created = URL.createObjectURL(blob);
+        setBlobUrl(created);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+      if (created) URL.revokeObjectURL(created);
+    };
+  }, [src]);
+  if (!blobUrl) return <span data-testid="shot-pending" data-shot-src={src} className="inline-block h-16 w-24 rounded bg-white/5" aria-label={alt} />;
+  return <img alt={alt} className="h-16 w-auto rounded" src={blobUrl} />;
 }
 
 /** The stored dev report. The quality block is always labelled as a proposal. */
@@ -84,8 +109,8 @@ export function DevReportPanel({
         <div className="flex flex-wrap gap-2">
           {dev.thumbs.map((thumb) => (
             <span key={`${thumb.taskId}-${thumb.before}-${thumb.after}`} className="flex gap-1">
-              {thumb.before ? <img alt="Før" className="h-16 w-auto rounded" src={thumbSrc(itemId, dev.sessionId || '', thumb.before)} /> : null}
-              {thumb.after ? <img alt="Etter" className="h-16 w-auto rounded" src={thumbSrc(itemId, dev.sessionId || '', thumb.after)} /> : null}
+              {thumb.before ? <ShotImage alt="Før" src={thumbSrc(itemId, dev.sessionId || '', thumb.before)} /> : null}
+              {thumb.after ? <ShotImage alt="Etter" src={thumbSrc(itemId, dev.sessionId || '', thumb.after)} /> : null}
             </span>
           ))}
         </div>

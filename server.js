@@ -303,7 +303,7 @@ import {
   upsertLiveSessionsForClient,
 } from './lib/fireflies-live-sessions.js';
 import { liveJoinStatusPayload, maybeAlertFirefliesLiveJoin, runFirefliesLobbyAlerts } from './lib/fireflies-live-alerts.js';
-import { automationScopeForClient } from './data/automation-settings.js';
+import { automationScopeForClient, getAutomationSettings as getAutomationSettingsForBoard } from './data/automation-settings.js';
 import { describeFirefliesMedia, firefliesMediaFilePath, saveFirefliesMediaForMeeting } from './lib/fireflies-media.js';
 import { runFirefliesPullFollowUp } from './lib/fireflies-pull-followup.js';
 import {
@@ -20188,6 +20188,14 @@ function developmentBoardPartsFor(caller) {
   return { developmentItems, previewItems, ssuItems };
 }
 
+function developmentBoardV2Enabled() {
+  try {
+    return getAutomationSettingsForBoard().development?.boardV2 === true;
+  } catch {
+    return false;
+  }
+}
+
 app.get('/api/admin/development', developmentAuth, async (req, res) => {
   const caller = req.developmentUser || {};
   const developerOptions = await listDeveloperOwnerOptions(caller);
@@ -20209,6 +20217,7 @@ app.get('/api/admin/development', developmentAuth, async (req, res) => {
       username: sanitizeText(caller.username),
     },
     developers,
+    settings: { devBoardV2: developmentBoardV2Enabled() },
   });
 });
 
