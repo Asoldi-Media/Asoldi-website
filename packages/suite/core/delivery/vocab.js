@@ -25,7 +25,9 @@
 // 6: settings keys for the delivery loop, gate, brief, privacy, media and signing switches; brief and signing are release-gated.
 // 7: settings keys for the visit statistics retention, plan change, cancellation, booking link, intake steps, transcript keywords,
 // CMS fleet monitor and wake ping, and site rekey switches.
-export const VOCAB_VERSION = 7;
+// 8: settings keys for the change request, development report, purge job, iteration (project document, processing, Cursor prompt)
+// and legal clause switches.
+export const VOCAB_VERSION = 8;
 
 function freezeList(list) {
   return Object.freeze(list.map((item) => (item && typeof item === 'object' ? Object.freeze({ ...item }) : item)));

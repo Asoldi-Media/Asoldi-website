@@ -1,8 +1,8 @@
 {
   "source": "asoldi-website/packages/suite",
-  "syncedAt": "2026-11-15T09:14:39.490Z",
+  "syncedAt": "2026-11-15T10:50:56.175Z",
   "files": {
-    "core/delivery/vocab.js": "d96f1e8884361c6ca3e96cc128ea349004ad7ab6dda78480b17554721a6cac3f",
+    "core/delivery/vocab.js": "6d9519a7cc0d5be4e4cb3c58e2a2abd16a596f16958118f3de2e332721cbc6e6",
     "core/documents/kind.js": "2d619597ae6c457698c539b3b7ecd6923709e868922e5afd9a1eceb4b98ae109",
     "core/documents/text.js": "1bfd544013c84f6872c11e129d36d3a914df6c0ffb68c4ec321506bed8b9b7e0",
     "core/facts/merge.js": "d0a56882945c47f8f2d2a59b2996df3f9cebe2c8fb954ced7af40be85089ae09",
