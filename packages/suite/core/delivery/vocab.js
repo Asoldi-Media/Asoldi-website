@@ -468,6 +468,7 @@ export const SETTINGS_KEYS = Object.freeze({
   requireConfirmForCustom: 'development.requireConfirmForCustom',
   previewJobs: 'development.previewJobs',
   seoJobs: 'development.seoJobs',
+  boardV2: 'development.boardV2',
   publishStagingMode: 'publish.staging.mode',
   publishStagingTiers: 'publish.staging.tiers',
   publishProductionMode: 'publish.production.mode',
