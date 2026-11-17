@@ -34,7 +34,7 @@ export const ASOLDI_LLM_TASKS = {
     'step15.nav-resolve': t('json', false, 'public', 2000, { family: 'classification', effort: 'low', repo: M, ...LIVE_SITE }),
     'step15.judge': t('json', true, 'business', 4000, { family: 'visual-qa', repo: M, ...IN_RUN_CAPTURE }),
     'step15.media-vision': t('json', true, 'business', 2000, { family: 'media', repo: M }),
-    'siteintel.page-kind-vision': t('json', true, 'business', 1000, { family: 'visual-qa', repo: M, owner: 'WS2', ...IN_RUN_CAPTURE }),
+    'siteintel.page-kind-vision': t('json', true, 'business', 1000, { family: 'visual-qa', repo: M, owner: 'siteintel', ...IN_RUN_CAPTURE }),
     'siteintel.golden-judge-text': t('json', false, 'public', 1000, { family: 'judge', repo: M, owner: 'WS2', ...LIVE_SITE }),
     'siteintel.golden-judge-vision': t('json', true, 'public', 1000, { family: 'judge', repo: M, owner: 'WS2', ...LIVE_SITE }),
     // Maker: Step 2 branding
@@ -135,7 +135,7 @@ export const ASOLDI_LLM_TASKS = {
     'brief.iteration': t('json', false, 'transcript', 8000, { family: 'brief', repo: H, owner: 'WS8' }),
     // A closed choice over a client's own words (personal data): Claude only in production, with no DeepSeek
     // fallback even for synthetic or redacted text (the arbiter family).
-    'change.classify': t('json', false, 'personal', 2000, { family: 'arbiter', effort: 'low', repo: H, owner: 'WS8' }),
+    'change.classify': t('json', false, 'personal', 2000, { family: 'arbiter', effort: 'low', repo: H, owner: 'delivery' }),
     'followups.extract': t('json', false, 'transcript', 4000, { family: 'extraction', repo: H, owner: 'WS8' }),
     // Hub: SEO keyword proposals from meetings, a focused second pass on transcript chunks with keyword talk
     // but no clean phrase. Proposals are never approved automatically.

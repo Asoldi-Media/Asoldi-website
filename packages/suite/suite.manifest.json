@@ -1,8 +1,8 @@
 {
   "source": "asoldi-website/packages/suite",
-  "syncedAt": "2026-11-15T12:30:39.445Z",
+  "syncedAt": "2026-11-17T04:17:49.080Z",
   "files": {
-    "core/delivery/vocab.js": "b2a90af2f6226420a643cb990f255905a8b34adde69b548a9f3eb671ab08a865",
+    "core/delivery/vocab.js": "d16544926fd648a3fa4ca3b3e32ac0ec46e1290db9b7ae305ac3a3c3f205a755",
     "core/documents/kind.js": "2d619597ae6c457698c539b3b7ecd6923709e868922e5afd9a1eceb4b98ae109",
     "core/documents/text.js": "1bfd544013c84f6872c11e129d36d3a914df6c0ffb68c4ec321506bed8b9b7e0",
     "core/facts/merge.js": "d0a56882945c47f8f2d2a59b2996df3f9cebe2c8fb954ced7af40be85089ae09",
@@ -40,7 +40,7 @@
     "core/media/prompt.js": "3740b20ea357cebaf3b3ab9b86638b0b5857d8e7fc43c6a639690181d4270acb",
     "harness/asoldi/facts.js": "fd1b16312ddd0ebe3b13bbb4789ca861331b8c166e5e672501192da05afc8b8e",
     "harness/asoldi/inbox.js": "60b5ae6084169c438d2f105ec92cbb75c21ad223f2dd0743b00d3809b7cd79d5",
-    "harness/asoldi/llm.js": "9b2ce00e863002fc9d843d5e3ca29124e3d1f8e26f198cb12aba128908ff68ed",
+    "harness/asoldi/llm.js": "f76c73f4af2bb07afb0dc82236c34ce73e241a4a49cdbb633dc7046260267721",
     "harness/asoldi/media.js": "0bc842f2f529dcb7ad0b74ea41b75212687fda74fb234ebd31ecef81ed4df45e",
     "manifest.js": "0399aad6d846d886f9f6c8bb8adb9d53a85b042ef7e9963fd9dbff13b1c165ec",
     "package.json": "5980ad0b5ad23fa532ba6b180b4b28da9fb1f22ef6bb56b48b20a8471983526a"
