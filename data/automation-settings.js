@@ -254,11 +254,16 @@ export function defaultAutomationSettings() {
     // cmsFleet.autoApplyFlip: with the monitor in auto and safe mode off, a proposal nobody dismissed for
     // 3 days is applied (featureEnforcement 'on').
     // cmsFleet.wakePing: the hourly GET /api/cms/health on every CMS site (5 s timeout).
+    // cmsFleet.health: a short history of that ping for each live site. Off: the ping stores exactly
+    // what it stores today, and the health routes answer 404. On (enabled, and not paused — the same
+    // rule as the ping): each result is also kept for 30 days. The history runs only while the ping
+    // is on. mode is stored with the switch and does not change the job.
     // A paused switch ({reason}) counts as off.
     cmsFleet: {
       monitor: { enabled: false, mode: 'shadow', paused: null },
       autoApplyFlip: false,
       wakePing: { enabled: false, paused: null },
+      health: { enabled: false, mode: 'shadow', paused: null },
     },
     // --- end cms fleet monitor
     // --- site rekey
@@ -437,6 +442,7 @@ const ENUMS = {
   // --- end intake
   // --- cms fleet monitor
   'cmsFleet.monitor.mode': ['shadow', 'auto'],
+  'cmsFleet.health.mode': ['shadow', 'auto'],
   // --- end cms fleet monitor
   // --- legal clauses
   'legalClauses.mode': ['shadow', 'auto'],
@@ -528,6 +534,7 @@ const BOOLEANS = new Set([
   'cmsFleet.monitor.enabled',
   'cmsFleet.autoApplyFlip',
   'cmsFleet.wakePing.enabled',
+  'cmsFleet.health.enabled',
   // --- end cms fleet monitor
   // --- legal clauses
   'legalClauses.enabled',
@@ -767,7 +774,7 @@ export function validateAutomationSettings(patch, { current = null, by = '', now
   }
   // --- end intake
   // --- cms fleet monitor
-  for (const name of ['monitor', 'wakePing']) {
+  for (const name of ['monitor', 'wakePing', 'health']) {
     const node = value.cmsFleet?.[name];
     if (!isPlainObject(node)) continue;
     const paused = normalizePaused(node.paused, { by, now });

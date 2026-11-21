@@ -567,6 +567,9 @@ export const SETTINGS_KEYS = Object.freeze({
   cmsFleetAutoApplyFlip: 'cmsFleet.autoApplyFlip',
   cmsFleetWakePing: 'cmsFleet.wakePing.enabled',
   cmsFleetWakePingPaused: 'cmsFleet.wakePing.paused',
+  cmsFleetHealth: 'cmsFleet.health.enabled',
+  cmsFleetHealthMode: 'cmsFleet.health.mode',
+  cmsFleetHealthPaused: 'cmsFleet.health.paused',
   // --- end cms fleet monitor
   // --- site rekey
   siteRekey: 'siteRekey.enabled',

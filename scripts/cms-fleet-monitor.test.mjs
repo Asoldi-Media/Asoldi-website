@@ -171,6 +171,7 @@ test('with the switches at their defaults nothing runs, nothing is written and n
     monitor: { enabled: false, mode: 'shadow', paused: null },
     autoApplyFlip: false,
     wakePing: { enabled: false, paused: null },
+    health: { enabled: false, mode: 'shadow', paused: null },
   });
   const configsBefore = fleet(NOW).map((site) => [site.id, siteConfig(site.id)]);
   const sitesBefore = readFileSync(SITES_FILE);
@@ -231,7 +232,7 @@ test('the switches are automation settings: validated, pausable and documented v
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-  for (const key of ['cmsFleet.monitor.enabled', 'cmsFleet.monitor.mode', 'cmsFleet.monitor.paused', 'cmsFleet.autoApplyFlip', 'cmsFleet.wakePing.enabled', 'cmsFleet.wakePing.paused']) {
+  for (const key of ['cmsFleet.monitor.enabled', 'cmsFleet.monitor.mode', 'cmsFleet.monitor.paused', 'cmsFleet.autoApplyFlip', 'cmsFleet.wakePing.enabled', 'cmsFleet.wakePing.paused', 'cmsFleet.health.enabled', 'cmsFleet.health.mode', 'cmsFleet.health.paused']) {
     assert.ok(Object.values(vocab.SETTINGS_KEYS).includes(key), key);
   }
 });
