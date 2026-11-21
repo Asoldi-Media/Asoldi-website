@@ -155,6 +155,13 @@ export function defaultAutomationSettings() {
       cancellation: { enabled: false, mode: 'shadow', paused: null },
       // --- end lifecycle
     },
+    // --- cancel export
+    // clientExport: the client portal route that builds the export zip of the site, the CMS data and the
+    // media, and the download link (valid once, for 7 days). Off: the export routes answer 404 disabled
+    // and nothing is written. A paused switch counts as off. The cancellation stops and the three
+    // notices run under lifecycle.cancellation, not here.
+    clientExport: { enabled: false, mode: 'shadow', paused: null },
+    // --- end cancel export
     promotion: { auto: true },
     guards: { errorRatePct: 20, bounceRatePct: 5, complaintsMax: 1, volumeSpikeFactor: 3, windowHours: 24, minSample: 5 },
     retention: {
@@ -444,6 +451,9 @@ const ENUMS = {
   // --- visit statistics retention
   'retention.analyticsTraffic.mode': ['shadow', 'auto'],
   // --- end visit statistics retention
+  // --- cancel export
+  'clientExport.mode': ['shadow', 'auto'],
+  // --- end cancel export
 };
 
 const RANGES = {
@@ -545,6 +555,9 @@ const BOOLEANS = new Set([
   // --- visit statistics retention
   'retention.analyticsTraffic.enabled',
   // --- end visit statistics retention
+  // --- cancel export
+  'clientExport.enabled',
+  // --- end cancel export
 ]);
 
 function knownPaths() {
@@ -791,6 +804,15 @@ export function validateAutomationSettings(patch, { current = null, by = '', now
     else value.changeRequests.paused = paused;
   }
   // --- end change requests
+  // --- cancel export
+  if (isPlainObject(value.clientExport)) {
+    const mode = normalizeAutomationMode(value.clientExport.mode);
+    if (mode) value.clientExport.mode = mode;
+    const paused = normalizePaused(value.clientExport.paused, { by, now });
+    if (paused === undefined) fail('clientExport.paused', 'Must be null or {reason}.');
+    else value.clientExport.paused = paused;
+  }
+  // --- end cancel export
   // --- dev reports and purge
   for (const key of ['devReport', 'purgeJobs']) {
     if (!isPlainObject(value[key])) continue;
