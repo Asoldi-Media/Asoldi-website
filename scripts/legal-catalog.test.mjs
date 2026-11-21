@@ -324,7 +324,10 @@ test('the documents describe plan changes, self-booking links, site mail, storag
 test('the cancellation and booking clauses state only what the system does', () => {
   const clauses = declaredClauses();
   const cancellation = JSON.stringify(clauses.find((clause) => clause.id === 'general.cancellation'));
-  assert.doesNotMatch(cancellation, /kundeportalen|sju dager før|sender e-post når avtalen/);
+  // The portal export is built (lib/routes/export-routes.js; the promise check is in scripts/cancellation-stops.test.mjs);
+  // the notices are not a promise of the texts.
+  assert.match(cancellation, /i kundeportalen fram til hostingen stopper/);
+  assert.doesNotMatch(cancellation, /sju dager før|sender e-post når avtalen/);
   const booking = JSON.stringify(clauses.find((clause) => clause.id === 'privacy.booking'));
   assert.match(booking, /kunde-ID, formålet og tidspunktet/);
   assert.match(booking, /tidligst 60 dager etter at lenken utløp/);
