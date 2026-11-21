@@ -304,7 +304,8 @@ test('quota, suppressions, stats, lint and owner recipients answer for the calli
   assert.equal(otherStats.data.totals.sent, 0);
   const lint = await call('POST', '/api/hub/email/lint', siteHeaders('site_shop'), { subject: 'x', kind: 'campaign', html: '<a href="https://shop.example.com/a">a</a><a href="https://unlisted.example/">b</a>' });
   assert.equal(lint.status, 200);
-  assert.equal(lint.data.claimsChecked, false);
+  assert.equal(lint.data.claimsChecked, true);
+  assert.deepEqual(lint.data.claims, []);
   assert.deepEqual(lint.data.links.map((l) => [l.href, l.ok]), [['https://shop.example.com/a', true], ['https://unlisted.example/', false]]);
   const owners = await call('GET', '/api/hub/email/owner-recipients', siteHeaders('site_shop'));
   assert.deepEqual(owners.data, [{ email: 'eier@example.com', status: 'confirmed' }]);
@@ -405,13 +406,13 @@ test('email settings that exist but cannot be read: a site the last good read sw
   assert.equal(emailConfigForSite(shop).paused, false, 'back to normal once the file reads again');
 });
 
-test('POST /api/hub/email/brevo-webhook/:token: an unknown token gets 404, the hub token with its header 503 not_ready', async () => {
+test('POST /api/hub/email/brevo-webhook/:token: an unknown token gets 404, the hub token with its header enqueues and answers 200', async () => {
   const token = store.readEmailSecrets().webhookToken;
   assert.equal((await call('POST', '/api/hub/email/brevo-webhook/not-the-token', { 'x-asoldi-webhook': 'not-the-token' }, {})).status, 404);
   assert.equal((await call('POST', `/api/hub/email/brevo-webhook/${token}`, {}, {})).status, 404, 'the header is needed too');
   const ok = await call('POST', `/api/hub/email/brevo-webhook/${token}`, { 'x-asoldi-webhook': token }, { event: 'delivered' });
-  assert.equal(ok.status, 503);
-  assert.equal(ok.data.code, 'not_ready');
+  assert.equal(ok.status, 200);
+  assert.equal(ok.data.ok, true);
 });
 
 test('the wake: a signed tick goes to the local CMS target, sites without a confirmed key or outside the rollout are skipped', async () => {
