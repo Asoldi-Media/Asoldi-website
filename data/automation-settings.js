@@ -75,6 +75,9 @@ const KIND_BASE_DEFAULTS = {
   nurture: { enabled: false, mode: 'shadow' },
   // A terms-update notice is only ever sent by a person; the kind stays off until it is turned on.
   termsUpdate: { enabled: false, mode: 'shadow' },
+  // Accepted and quote notices for a change request stay off until a person turns the kind on.
+  changeRequestAccepted: { enabled: false, mode: 'shadow' },
+  changeRequestNeedsQuote: { enabled: false, mode: 'shadow' },
 };
 
 export function defaultAutomationSettings() {

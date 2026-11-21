@@ -1,0 +1,22 @@
+{
+  "received": {
+    "subject": "Vi har mottatt endringen din: Bytt bildet i toppen",
+    "text": "Hei.\n\nVi har mottatt endringen «Bytt bildet i toppen» for Fjordglimt Bakeri. Vi ser på den.\n\nVennlig hilsen\nAsoldi",
+    "html": "<p>Hei.</p><p>Vi har mottatt endringen «Bytt bildet i toppen» for Fjordglimt Bakeri. Vi ser på den.</p><p>Vennlig hilsen<br>Asoldi</p>"
+  },
+  "accepted": {
+    "subject": "Vi har godtatt endringen din: Bytt bildet i toppen",
+    "text": "Hei.\n\nVi har godtatt endringen «Bytt bildet i toppen» for Fjordglimt Bakeri og setter i gang. Vi sikter på 18. desember 2026.\n\nVennlig hilsen\nAsoldi",
+    "html": "<p>Hei.</p><p>Vi har godtatt endringen «Bytt bildet i toppen» for Fjordglimt Bakeri og setter i gang. Vi sikter på 18. desember 2026.</p><p>Vennlig hilsen<br>Asoldi</p>"
+  },
+  "done": {
+    "subject": "Endringen er ferdig: Bytt bildet i toppen",
+    "text": "Hei.\n\nEndringen «Bytt bildet i toppen» for Fjordglimt Bakeri er ferdig.\n\nVennlig hilsen\nAsoldi",
+    "html": "<p>Hei.</p><p>Endringen «Bytt bildet i toppen» for Fjordglimt Bakeri er ferdig.</p><p>Vennlig hilsen<br>Asoldi</p>"
+  },
+  "needs_quote": {
+    "subject": "Vi sender et tilbud: Bytt bildet i toppen",
+    "text": "Hei.\n\nEndringen «Bytt bildet i toppen» for Fjordglimt Bakeri ligger utenfor det som er inkludert. Vi sender et tilbud.\n\nVennlig hilsen\nAsoldi",
+    "html": "<p>Hei.</p><p>Endringen «Bytt bildet i toppen» for Fjordglimt Bakeri ligger utenfor det som er inkludert. Vi sender et tilbud.</p><p>Vennlig hilsen<br>Asoldi</p>"
+  }
+}

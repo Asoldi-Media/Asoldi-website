@@ -414,6 +414,10 @@ export const EMAIL_KINDS = freezeList([
   { id: 'siteLive', sender: 'service', legacy: false },
   { id: 'changeRequestAck', sender: 'service', legacy: false },
   { id: 'changeRequestDone', sender: 'service', legacy: false },
+  // --- change request mails
+  { id: 'changeRequestAccepted', sender: 'service', legacy: false },
+  { id: 'changeRequestNeedsQuote', sender: 'service', legacy: false },
+  // --- end change request mails
   { id: 'nurture', sender: 'scheduling', legacy: false },
   { id: 'dpaSigning', sender: 'service', legacy: false },
   { id: 'termsUpdate', sender: 'service', legacy: false },
