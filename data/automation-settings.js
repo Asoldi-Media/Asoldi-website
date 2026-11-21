@@ -287,6 +287,11 @@ export function defaultAutomationSettings() {
     // switch ({reason}) counts as off.
     legalClauses: { enabled: false, mode: 'shadow', paused: null },
     // --- end legal clauses
+    // --- one-time purchase
+    // oneTimePurchase: the price rule for paying once (the numbers stay under pricing).
+    // Off: every offer, contract and change request stays as it is today. A paused switch counts as off.
+    oneTimePurchase: { enabled: false, mode: 'shadow', paused: null },
+    // --- end one-time purchase
   };
 }
 
@@ -294,6 +299,11 @@ export function defaultAutomationSettings() {
 
 function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function atMostTwoDecimals(number) {
+  const scaled = number * 100;
+  return Math.abs(scaled - Math.round(scaled)) < 1e-6;
 }
 
 function clone(value) {
@@ -441,6 +451,9 @@ const ENUMS = {
   // --- legal clauses
   'legalClauses.mode': ['shadow', 'auto'],
   // --- end legal clauses
+  // --- one-time purchase
+  'oneTimePurchase.mode': ['shadow', 'auto'],
+  // --- end one-time purchase
   // --- visit statistics retention
   'retention.analyticsTraffic.mode': ['shadow', 'auto'],
   // --- end visit statistics retention
@@ -532,6 +545,9 @@ const BOOLEANS = new Set([
   // --- legal clauses
   'legalClauses.enabled',
   // --- end legal clauses
+  // --- one-time purchase
+  'oneTimePurchase.enabled',
+  // --- end one-time purchase
   // --- site rekey
   'siteRekey.enabled',
   // --- end site rekey
@@ -808,6 +824,13 @@ export function validateAutomationSettings(patch, { current = null, by = '', now
     else value.legalClauses.paused = paused;
   }
   // --- end legal clauses
+  // --- one-time purchase
+  if (isPlainObject(value.oneTimePurchase)) {
+    const paused = normalizePaused(value.oneTimePurchase.paused, { by, now });
+    if (paused === undefined) fail('oneTimePurchase.paused', 'Must be null or {reason}.');
+    else value.oneTimePurchase.paused = paused;
+  }
+  // --- end one-time purchase
   // --- visit statistics retention
   if (isPlainObject(value.retention?.analyticsTraffic)) {
     const paused = normalizePaused(value.retention.analyticsTraffic.paused, { by, now });
@@ -837,6 +860,11 @@ export function validateAutomationSettings(patch, { current = null, by = '', now
     if (typeof number !== 'number' || !Number.isFinite(number) || number < min || number > max) {
       fail(path, `Must be a number from ${min} to ${max}.`);
     }
+  }
+  // An øre is one hundredth of a krone, so the one-time minimum can use two decimals and no more.
+  const minExMva = getPath(value, 'pricing.oneTimeMinExMva');
+  if (typeof minExMva === 'number' && Number.isFinite(minExMva) && !atMostTwoDecimals(minExMva)) {
+    fail('pricing.oneTimeMinExMva', 'At most 2 decimals.');
   }
   for (const path of BOOLEANS) {
     if (typeof getPath(value, path) !== 'boolean') fail(path, 'Must be true or false.');

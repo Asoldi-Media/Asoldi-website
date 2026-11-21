@@ -338,6 +338,7 @@ Settings keys (`SETTINGS_KEYS`, dotted paths in the file):
 | Migrations | `migrations.deliveryBackfill` (`off`, `dry-run` or `apply`; default `off`, see [Backfill](#backfill)) |
 | Publish | `publish.staging.mode`, `publish.staging.tiers`, `publish.production.mode` |
 | Change requests | `changeRequests.enforce`, `changeRequests.slaWorkDays`, `changeRequests.countAt` (counted at acceptance); the switch `changeRequests.enabled` (default off), `changeRequests.mode`, `changeRequests.paused` (`null` or `{reason}`; a paused switch counts as off) |
+| One-time purchase | the switch `oneTimePurchase.enabled` (default off; on: a one-time offer prices at `pricing.oneTimeMultiplier` times the monthly price and never below `pricing.oneTimeMinExMva`, snapshotted on the offer, and a change request after handover beyond the unlimited term is flagged `needs_quote`), `oneTimePurchase.mode`, `oneTimePurchase.paused` (`null` or `{reason}`; a paused switch counts as off) |
 | Pricing | `pricing.oneTimeMultiplier`, `pricing.oneTimeMinExMva`, `pricing.oneTimeMonths` |
 | Lifecycle | `lifecycle.paymentGraceDays`, `lifecycle.cancellationGraceDays`; the switches `lifecycle.planChange.enabled`, `lifecycle.planChange.mode`, `lifecycle.planChange.paused`, `lifecycle.cancellation.enabled`, `lifecycle.cancellation.mode`, `lifecycle.cancellation.paused` (default off; `auto` needs pilots; see [Plan changes and cancellation](#plan-changes-and-cancellation)) |
 | Promotion | `promotion.auto` |
