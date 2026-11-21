@@ -2,7 +2,7 @@
 // CMS heartbeat email block. The platform starts off; a test that needs it switches it on.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -205,4 +205,59 @@ test('the new e-mail modules have no top-level await', () => {
       assert.doesNotMatch(line, /^(?:export\s+)?(?:const|let|var)\s+\S+\s*=\s*await\b/, file);
     }
   }
+});
+
+test('a failed alert mail does not stop the others and is not recorded as sent', async () => {
+  const settings = {
+    enabled: true,
+    alerts: { recipients: ['ops@example.invalid'], staleTickMinutes: 30, webhookSilenceHours: 24, quotaWarnRatio: 0.7 },
+    health: { bounceRate: 0.05, complaintRate: 0.003, minSent: 50, windowHours: 24 },
+  };
+  const old = new Date(T0 - 2 * 60 * 60 * 1000).toISOString();
+  const heartbeats = { fail_s1: { lastTickAt: old }, fail_s2: { lastTickAt: old }, fail_s3: { lastTickAt: old, provisioned: false } };
+  let calls = 0;
+  const send = async () => {
+    calls += 1;
+    if (calls === 2) throw new Error('mail down');
+  };
+  const first = await alerts.sweepEmailAlerts({ now: T0 + 5_000_000, settings, send, heartbeats, signals: {} });
+  assert.equal(first.mailed.length, 1);
+  assert.equal(first.failed.length, 1);
+  assert.ok(alerts.readEmailAlertState().sent['stalled:fail_s1'], 'the mailed one is recorded');
+  assert.equal(alerts.readEmailAlertState().sent['stalled:fail_s2'], undefined);
+  assert.equal(JSON.stringify(first.conditions).includes('fail_s3'), false, 'a site that is not provisioned raises no alert');
+  const second = await alerts.sweepEmailAlerts({ now: T0 + 5_001_000, settings, send, heartbeats, signals: {} });
+  assert.deepEqual(second.mailed.map((c) => c.key), ['stalled:fail_s2'], 'only the failed one is tried again');
+});
+
+test('stored heartbeat blocks of a site without an e-mail key raise no alert', () => {
+  writeFileSync(alerts.emailHeartbeatPath(), JSON.stringify({ gone_site: { lastTickAt: '2020-01-01T00:00:00.000Z' } }));
+  const found = alerts.currentEmailAlerts({ now: T0, settings: { alerts: {}, health: {} }, signals: {} });
+  assert.equal(found.some((c) => c.key === 'stalled:gone_site'), false);
+});
+
+test('opened and delivered events do not push bounces out of the record, and complaints suspend at their own rate', async () => {
+  await store.saveEmailSettings({ enabled: true });
+  health.useEmailHealthClock(() => T0);
+  seed('site_flood', 100, 0);
+  for (let i = 0; i < 4; i += 1) log.appendEvent({ messageId: `site_flood-m${i}`, t: 'hardBounce', at: new Date(T0).toISOString(), siteId: 'site_flood' });
+  for (let i = 0; i < 6000; i += 1) {
+    log.appendEvent({ messageId: `site_flood-m${i % 100}`, t: i % 2 ? 'opened' : 'delivered', at: new Date(T0 + 1 + i).toISOString(), siteId: 'site_flood' });
+  }
+  await health.emailHealthSettled();
+  assert.equal(health.healthCounts('site_flood', { now: T0 + 10_000 }).bounces, 4, 'the four bounces are still counted');
+  assert.equal(store.readEmailSite('site_flood').suspended, null, 'under the rate');
+  log.appendEvent({ messageId: 'site_flood-m50', t: 'hardBounce', at: new Date(T0 + 7000).toISOString(), siteId: 'site_flood' });
+  await health.emailHealthSettled();
+  assert.equal(store.readEmailSite('site_flood').suspended?.reason, 'bounce-rate', 'the fifth bounce reaches 5 percent');
+  const rows = health.readEmailHealthState().events.site_flood;
+  assert.ok(rows.length <= 5 && rows.every((row) => row.t === 'hardBounce'), 'only bounce rows are stored');
+
+  seed('site_spam', 100, 0);
+  log.appendEvent({ messageId: 'site_spam-m1', t: 'softBounce', at: new Date(T0).toISOString(), siteId: 'site_spam' });
+  await health.emailHealthSettled();
+  assert.equal(store.readEmailSite('site_spam').suspended, null, 'a soft bounce is transient and does not count');
+  log.appendEvent({ messageId: 'site_spam-m2', t: 'spam', at: new Date(T0).toISOString(), siteId: 'site_spam' });
+  await health.emailHealthSettled();
+  assert.equal(store.readEmailSite('site_spam').suspended?.reason, 'complaint-rate');
 });

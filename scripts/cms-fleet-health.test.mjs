@@ -517,6 +517,25 @@ test('cms fleet site health', async (t) => {
     assert.equal(store.files.includes('cms-fleet-monitor.json'), true);
   });
 
+  await t.test('with the switch off, the ping still trims history older than 30 days and adds none', async () => {
+    reset();
+    const old = new Date(NOW - 40 * 24 * 3600 * 1000).toISOString();
+    const recent = new Date(NOW - 3600 * 1000).toISOString();
+    const sample = (at) => ({ at, ok: true, status: 200, ms: 20 });
+    writeFileSync(STATE, `${JSON.stringify({
+      version: 1,
+      sites: { 'site-lumen': { health: { rows: [sample(old), sample(recent)] } } },
+      lastReviewDay: '', lastReviewAt: '', lastDigest: null, flips: [],
+    }, null, 2)}\n`);
+    const off = settingsStore.defaultAutomationSettings();
+    off.cmsFleet.wakePing = { enabled: true, paused: null };
+    off.cmsFleet.health = { enabled: false, mode: 'shadow', paused: null };
+    await monitor.wakePing({ hub, settings: off, now: NOW, fetchImpl: fetchFor({ [UP]: { status: 200 } }), sendMail: async () => {}, log: quiet });
+    const rows = stored().sites['site-lumen'].health.rows;
+    assert.equal(rows.length, 1, 'the 40 day old row is gone and no new row was added');
+    assert.equal(rows[0].at, recent);
+  });
+
   await t.test('the health route module and the monitor have no top-level await', () => {
     for (const file of ['lib/cms-fleet-monitor.js', 'lib/routes/cms-fleet-health-routes.js']) {
       const source = readFileSync(join(root, '..', file), 'utf8');

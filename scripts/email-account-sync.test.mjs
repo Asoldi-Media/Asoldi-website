@@ -58,6 +58,17 @@ test('an unknown plan string keeps campaigns off', async () => {
   assert.deepEqual(campaignsPlanAllows(saved), { allowed: false, reason: 'plan_unknown' });
 });
 
+test('a downgrade to the free plan drops the monthly quota and an unknown plan leaves it alone', async () => {
+  const paid = await sync.syncBrevoAccount({ account: { plan: [{ type: 'starter', creditsType: 'sendLimit', credits: 20000 }] } });
+  assert.equal(paid.quota.mode, 'monthly');
+  assert.equal(paid.quota.limit, 20000);
+  const unknown = await sync.syncBrevoAccount({ account: { plan: [{ type: 'mystery', creditsType: 'sendLimit', credits: 1 }] } });
+  assert.equal(unknown.quota.mode, 'monthly', 'unknown does not change the quota');
+  const free = await sync.syncBrevoAccount({ account: { plan: [{ type: 'free', creditsType: 'sendLimit', credits: 300 }] } });
+  assert.equal(free.quota.mode, 'daily');
+  assert.equal(free.quota.limit, 300);
+});
+
 test('the terms note names the plan, the quota and the date', () => {
   const doc = readFileSync(join(root, 'docs/email-brevo-terms.md'), 'utf8');
   assert.match(doc, /plan/i);
