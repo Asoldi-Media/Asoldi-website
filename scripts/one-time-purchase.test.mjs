@@ -404,3 +404,38 @@ describe('one-time purchase', { concurrency: 1 }, () => {
     assert.equal(renderedOff.includes(nb.oneTimeLead), false);
   });
 });
+
+describe('review fixes: minimum with øre, snapshot multiplier in the contract, missing term end', () => {
+  test('a minimum with øre never stores a price below it', () => {
+    const rule = { multiplier: 9, minExMva: 1000.4 };
+    assert.equal(oneTimePriceOre({ monthlyExMva: 50, rule }).ore, 100040);
+    assert.equal(oneTimePriceExMva({ monthlyExMva: 50, rule }), 1001);
+    // Above the minimum the normal rounding stays.
+    assert.equal(oneTimePriceExMva({ monthlyExMva: 1000, rule: { multiplier: 9, minExMva: 0 } }), 9000);
+  });
+
+  test('a sent contract keeps the offer snapshot multiplier after a later settings change', async () => {
+    const binding = await import('../lib/legal/binding.js');
+    const contractLegal = await import('../lib/legal/contract.js');
+    const built = quote.buildOfferFromMeetingQuote(QUOTES.seoOnce, { pricingRule: { multiplier: 12, minExMva: 0, months: 6, source: 'settings' } });
+    const version = catalog.CATALOG_VERSION;
+    const offer = { status: 'sent', dpaVersion: catalog.DPA_VERSION, pricing: built.pricing, ext: { legal: { catalogVersion: version } } };
+    const legal = binding.legalSourceForOffer(offer);
+    assert.equal(legal.oneTimeMultiplier, 12);
+    // The settings now say 15; the contract must still say 12.
+    const blocks = legalRender.contractLinesForPlan(built.plan, { settings: { pricing: { oneTimeMultiplier: 15 } } });
+    assert.match(blocks.find((b) => b.clauseId === 'general.oneTimePurchase').lines[0], /15 ganger/);
+    const scope = contractLegal.catalogContractCopy(contractCopyModule.contractCopy('nb'), { legal, plan: built.plan });
+    const text = JSON.stringify(scope);
+    assert.match(text, /12 ganger/);
+    assert.doesNotMatch(text, /15 ganger/);
+    // An offer with a code-default snapshot keeps the version's own value.
+    const plain = binding.legalSourceForOffer({ ...offer, pricing: { oneTimeMultiplier: 9, source: 'code-default' } });
+    assert.equal('oneTimeMultiplier' in plain, false);
+  });
+
+  test('a handed-over one-time client without a term end needs a quote', () => {
+    const client = { sitePlan: { billing: 'once' }, delivery: { events: { handover: { completedAt: '2026-01-01' } } } };
+    assert.deepEqual(changeTermState(client, '2026-01-02'), { state: 'needs_quote', untilDay: '' });
+  });
+});
