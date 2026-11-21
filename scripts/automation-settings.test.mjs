@@ -306,19 +306,24 @@ test('a partial per-mailbox map changes only the mailboxes it names', () => {
   assert.deepEqual(added.settings.inbox.autoReply, { 'alexander@asoldi.com': true, 'damian@asoldi.com': false });
 
   // The reviewer's case: one entry for damian@ must not remove alexander@'s flag.
-  const partial = store.saveAutomationSettings({ inbox: { autoReply: { 'damian@asoldi.com': true } } });
+  const partial = store.saveAutomationSettings({ inbox: { autoActions: { 'damian@asoldi.com': true } } });
   assert.equal(partial.ok, true, JSON.stringify(partial.errors));
-  assert.deepEqual(partial.settings.inbox.autoReply, { 'alexander@asoldi.com': true, 'damian@asoldi.com': true });
-  assert.deepEqual(partial.changes, [{ path: 'inbox.autoReply', from: { 'alexander@asoldi.com': true, 'damian@asoldi.com': false }, to: { 'alexander@asoldi.com': true, 'damian@asoldi.com': true } }]);
+  assert.deepEqual(partial.settings.inbox.autoActions, { 'alexander@asoldi.com': true, 'damian@asoldi.com': true });
+  assert.deepEqual(partial.changes, [{ path: 'inbox.autoActions', from: { 'alexander@asoldi.com': true, 'damian@asoldi.com': false }, to: { 'alexander@asoldi.com': true, 'damian@asoldi.com': true } }]);
   const stored = JSON.parse(readFileSync(FILE, 'utf8'));
-  assert.deepEqual(stored.inbox.autoReply, { 'alexander@asoldi.com': true, 'damian@asoldi.com': true });
-  assert.deepEqual(stored.inbox.autoActions, { 'alexander@asoldi.com': true, 'damian@asoldi.com': false });
+  assert.deepEqual(stored.inbox.autoActions, { 'alexander@asoldi.com': true, 'damian@asoldi.com': true });
+  assert.deepEqual(stored.inbox.autoReply, { 'alexander@asoldi.com': true, 'damian@asoldi.com': false });
+
+  // damian@ files mail only: a reply switch for it is refused and nothing changes.
+  const refused = store.saveAutomationSettings({ inbox: { autoReply: { 'damian@asoldi.com': true } } });
+  assert.equal(refused.ok, false);
+  assert.deepEqual(JSON.parse(readFileSync(FILE, 'utf8')).inbox.autoReply, { 'alexander@asoldi.com': true, 'damian@asoldi.com': false });
 
   // Turning one mailbox off leaves the other one on.
-  const off = store.saveAutomationSettings({ inbox: { autoActions: { 'alexander@asoldi.com': false } } });
+  const off = store.saveAutomationSettings({ inbox: { autoReply: { 'alexander@asoldi.com': false } } });
   assert.equal(off.ok, true, JSON.stringify(off.errors));
-  assert.deepEqual(off.settings.inbox.autoActions, { 'alexander@asoldi.com': false, 'damian@asoldi.com': false });
-  assert.deepEqual(off.settings.inbox.autoReply, { 'alexander@asoldi.com': true, 'damian@asoldi.com': true });
+  assert.deepEqual(off.settings.inbox.autoReply, { 'alexander@asoldi.com': false, 'damian@asoldi.com': false });
+  assert.deepEqual(off.settings.inbox.autoActions, { 'alexander@asoldi.com': true, 'damian@asoldi.com': true });
 
   // Every read gives one entry per listed mailbox, even for a hand-edited file that lacks one.
   writeFileSync(FILE, JSON.stringify({ inbox: { mailboxes: both, autoActions: { 'damian@asoldi.com': true }, autoReply: {} } }));
