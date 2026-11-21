@@ -287,6 +287,15 @@ export function defaultAutomationSettings() {
     // switch ({reason}) counts as off.
     legalClauses: { enabled: false, mode: 'shadow', paused: null },
     // --- end legal clauses
+    // --- regulated reviews
+    // claimsCheck: POST /api/hub/claims/check (lib/routes/claims-check-routes.js), the lexicon check a client CMS
+    // asks before it publishes a regulated product or post. googleReviews: GET /api/hub/google/reviews
+    // (lib/routes/google-reviews-routes.js), the live Google rating and reviews for the CMS Google tab; the review
+    // text is passed through and never stored. Off: the route answers 404 disabled before any credential check.
+    // A paused switch ({reason}) counts as off. In shadow mode the answer is marked shadow.
+    claimsCheck: { enabled: false, mode: 'shadow', paused: null },
+    googleReviews: { enabled: false, mode: 'shadow', paused: null },
+    // --- end regulated reviews
   };
 }
 
@@ -441,6 +450,10 @@ const ENUMS = {
   // --- legal clauses
   'legalClauses.mode': ['shadow', 'auto'],
   // --- end legal clauses
+  // --- regulated reviews
+  'claimsCheck.mode': ['shadow', 'auto'],
+  'googleReviews.mode': ['shadow', 'auto'],
+  // --- end regulated reviews
   // --- visit statistics retention
   'retention.analyticsTraffic.mode': ['shadow', 'auto'],
   // --- end visit statistics retention
@@ -532,6 +545,10 @@ const BOOLEANS = new Set([
   // --- legal clauses
   'legalClauses.enabled',
   // --- end legal clauses
+  // --- regulated reviews
+  'claimsCheck.enabled',
+  'googleReviews.enabled',
+  // --- end regulated reviews
   // --- site rekey
   'siteRekey.enabled',
   // --- end site rekey
@@ -808,6 +825,14 @@ export function validateAutomationSettings(patch, { current = null, by = '', now
     else value.legalClauses.paused = paused;
   }
   // --- end legal clauses
+  // --- regulated reviews
+  for (const key of ['claimsCheck', 'googleReviews']) {
+    if (!isPlainObject(value[key])) continue;
+    const paused = normalizePaused(value[key].paused, { by, now });
+    if (paused === undefined) fail(key + '.paused', 'Must be null or {reason}.');
+    else value[key].paused = paused;
+  }
+  // --- end regulated reviews
   // --- visit statistics retention
   if (isPlainObject(value.retention?.analyticsTraffic)) {
     const paused = normalizePaused(value.retention.analyticsTraffic.paused, { by, now });
