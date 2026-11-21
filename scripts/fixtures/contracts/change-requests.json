@@ -124,6 +124,7 @@
     "quotaUnits": 1,
     "countedAt": "2026-12-02T08:00:00.000Z",
     "overQuota": false,
+    "needsQuote": false,
     "dueAt": "2026-12-16",
     "jobId": "",
     "agentQuotaUnits": null,

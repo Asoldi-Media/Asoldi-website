@@ -593,6 +593,11 @@ export const SETTINGS_KEYS = Object.freeze({
   legalClausesMode: 'legalClauses.mode',
   legalClausesPaused: 'legalClauses.paused',
   // --- end legal clauses
+  // --- one-time purchase
+  oneTimePurchase: 'oneTimePurchase.enabled',
+  oneTimePurchaseMode: 'oneTimePurchase.mode',
+  oneTimePurchasePaused: 'oneTimePurchase.paused',
+  // --- end one-time purchase
   // --- dev reports and purge
   devReport: 'devReport.enabled',
   devReportMode: 'devReport.mode',
