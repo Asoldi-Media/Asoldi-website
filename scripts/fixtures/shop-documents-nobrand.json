@@ -1,0 +1,374 @@
+{
+  "order": {
+    "input": {
+      "number": "1001",
+      "date": "2026-10-18T10:00:00.000Z",
+      "currency": "nok",
+      "siteName": "Eksempelbutikken",
+      "siteUrl": "https://shop.example.com",
+      "seller": {
+        "name": "Eksempelbutikken AS",
+        "orgNumber": "999999999",
+        "vatRegistered": true,
+        "address": "Eksempelgata 1, 0001 Oslo",
+        "email": "post@example.com"
+      },
+      "buyer": {
+        "name": "Kari Nordmann",
+        "email": "kari@example.com"
+      },
+      "lines": [
+        {
+          "name": "Vare A",
+          "quantity": 1,
+          "unitMinor": 10000,
+          "totalMinor": 10000,
+          "rate": 25
+        }
+      ],
+      "totalMinor": 10000,
+      "accountUrl": "https://shop.example.com/konto",
+      "kind": "order",
+      "withdrawal": {
+        "text": "14 dagers angrerett.",
+        "formUrl": "https://shop.example.com/angre"
+      }
+    },
+    "subject": "Takk for bestillingen – ordre 1001 – Eksempelbutikken AS",
+    "html": "<!doctype html><html><body style=\"font-family:Arial,Helvetica,sans-serif;color:#111;max-width:560px;margin:0 auto;padding:24px\"><h2 style=\"margin:0 0 16px\">Eksempelbutikken AS</h2><p>Takk for bestillingen! Kvitteringen ligger vedlagt som PDF.</p><table style=\"width:100%;border-collapse:collapse;font-size:14px\"><tr><td style=\"padding:4px 8px 4px 0\">1 × Vare A</td><td style=\"padding:4px 0;text-align:right;white-space:nowrap\">100,00 kr</td></tr><tr><td style=\"padding:8px 8px 0 0;font-weight:bold\">Totalt</td><td style=\"padding:8px 0 0;text-align:right;font-weight:bold\">100,00 kr</td></tr></table><p style=\"font-size:13px;color:#555\">14 dagers angrerett. <a href=\"https://shop.example.com/angre\">Angreskjema</a>.</p><p style=\"margin:24px 0\"><a href=\"https://shop.example.com/konto\" style=\"background:#111;color:#fff;padding:12px 20px;border-radius:6px;text-decoration:none;display:inline-block\">Se ordren på Min side</a></p><hr style=\"border:none;border-top:1px solid #ddd;margin:24px 0\"><p style=\"font-size:12px;color:#777\">Eksempelgata 1, 0001 Oslo · Org.nr. 999 999 999 MVA · post@example.com</p></body></html>",
+    "text": "Eksempelbutikken AS\nTakk for bestillingen! Kvitteringen ligger vedlagt som PDF.\n1 × Vare A\t100,00 kr\t\nTotalt\t100,00 kr\t\n14 dagers angrerett. Angreskjema.\nSe ordren på Min side\nEksempelgata 1, 0001 Oslo · Org.nr. 999 999 999 MVA · post@example.com"
+  },
+  "booking": {
+    "input": {
+      "number": "1001",
+      "date": "2026-10-18T10:00:00.000Z",
+      "currency": "nok",
+      "siteName": "Eksempelbutikken",
+      "siteUrl": "https://shop.example.com",
+      "seller": {
+        "name": "Eksempelbutikken AS",
+        "orgNumber": "999999999",
+        "vatRegistered": true,
+        "address": "Eksempelgata 1, 0001 Oslo",
+        "email": "post@example.com"
+      },
+      "buyer": {
+        "name": "Kari Nordmann",
+        "email": "kari@example.com"
+      },
+      "lines": [
+        {
+          "name": "Vare A",
+          "quantity": 1,
+          "unitMinor": 10000,
+          "totalMinor": 10000,
+          "rate": 25
+        }
+      ],
+      "totalMinor": 10000,
+      "accountUrl": "https://shop.example.com/konto",
+      "kind": "booking",
+      "bookings": [
+        {
+          "id": "bk_1",
+          "productName": "Time",
+          "staffName": "Nora",
+          "start": "2026-10-20T08:00:00.000Z",
+          "end": "2026-10-20T08:30:00.000Z"
+        }
+      ]
+    },
+    "subject": "Bookingen er bekreftet – Eksempelbutikken AS",
+    "html": "<!doctype html><html><body style=\"font-family:Arial,Helvetica,sans-serif;color:#111;max-width:560px;margin:0 auto;padding:24px\"><h2 style=\"margin:0 0 16px\">Eksempelbutikken AS</h2><p>Bookingen din er bekreftet. Kalenderinvitasjon og kvittering ligger vedlagt.</p><ul><li><strong>tirsdag 20. oktober 2026 kl. 10:00</strong> – Time med Nora</li></ul><table style=\"width:100%;border-collapse:collapse;font-size:14px\"><tr><td style=\"padding:4px 8px 4px 0\">1 × Vare A</td><td style=\"padding:4px 0;text-align:right;white-space:nowrap\">100,00 kr</td></tr><tr><td style=\"padding:8px 8px 0 0;font-weight:bold\">Totalt</td><td style=\"padding:8px 0 0;text-align:right;font-weight:bold\">100,00 kr</td></tr></table><p>Må du avbestille? Gjør det på Min side.</p><p style=\"margin:24px 0\"><a href=\"https://shop.example.com/konto\" style=\"background:#111;color:#fff;padding:12px 20px;border-radius:6px;text-decoration:none;display:inline-block\">Min side</a></p><hr style=\"border:none;border-top:1px solid #ddd;margin:24px 0\"><p style=\"font-size:12px;color:#777\">Eksempelgata 1, 0001 Oslo · Org.nr. 999 999 999 MVA · post@example.com</p></body></html>",
+    "text": "Eksempelbutikken AS\nBookingen din er bekreftet. Kalenderinvitasjon og kvittering ligger vedlagt.\ntirsdag 20. oktober 2026 kl. 10:00 – Time med Nora\n1 × Vare A\t100,00 kr\t\nTotalt\t100,00 kr\t\nMå du avbestille? Gjør det på Min side.\nMin side\nEksempelgata 1, 0001 Oslo · Org.nr. 999 999 999 MVA · post@example.com"
+  },
+  "giftcard": {
+    "input": {
+      "number": "1001",
+      "date": "2026-10-18T10:00:00.000Z",
+      "currency": "nok",
+      "siteName": "Eksempelbutikken",
+      "siteUrl": "https://shop.example.com",
+      "seller": {
+        "name": "Eksempelbutikken AS",
+        "orgNumber": "999999999",
+        "vatRegistered": true,
+        "address": "Eksempelgata 1, 0001 Oslo",
+        "email": "post@example.com"
+      },
+      "buyer": {
+        "name": "Kari Nordmann",
+        "email": "kari@example.com"
+      },
+      "lines": [
+        {
+          "name": "Vare A",
+          "quantity": 1,
+          "unitMinor": 10000,
+          "totalMinor": 10000,
+          "rate": 25
+        }
+      ],
+      "totalMinor": 10000,
+      "accountUrl": "https://shop.example.com/konto",
+      "kind": "giftcard",
+      "giftcard": {
+        "code": "GC-1",
+        "amountMinor": 50000,
+        "recipientName": "Ola",
+        "message": "Gratulerer",
+        "expiresAt": "2029-10-18T00:00:00.000Z"
+      }
+    },
+    "subject": "Ola, du har fått et gavekort fra Eksempelbutikken AS",
+    "html": "<!doctype html><html><body style=\"font-family:Arial,Helvetica,sans-serif;color:#111;max-width:560px;margin:0 auto;padding:24px\"><h2 style=\"margin:0 0 16px\">Eksempelbutikken AS</h2><p>Her er gavekortet på <strong>500,00 kr</strong> fra Kari Nordmann.</p><p style=\"font-style:italic\">«Gratulerer»</p><p style=\"font-size:22px;font-family:monospace;letter-spacing:2px\"><strong>GC-1</strong></p><p>Gyldig til 18. okt. 2029.</p><p style=\"margin:24px 0\"><a href=\"https://shop.example.com/\" style=\"background:#111;color:#fff;padding:12px 20px;border-radius:6px;text-decoration:none;display:inline-block\">Handle hos Eksempelbutikken AS</a></p><hr style=\"border:none;border-top:1px solid #ddd;margin:24px 0\"><p style=\"font-size:12px;color:#777\">Eksempelgata 1, 0001 Oslo · Org.nr. 999 999 999 MVA · post@example.com</p></body></html>",
+    "text": "Eksempelbutikken AS\nHer er gavekortet på 500,00 kr fra Kari Nordmann.\n«Gratulerer»\nGC-1\nGyldig til 18. okt. 2029.\nHandle hos Eksempelbutikken AS\nEksempelgata 1, 0001 Oslo · Org.nr. 999 999 999 MVA · post@example.com"
+  },
+  "shipped": {
+    "input": {
+      "number": "1001",
+      "date": "2026-10-18T10:00:00.000Z",
+      "currency": "nok",
+      "siteName": "Eksempelbutikken",
+      "siteUrl": "https://shop.example.com",
+      "seller": {
+        "name": "Eksempelbutikken AS",
+        "orgNumber": "999999999",
+        "vatRegistered": true,
+        "address": "Eksempelgata 1, 0001 Oslo",
+        "email": "post@example.com"
+      },
+      "buyer": {
+        "name": "Kari Nordmann",
+        "email": "kari@example.com"
+      },
+      "lines": [
+        {
+          "name": "Vare A",
+          "quantity": 1,
+          "unitMinor": 10000,
+          "totalMinor": 10000,
+          "rate": 25
+        }
+      ],
+      "totalMinor": 10000,
+      "accountUrl": "https://shop.example.com/konto",
+      "kind": "shipped",
+      "shipment": {
+        "carrier": "Posten",
+        "trackingNumber": "AB123",
+        "trackingUrl": "https://sporing.example.com/AB123"
+      }
+    },
+    "subject": "Ordre 1001 er sendt – Eksempelbutikken AS",
+    "html": "<!doctype html><html><body style=\"font-family:Arial,Helvetica,sans-serif;color:#111;max-width:560px;margin:0 auto;padding:24px\"><h2 style=\"margin:0 0 16px\">Eksempelbutikken AS</h2><p>Ordren din er på vei med Posten.</p><p>Sporingsnummer: <strong>AB123</strong></p><p style=\"margin:24px 0\"><a href=\"https://sporing.example.com/AB123\" style=\"background:#111;color:#fff;padding:12px 20px;border-radius:6px;text-decoration:none;display:inline-block\">Spor pakken</a></p><hr style=\"border:none;border-top:1px solid #ddd;margin:24px 0\"><p style=\"font-size:12px;color:#777\">Eksempelgata 1, 0001 Oslo · Org.nr. 999 999 999 MVA · post@example.com</p></body></html>",
+    "text": "Eksempelbutikken AS\nOrdren din er på vei med Posten.\nSporingsnummer: AB123\nSpor pakken\nEksempelgata 1, 0001 Oslo · Org.nr. 999 999 999 MVA · post@example.com"
+  },
+  "credit-note": {
+    "input": {
+      "number": "1001K1",
+      "date": "2026-10-18T10:00:00.000Z",
+      "currency": "nok",
+      "siteName": "Eksempelbutikken",
+      "siteUrl": "https://shop.example.com",
+      "seller": {
+        "name": "Eksempelbutikken AS",
+        "orgNumber": "999999999",
+        "vatRegistered": true,
+        "address": "Eksempelgata 1, 0001 Oslo",
+        "email": "post@example.com"
+      },
+      "buyer": {
+        "name": "Kari Nordmann",
+        "email": "kari@example.com"
+      },
+      "lines": [
+        {
+          "name": "Vare A",
+          "quantity": 1,
+          "unitMinor": 10000,
+          "totalMinor": 10000,
+          "rate": 25
+        }
+      ],
+      "totalMinor": 10000,
+      "accountUrl": "https://shop.example.com/konto",
+      "kind": "credit-note",
+      "creditFor": "1001"
+    },
+    "subject": "Refusjon for ordre 1001 – Eksempelbutikken AS",
+    "html": "<!doctype html><html><body style=\"font-family:Arial,Helvetica,sans-serif;color:#111;max-width:560px;margin:0 auto;padding:24px\"><h2 style=\"margin:0 0 16px\">Eksempelbutikken AS</h2><p>Vi har refundert <strong>100,00 kr</strong>. Kreditnota 1001K1 ligger vedlagt. Det kan ta noen dager før beløpet vises på kontoen din.</p><hr style=\"border:none;border-top:1px solid #ddd;margin:24px 0\"><p style=\"font-size:12px;color:#777\">Eksempelgata 1, 0001 Oslo · Org.nr. 999 999 999 MVA · post@example.com</p></body></html>",
+    "text": "Eksempelbutikken AS\nVi har refundert 100,00 kr. Kreditnota 1001K1 ligger vedlagt. Det kan ta noen dager før beløpet vises på kontoen din.\nEksempelgata 1, 0001 Oslo · Org.nr. 999 999 999 MVA · post@example.com"
+  },
+  "renewal": {
+    "input": {
+      "number": "1002",
+      "date": "2026-10-18T10:00:00.000Z",
+      "currency": "nok",
+      "siteName": "Eksempelbutikken",
+      "siteUrl": "https://shop.example.com",
+      "seller": {
+        "name": "Eksempelbutikken AS",
+        "orgNumber": "999999999",
+        "vatRegistered": true,
+        "address": "Eksempelgata 1, 0001 Oslo",
+        "email": "post@example.com"
+      },
+      "buyer": {
+        "name": "Kari Nordmann",
+        "email": "kari@example.com"
+      },
+      "lines": [
+        {
+          "name": "Vare A",
+          "quantity": 1,
+          "unitMinor": 10000,
+          "totalMinor": 10000,
+          "rate": 25
+        }
+      ],
+      "totalMinor": 10000,
+      "accountUrl": "https://shop.example.com/konto",
+      "kind": "renewal"
+    },
+    "subject": "Abonnementet ditt er fornyet – Eksempelbutikken AS",
+    "html": "<!doctype html><html><body style=\"font-family:Arial,Helvetica,sans-serif;color:#111;max-width:560px;margin:0 auto;padding:24px\"><h2 style=\"margin:0 0 16px\">Eksempelbutikken AS</h2><p>Abonnementet ditt er fornyet. Kvitteringen ligger vedlagt.</p><table style=\"width:100%;border-collapse:collapse;font-size:14px\"><tr><td style=\"padding:4px 8px 4px 0\">1 × Vare A</td><td style=\"padding:4px 0;text-align:right;white-space:nowrap\">100,00 kr</td></tr><tr><td style=\"padding:8px 8px 0 0;font-weight:bold\">Totalt</td><td style=\"padding:8px 0 0;text-align:right;font-weight:bold\">100,00 kr</td></tr></table><p style=\"margin:24px 0\"><a href=\"https://shop.example.com/konto\" style=\"background:#111;color:#fff;padding:12px 20px;border-radius:6px;text-decoration:none;display:inline-block\">Se ordren på Min side</a></p><hr style=\"border:none;border-top:1px solid #ddd;margin:24px 0\"><p style=\"font-size:12px;color:#777\">Eksempelgata 1, 0001 Oslo · Org.nr. 999 999 999 MVA · post@example.com</p></body></html>",
+    "text": "Eksempelbutikken AS\nAbonnementet ditt er fornyet. Kvitteringen ligger vedlagt.\n1 × Vare A\t100,00 kr\t\nTotalt\t100,00 kr\t\nSe ordren på Min side\nEksempelgata 1, 0001 Oslo · Org.nr. 999 999 999 MVA · post@example.com"
+  },
+  "withdrawal": {
+    "input": {
+      "number": "1001",
+      "date": "2026-10-18T10:00:00.000Z",
+      "currency": "nok",
+      "siteName": "Eksempelbutikken",
+      "siteUrl": "https://shop.example.com",
+      "seller": {
+        "name": "Eksempelbutikken AS",
+        "orgNumber": "999999999",
+        "vatRegistered": true,
+        "address": "Eksempelgata 1, 0001 Oslo",
+        "email": "post@example.com"
+      },
+      "buyer": {
+        "name": "Kari Nordmann",
+        "email": "kari@example.com"
+      },
+      "lines": [
+        {
+          "name": "Vare A",
+          "quantity": 1,
+          "unitMinor": 10000,
+          "totalMinor": 10000,
+          "rate": 25
+        }
+      ],
+      "totalMinor": 10000,
+      "accountUrl": "https://shop.example.com/konto",
+      "kind": "withdrawal",
+      "withdrawal": {
+        "at": "2026-10-19T12:00:00.000Z",
+        "text": "Jeg angrer."
+      }
+    },
+    "subject": "Vi har mottatt angremeldingen din – ordre 1001",
+    "html": "<!doctype html><html><body style=\"font-family:Arial,Helvetica,sans-serif;color:#111;max-width:560px;margin:0 auto;padding:24px\"><h2 style=\"margin:0 0 16px\">Eksempelbutikken AS</h2><p>Vi bekrefter at vi mandag 19. oktober 2026 kl. 14:00 mottok angremelding for ordre 1001.</p><blockquote>Jeg angrer.</blockquote><p>Vi tar kontakt om retur. Pengene betales tilbake senest 14 dager etter at vi har mottatt varene eller bevis på at de er sendt.</p><hr style=\"border:none;border-top:1px solid #ddd;margin:24px 0\"><p style=\"font-size:12px;color:#777\">Eksempelgata 1, 0001 Oslo · Org.nr. 999 999 999 MVA · post@example.com</p></body></html>",
+    "text": "Eksempelbutikken AS\nVi bekrefter at vi mandag 19. oktober 2026 kl. 14:00 mottok angremelding for ordre 1001.\nJeg angrer.Vi tar kontakt om retur. Pengene betales tilbake senest 14 dager etter at vi har mottatt varene eller bevis på at de er sendt.\nEksempelgata 1, 0001 Oslo · Org.nr. 999 999 999 MVA · post@example.com"
+  },
+  "booking-cancelled": {
+    "input": {
+      "number": "1001",
+      "date": "2026-10-18T10:00:00.000Z",
+      "currency": "nok",
+      "siteName": "Eksempelbutikken",
+      "siteUrl": "https://shop.example.com",
+      "seller": {
+        "name": "Eksempelbutikken AS",
+        "orgNumber": "999999999",
+        "vatRegistered": true,
+        "address": "Eksempelgata 1, 0001 Oslo",
+        "email": "post@example.com"
+      },
+      "buyer": {
+        "name": "Kari Nordmann",
+        "email": "kari@example.com"
+      },
+      "lines": [
+        {
+          "name": "Vare A",
+          "quantity": 1,
+          "unitMinor": 10000,
+          "totalMinor": 10000,
+          "rate": 25
+        }
+      ],
+      "totalMinor": 10000,
+      "accountUrl": "https://shop.example.com/konto",
+      "kind": "booking-cancelled",
+      "bookings": [
+        {
+          "id": "bk_1",
+          "productName": "Time",
+          "start": "2026-10-20T08:00:00.000Z",
+          "end": "2026-10-20T08:30:00.000Z"
+        }
+      ]
+    },
+    "subject": "Bookingen er avbestilt – Eksempelbutikken AS",
+    "html": "<!doctype html><html><body style=\"font-family:Arial,Helvetica,sans-serif;color:#111;max-width:560px;margin:0 auto;padding:24px\"><h2 style=\"margin:0 0 16px\">Eksempelbutikken AS</h2><p>Denne bookingen er avbestilt:</p><ul><li><strong>tirsdag 20. oktober 2026 kl. 10:00</strong> – Time</li></ul><hr style=\"border:none;border-top:1px solid #ddd;margin:24px 0\"><p style=\"font-size:12px;color:#777\">Eksempelgata 1, 0001 Oslo · Org.nr. 999 999 999 MVA · post@example.com</p></body></html>",
+    "text": "Eksempelbutikken AS\nDenne bookingen er avbestilt:\ntirsdag 20. oktober 2026 kl. 10:00 – Time\nEksempelgata 1, 0001 Oslo · Org.nr. 999 999 999 MVA · post@example.com"
+  },
+  "magic-link": {
+    "input": {
+      "kind": "magic-link",
+      "siteName": "Eksempelbutikken",
+      "siteUrl": "https://shop.example.com",
+      "seller": {
+        "name": "Eksempelbutikken AS",
+        "orgNumber": "999999999",
+        "vatRegistered": true,
+        "address": "Eksempelgata 1, 0001 Oslo",
+        "email": "post@example.com"
+      },
+      "link": "https://shop.example.com/login?token=abc"
+    },
+    "subject": "Logg inn hos Eksempelbutikken AS",
+    "html": "<!doctype html><html><body style=\"font-family:Arial,Helvetica,sans-serif;color:#111;max-width:560px;margin:0 auto;padding:24px\"><h2 style=\"margin:0 0 16px\">Eksempelbutikken AS</h2><p>Klikk for å logge inn på Min side. Lenken virker i 15 minutter og kan brukes én gang.</p><p style=\"margin:24px 0\"><a href=\"https://shop.example.com/login?token=abc\" style=\"background:#111;color:#fff;padding:12px 20px;border-radius:6px;text-decoration:none;display:inline-block\">Logg inn</a></p><p style=\"font-size:13px;color:#555\">Ba du ikke om dette, kan du se bort fra e-posten.</p><hr style=\"border:none;border-top:1px solid #ddd;margin:24px 0\"><p style=\"font-size:12px;color:#777\">Eksempelgata 1, 0001 Oslo · Org.nr. 999 999 999 MVA · post@example.com</p></body></html>",
+    "text": "Eksempelbutikken AS\nKlikk for å logge inn på Min side. Lenken virker i 15 minutter og kan brukes én gang.\nLogg inn\nBa du ikke om dette, kan du se bort fra e-posten.\nEksempelgata 1, 0001 Oslo · Org.nr. 999 999 999 MVA · post@example.com"
+  },
+  "cart-reminder": {
+    "input": {
+      "number": "1001",
+      "date": "2026-10-18T10:00:00.000Z",
+      "currency": "nok",
+      "siteName": "Eksempelbutikken",
+      "siteUrl": "https://shop.example.com",
+      "seller": {
+        "name": "Eksempelbutikken AS",
+        "orgNumber": "999999999",
+        "vatRegistered": true,
+        "address": "Eksempelgata 1, 0001 Oslo",
+        "email": "post@example.com"
+      },
+      "buyer": {
+        "name": "Kari Nordmann",
+        "email": "kari@example.com"
+      },
+      "lines": [
+        {
+          "name": "Vare A",
+          "quantity": 1,
+          "unitMinor": 10000,
+          "totalMinor": 10000,
+          "rate": 25
+        }
+      ],
+      "totalMinor": 10000,
+      "accountUrl": "https://shop.example.com/konto",
+      "kind": "cart-reminder",
+      "recoveryUrl": "https://shop.example.com/kasse"
+    },
+    "subject": "Du glemte noe i handlekurven – Eksempelbutikken AS",
+    "html": "<!doctype html><html><body style=\"font-family:Arial,Helvetica,sans-serif;color:#111;max-width:560px;margin:0 auto;padding:24px\"><h2 style=\"margin:0 0 16px\">Eksempelbutikken AS</h2><p>Du har fortsatt varer i handlekurven:</p><table style=\"width:100%;border-collapse:collapse;font-size:14px\"><tr><td style=\"padding:4px 8px 4px 0\">1 × Vare A</td><td style=\"padding:4px 0;text-align:right;white-space:nowrap\">100,00 kr</td></tr><tr><td style=\"padding:8px 8px 0 0;font-weight:bold\">Totalt</td><td style=\"padding:8px 0 0;text-align:right;font-weight:bold\">100,00 kr</td></tr></table><p style=\"margin:24px 0\"><a href=\"https://shop.example.com/kasse\" style=\"background:#111;color:#fff;padding:12px 20px;border-radius:6px;text-decoration:none;display:inline-block\">Fullfør kjøpet</a></p><p style=\"font-size:13px;color:#555\">Du får denne ene påminnelsen fordi du ba om det i kassen. Vi sender ikke flere.</p><hr style=\"border:none;border-top:1px solid #ddd;margin:24px 0\"><p style=\"font-size:12px;color:#777\">Eksempelgata 1, 0001 Oslo · Org.nr. 999 999 999 MVA · post@example.com</p></body></html>",
+    "text": "Eksempelbutikken AS\nDu har fortsatt varer i handlekurven:\n1 × Vare A\t100,00 kr\t\nTotalt\t100,00 kr\t\nFullfør kjøpet\nDu får denne ene påminnelsen fordi du ba om det i kassen. Vi sender ikke flere.\nEksempelgata 1, 0001 Oslo · Org.nr. 999 999 999 MVA · post@example.com"
+  }
+}

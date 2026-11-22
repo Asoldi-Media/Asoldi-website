@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express from 'express';
@@ -177,6 +177,45 @@ test('HD-6 magic link must point at the site; validation and mail errors are rep
   assert.equal((await send({ document: { ...order, number: '2002' } })).data.skipped, false, 'a failed send is not marked as sent');
 });
 
+test('a valid brand renders the accent and logo; invalid fields are ignored; no brand matches the frozen mail', async () => {
+  const frozen = JSON.parse(readFileSync(new URL('./fixtures/shop-documents-nobrand.json', import.meta.url), 'utf8'));
+  for (const kind of docs.DOCUMENT_KINDS) {
+    const row = frozen[kind];
+    assert.equal(row.input.brand, undefined, kind);
+    const mail = docs.documentEmail(row.input);
+    assert.equal(mail.subject, row.subject, kind);
+    assert.equal(mail.html, row.html, kind);
+    assert.equal(mail.text, row.text, kind);
+  }
+  const orderInput = frozen.order.input;
+  const footer = frozen.order.html.slice(frozen.order.html.indexOf('<hr'));
+  const branded = docs.documentEmail({
+    ...orderInput,
+    brand: { accent: '#112233', logoUrl: 'https://cdn.example.com/logo.png', name: 'Butikk <b>' },
+  });
+  assert.match(branded.html, /<img src="https:\/\/cdn\.example\.com\/logo\.png" alt="Eksempelbutikken AS" style="max-height:48px">/);
+  assert.match(branded.html, /color:#112233/);
+  assert.match(branded.html, /background:#112233/);
+  assert.match(branded.html, /Butikk &lt;b&gt;/);
+  assert.ok(branded.html.endsWith(footer), 'the seller footer stays as it was');
+  const badColor = docs.documentEmail({ ...orderInput, brand: { accent: 'red', logoUrl: 'https://cdn.example.com/logo.png', name: 'Butikk' } });
+  assert.equal(badColor.html.includes('color:red'), false);
+  assert.match(badColor.html, /background:#111/);
+  assert.match(badColor.html, /logo\.png/);
+  const httpLogo = docs.documentEmail({ ...orderInput, brand: { accent: '#112233', logoUrl: 'http://cdn.example.com/logo.png', name: 'Butikk' } });
+  assert.equal(httpLogo.html.includes('http://cdn.example.com'), false);
+  const scriptLogo = docs.documentEmail({ ...orderInput, brand: { accent: '#112233', logoUrl: 'javascript:alert(1)', name: 'Butikk' } });
+  assert.equal(scriptLogo.html.includes('javascript:'), false);
+  const dropped = docs.documentEmail({ ...orderInput, brand: { accent: 'nope', logoUrl: 'http://cdn.example.com/a.png', name: '   ' } });
+  assert.equal(dropped.html, frozen.order.html);
+  assert.equal(dropped.text, frozen.order.text);
+  assert.equal(dropped.subject, frozen.order.subject);
+  assert.equal(docs.sanitizeBrand({ accent: '#abc' }).accent, '#aabbcc');
+  assert.equal(docs.sanitizeBrand(null), null);
+  const pdf = await docs.renderShopDocumentPdf({ ...orderInput, brand: { accent: '#112233', logoUrl: 'https://cdn.example.com/logo.png', name: 'Butikk' } });
+  assert.equal(pdf.subarray(0, 5).toString(), '%PDF-');
+});
+
 test('HD-7 per-recipient rate limit', async () => {
   docs.setShopDocumentDeps({ sendEmail: async (m) => mails.push(m) });
   const link = { kind: 'magic-link', siteName: 'Olive', siteUrl: 'https://olive.test', link: 'https://olive.test/api/cms/account/verify?token=x' };
@@ -184,4 +223,10 @@ test('HD-7 per-recipient rate limit', async () => {
   const blocked = await send({ to: 'spam@example.com', document: link });
   assert.equal(blocked.status, 429);
   assert.equal((await send({ to: 'other@example.com', document: link })).status, 200, 'other recipients still work');
+});
+
+test('a brand logo URL with embedded credentials is dropped', async () => {
+  const { sanitizeBrand } = await import('../lib/shop-documents.js');
+  assert.equal(sanitizeBrand({ logoUrl: 'https://u:p@x.test/l.png' }), null);
+  assert.equal(sanitizeBrand({ logoUrl: 'https://x.test/l.png' }).logoUrl, 'https://x.test/l.png');
 });

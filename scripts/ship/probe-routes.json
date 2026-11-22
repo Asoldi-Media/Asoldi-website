@@ -5,6 +5,8 @@
     { "method": "PUT", "path": "/api/admin/email/settings", "body": { "enabled": true }, "expect": "staff" },
     { "method": "POST", "path": "/api/admin/email/sites/site-x/provision", "body": {}, "expect": "staff" },
     { "method": "POST", "path": "/api/admin/email/suppressions/rebuild", "body": { "force": true }, "expect": "staff" },
+    { "method": "POST", "path": "/api/admin/email/dns-check", "body": {}, "expect": "staff" },
+    { "method": "GET", "path": "/api/admin/email/warmup", "expect": "staff" },
     { "method": "GET", "path": "/api/admin/email/owner-routing/preview", "expect": "staff" },
     { "method": "PUT", "path": "/api/admin/email/owner-routing/default", "body": { "enabled": true, "siteIds": [] }, "expect": "staff" },
     { "method": "GET", "path": "/api/admin/sales-clients/sc-x/seo", "expect": "staff" },
