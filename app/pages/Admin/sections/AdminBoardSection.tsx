@@ -47,6 +47,9 @@ import {
   type FocusStatus,
 } from './FocusBoardShell';
 import { ClientNotesFeed, clientFeedMessages } from './ClientNotesFeed';
+// --- change requests
+import { ChangeRequestBoard } from './ChangeRequestCard';
+// --- end change requests
 
 const OfferReviewSection = lazy(() =>
   import('./OfferReviewSection').then((m) => ({ default: m.OfferReviewSection }))
@@ -1029,6 +1032,10 @@ export function AdminBoardSection({ active = true }: { active?: boolean } = {}) 
             )}
           </section>
         ) : null}
+
+        {/* --- change requests */}
+        <ChangeRequestBoard authHeaders={authHeaders} />
+        {/* --- end change requests */}
 
         <section className="space-y-3">
           <h2 className="text-sm font-semibold text-white">Tilbud</h2>

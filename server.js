@@ -38,6 +38,9 @@ import { createHeartbeatLimits, heartbeatMarksSeen, registerSiteCredentialRoutes
 import { registerDeliveryRoutes } from './lib/routes/delivery-routes.js';
 import { registerCmsFeatureRoutes } from './lib/routes/cms-feature-routes.js';
 import { registerOptionalRoutes } from './lib/routes/optional-routes.js';
+import { noteCmsEmailHeartbeat } from './lib/email-alerts.js';
+import { startEmailAccountSyncLoop } from './lib/email-account-sync.js';
+import { startEmailHealthLoop } from './lib/email-health.js';
 import { startEmailLogPruneLoop } from './lib/email-log.js';
 import { startTrafficRetentionLoop } from './lib/analytics-traffic-retention.js';
 import { websitePlanForNewSite } from './lib/cms-entitlements.js';
@@ -13469,6 +13472,8 @@ app.post('/api/hub/heartbeat', (req, res) => {
     adminApplied: req.body?.adminApplied === true || req.body?.adminApplied === 'true',
     report: req.body,
   }, { verified: credential === 'valid', marksSeen: heartbeatMarksSeen(credential) });
+  // The CMS email block is stored only with that site's emailKey. A missing or wrong key leaves it unread.
+  if (result.ok && site) noteCmsEmailHeartbeat(req, site);
   if (!result.ok) {
     const status = result.error === 'Site not found' ? 404 : 400;
     return res.status(status).json({ message: result.error });
@@ -22419,6 +22424,8 @@ function startBackgroundJobs() {
       legacyDevelopmentWrites: ({ settings } = {}) => runLegacyDevelopmentWrites({ sales, hub, listDeveloperOwnerOptions: () => listDeveloperOwnerOptions({ isAdmin: true }), settings }),
     }),
     emailLogPrune: () => startEmailLogPruneLoop(),
+    emailAccountSync: () => startEmailAccountSyncLoop(),
+    emailHealth: () => startEmailHealthLoop(),
     analyticsTrafficRetention: () => startTrafficRetentionLoop(),
     cmsEnforcement: () => startCmsFleetMonitor({ hub }),
     cmsWakePing: () => startCmsWakePing({ hub }),

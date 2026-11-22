@@ -103,19 +103,22 @@ test('automation settings: a mailbox added through PUT can be removed through PU
     'a partial map keeps the mailbox it does not name',
   );
 
-  const partial = await call('PUT', '/api/admin/automation-settings', { inbox: { autoReply: { 'damian@asoldi.com': true } } });
+  // damian@ files mail only: a reply switch for it is refused.
+  const refused = await call('PUT', '/api/admin/automation-settings', { inbox: { autoReply: { 'damian@asoldi.com': true } } });
+  assert.equal(refused.status, 400);
+  const partial = await call('PUT', '/api/admin/automation-settings', { inbox: { autoReply: { 'alexander@asoldi.com': false } } });
   assert.equal(partial.status, 200, JSON.stringify(await partial.clone().json()));
-  assert.deepEqual((await partial.json()).settings.inbox.autoReply, { 'alexander@asoldi.com': true, 'damian@asoldi.com': true });
+  assert.deepEqual((await partial.json()).settings.inbox.autoReply, { 'alexander@asoldi.com': false, 'damian@asoldi.com': false });
 
   const removed = await call('PUT', '/api/admin/automation-settings', { inbox: { mailboxes: ['alexander@asoldi.com'] } });
   assert.equal(removed.status, 200, JSON.stringify(await removed.clone().json()));
   const inbox = (await removed.json()).settings.inbox;
   assert.deepEqual(inbox.mailboxes, ['alexander@asoldi.com']);
   assert.deepEqual(inbox.autoActions, { 'alexander@asoldi.com': true });
-  assert.deepEqual(inbox.autoReply, { 'alexander@asoldi.com': true });
-  const restored = await call('PUT', '/api/admin/automation-settings', { inbox: { autoReply: { 'alexander@asoldi.com': false } } });
+  assert.deepEqual(inbox.autoReply, { 'alexander@asoldi.com': false });
+  const restored = await call('PUT', '/api/admin/automation-settings', { inbox: { autoReply: { 'alexander@asoldi.com': true } } });
   assert.equal(restored.status, 200);
-  assert.deepEqual((await restored.json()).settings.inbox.autoReply, { 'alexander@asoldi.com': false });
+  assert.deepEqual((await restored.json()).settings.inbox.autoReply, { 'alexander@asoldi.com': true });
 });
 
 test('snapshots: list, create, restore as a dry run unless dryRun is false', async () => {

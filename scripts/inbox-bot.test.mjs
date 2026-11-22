@@ -44,8 +44,8 @@ function seedClient(overrides = {}) {
   return sales.createSalesClient({
     id: overrides.id || 'sale-inbox-1',
     businessName: overrides.businessName || 'Cafe Nordlys',
-    contactEmail: overrides.contactEmail || 'eier@nordlys.no',
-    clientEmail: overrides.clientEmail || 'nordlys@asoldi-kunde.no',
+    contactEmail: overrides.contactEmail || 'eier@nordlys.test',
+    clientEmail: overrides.clientEmail || 'nordlys@asoldi-kunde.test',
     orgNumber: overrides.orgNumber || '123456789',
     portalUserId: overrides.portalUserId,
     product: 'asoldi',
@@ -91,12 +91,12 @@ test('pdf text with Asoldi org number looks like a contract', () => {
 
 test('match prefers from-email then org nr', () => {
   const clients = [
-    seedClient({ id: 'a', contactEmail: 'a@x.no', orgNumber: '111111111', businessName: 'Alpha' }),
-    seedClient({ id: 'b', contactEmail: 'b@x.no', orgNumber: '123456789', businessName: 'Cafe Nordlys' }),
+    seedClient({ id: 'a', contactEmail: 'a@x.test', orgNumber: '111111111', businessName: 'Alpha' }),
+    seedClient({ id: 'b', contactEmail: 'b@x.test', orgNumber: '123456789', businessName: 'Cafe Nordlys' }),
   ];
-  assert.equal(matchSalesClient(clients, { from: 'Eier <b@x.no>', match: {} }).client.id, 'b');
-  assert.equal(matchSalesClient(clients, { from: 'bokholder@regnskap.no', match: { orgNumber: '123 456 789' } }).client.id, 'b');
-  assert.equal(parseEmailAddress('Navn <Hei@X.NO>'), 'hei@x.no');
+  assert.equal(matchSalesClient(clients, { from: 'Eier <b@x.test>', match: {} }).client.id, 'b');
+  assert.equal(matchSalesClient(clients, { from: 'bokholder@regnskap.test', match: { orgNumber: '123 456 789' } }).client.id, 'b');
+  assert.equal(parseEmailAddress('Navn <Hei@X.TEST>'), 'hei@x.test');
 });
 
 test('tiny bounced PDF is stored as unsigned copy and does not set contractSigned', async () => {
@@ -106,7 +106,7 @@ test('tiny bounced PDF is stored as unsigned copy and does not set contractSigne
   const result = await ingestInboxMessage({
     id: 'gmail-1',
     mailbox: 'damian@asoldi.com',
-    from: 'eier@nordlys.no',
+    from: 'eier@nordlys.test',
     subject: 'Signert avtale',
     text: 'Vedlagt',
     mailAt: '2026-10-10T12:00:00.000Z',
@@ -130,7 +130,7 @@ test('tiny bounced PDF is stored as unsigned copy and does not set contractSigne
 test('scan-sized contract without a bottom-of-page signal waits for a human, even in Venter signering', async () => {
   const client = seedClient({
     id: 'sale-contract-scan',
-    contactEmail: 'scan@nordlys.no',
+    contactEmail: 'scan@nordlys.test',
   });
   sales.updateSalesClient(client.id, {
     progression: { meetingHeld: true, offerSent: true },
@@ -147,7 +147,7 @@ test('scan-sized contract without a bottom-of-page signal waits for a human, eve
   const result = await ingestInboxMessage({
     id: 'imap-scan-1',
     mailbox: 'damian@asoldi.com',
-    from: 'scan@nordlys.no',
+    from: 'scan@nordlys.test',
     subject: 'Signert kontrakt',
     text: 'Vedlagt den signerte avtalen',
     mailAt: '2026-10-10T12:00:00.000Z',
@@ -168,14 +168,14 @@ test('scan-sized contract without a bottom-of-page signal waits for a human, eve
 test('an identical copy of the sent contract from the client email is an unsigned copy, never Solgt', async () => {
   const client = seedClient({
     id: 'sale-contract-download',
-    contactEmail: 'last@nordlys.no',
+    contactEmail: 'last@nordlys.test',
   });
   const buffer = await buildContractPdf({
     client: {
       businessName: 'Cafe Nordlys',
       orgNumber: '123456789',
       contactPerson: 'Ola Nord',
-      contactEmail: 'last@nordlys.no',
+      contactEmail: 'last@nordlys.test',
       businessAddress: 'Gate 1',
     },
     tierId: 'tier-1-standard',
@@ -188,7 +188,7 @@ test('an identical copy of the sent contract from the client email is an unsigne
   const result = await ingestInboxMessage({
     id: 'imap-download-1',
     mailbox: 'alexander@asoldi.com',
-    from: 'last@nordlys.no',
+    from: 'last@nordlys.test',
     subject: 'Avtale',
     text: 'Her er pdf-en',
     mailAt: '2026-10-10T12:00:00.000Z',
@@ -220,16 +220,16 @@ test('only the client own From address can mark Solgt: org, name and AI-read hin
 test('preview acceptance backfill marks Solgt (fastTrack: the client e-signed), also on a card without Møte/Tilbud', async () => {
   const client = seedClient({
     id: 'sale-preview-bf',
-    contactEmail: 'preview@nordlys.no',
+    contactEmail: 'preview@nordlys.test',
   });
   sales.updateSalesClient(client.id, { progression: { meetingHeld: true, offerSent: true } });
   const offer = offers.upsertPortalOffer({
     salesClientId: client.id,
     salesOfferId: 'offer-preview-bf',
-    targetEmail: 'preview@nordlys.no',
+    targetEmail: 'preview@nordlys.test',
     contractHtml: '<article>Avtale</article>',
   });
-  offers.recordOfferAcceptance(offer.id, { email: 'preview@nordlys.no' });
+  offers.recordOfferAcceptance(offer.id, { email: 'preview@nordlys.test' });
   const early = seedClient({ id: 'sale-preview-bf-early', contactEmail: 'early@nordlys.test' });
   const earlyOffer = offers.upsertPortalOffer({
     salesClientId: early.id,
@@ -295,7 +295,7 @@ test('identical sent PDF is unsigned even if the email says signed', async () =>
       businessName: 'Cafe Nordlys',
       orgNumber: '123456789',
       contactPerson: 'Ola Nord',
-      contactEmail: 'eier@nordlys.no',
+      contactEmail: 'eier@nordlys.test',
       businessAddress: 'Gate 1',
     },
     tierId: 'tier-1-standard',
@@ -320,7 +320,7 @@ test('generated unsigned contract has a blank client line at the bottom', async 
       businessName: 'Cafe Nordlys',
       orgNumber: '123456789',
       contactPerson: 'Ola Nord',
-      contactEmail: 'eier@nordlys.no',
+      contactEmail: 'eier@nordlys.test',
       businessAddress: 'Gate 1',
     },
     tierId: 'tier-1-standard',
@@ -379,12 +379,12 @@ test('elements ingest files a logo into Kundedata when portal is connected', asy
   const client = seedClient({
     id: 'sale-logo-1',
     portalUserId: userId,
-    contactEmail: 'logo@nordlys.no',
+    contactEmail: 'logo@nordlys.test',
   });
   await ingestInboxMessage({
     id: 'gmail-logo-1',
     mailbox: 'damian@asoldi.com',
-    from: 'logo@nordlys.no',
+    from: 'logo@nordlys.test',
     subject: 'Logo',
     text: 'Her er logoen',
     mailAt: '2026-10-10T12:00:00.000Z',
@@ -436,7 +436,7 @@ test('gather note keeps mediaFiles buckets', () => {
 
 test('gmail presenter still lists filename-only parts for T01', () => {
   const payload = {
-    headers: [{ name: 'Subject', value: 'Hei' }, { name: 'From', value: 'a@b.no' }],
+    headers: [{ name: 'Subject', value: 'Hei' }, { name: 'From', value: 'a@b.test' }],
     parts: [{ filename: 'meny.pdf', mimeType: 'application/pdf', body: {} }],
   };
   assert.deepEqual(extractAttachmentNames(payload), ['meny.pdf']);
@@ -447,7 +447,7 @@ test('gmail presenter still lists filename-only parts for T01', () => {
 
 test('RFC822 parser reads a text part and a base64 attachment', () => {
   const raw = [
-    'From: Eier <eier@nordlys.no>',
+    'From: Eier <eier@nordlys.test>',
     'To: damian@asoldi.com',
     'Subject: Logo',
     'Content-Type: multipart/mixed; boundary="b1"',
@@ -466,7 +466,7 @@ test('RFC822 parser reads a text part and a base64 attachment', () => {
     '',
   ].join('\r\n');
   const parsed = parseRfc822(raw);
-  assert.equal(parseEmailAddress(parsed.from), 'eier@nordlys.no');
+  assert.equal(parseEmailAddress(parsed.from), 'eier@nordlys.test');
   assert.match(parsed.text, /logoen/i);
   assert.equal(parsed.attachments[0].filename, 'logo.png');
   assert.ok(parsed.attachments[0].buffer.length > 0);
@@ -520,8 +520,8 @@ test('replies are read without the quoted thread: cancels never book, a moved ti
 
 test('HTML mail drops style blocks and decodes entities', async () => {
   const { htmlToText } = await import('../lib/inbox-bot/mail-imap.js');
-  const text = htmlToText('<head><style>.x{color:red}</style></head><p>Hei&nbsp;der &lt;a@b.no&gt;</p>').replace(/\s+/g, ' ').trim();
-  assert.equal(text, 'Hei der <a@b.no>');
+  const text = htmlToText('<head><style>.x{color:red}</style></head><p>Hei&nbsp;der &lt;a@b.test&gt;</p>').replace(/\s+/g, ' ').trim();
+  assert.equal(text, 'Hei der <a@b.test>');
 });
 
 test('missing IMAP pass is not configured', () => {
@@ -569,7 +569,7 @@ test('status reports configured without showing the password', async () => {
 test('peek classifies Alexander mail without marking processed or sending', async () => {
   const client = seedClient({
     id: 'sale-peek-1',
-    contactEmail: 'eier@nordlys.no',
+    contactEmail: 'eier@nordlys.test',
     portalUserId: PORTAL_USER,
   });
   clientPortal.upsertClientProfile(PORTAL_USER, { businessName: 'Cafe Nordlys' });
@@ -582,7 +582,7 @@ test('peek classifies Alexander mail without marking processed or sending', asyn
       messages: [{
         id: 'imap-peek-1',
         mailbox: 'alexander@asoldi.com',
-        from: 'Eier <eier@nordlys.no>',
+        from: 'Eier <eier@nordlys.test>',
         subject: 'Logo',
         text: 'Her er logoen',
         mailAt: '2026-10-16T10:00:00.000Z',
@@ -603,7 +603,7 @@ test('peek classifies Alexander mail without marking processed or sending', asyn
 test('peek proposes a sales auto-reply for a clock time without filing', async () => {
   const client = seedClient({
     id: 'sale-peek-time',
-    contactEmail: 'tid@nordlys.no',
+    contactEmail: 'tid@nordlys.test',
   });
   const peeked = await peekInboxMailbox('alexander@asoldi.com', {
     clients: [client],
@@ -614,7 +614,7 @@ test('peek proposes a sales auto-reply for a clock time without filing', async (
       messages: [{
         id: 'imap-peek-time',
         mailbox: 'alexander@asoldi.com',
-        from: 'tid@nordlys.no',
+        from: 'tid@nordlys.test',
         subject: 'Møte',
         text: 'Kan vi ta møtet tirsdag kl 14?',
         mailAt: '2026-10-13T10:00:00.000Z',
@@ -768,7 +768,7 @@ test('machine mail is skipped from MIME/headers, not from the subject line', asy
     precedence: 'list',
   }), false);
   assert.equal(isAutomatedMail({
-    from: 'Mailer-Daemon <mailer-daemon@googlemail.com>',
+    from: 'Mailer-Daemon <mailer-daemon@google.com>',
     subject: 'Delivery Status Notification (Failure)',
     contentType: 'multipart/report; report-type=delivery-status',
   }), true);

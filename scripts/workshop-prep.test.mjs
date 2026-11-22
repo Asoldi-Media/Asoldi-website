@@ -26,7 +26,7 @@ function seedClient(overrides = {}) {
   return sales.createSalesClient({
     id: overrides.id || 'sale-prep-1',
     businessName: overrides.businessName || 'Cafe Nordlys',
-    contactEmail: overrides.contactEmail || 'eier@nordlys.no',
+    contactEmail: overrides.contactEmail || 'eier@nordlys.test',
     product: overrides.product || 'asoldi',
     ...overrides,
   });
@@ -84,13 +84,13 @@ test('heuristic labels a dated workshop reply as workshop_time', () => {
 });
 
 test('inbox reply with a time before Kontrakt does not book a workshop', async () => {
-  const client = seedClient({ id: 'sale-prep-time-1', contactEmail: 'tid@nordlys.no' });
+  const client = seedClient({ id: 'sale-prep-time-1', contactEmail: 'tid@nordlys.test' });
   let confirmed = 0;
   const sent = [];
   await ingestInboxMessage({
     id: 'imap-ws-1',
     mailbox: 'damian@asoldi.com',
-    from: 'tid@nordlys.no',
+    from: 'tid@nordlys.test',
     subject: 'Workshop',
     text: 'Kan vi ta workshopen tirsdag kl 10?',
     mailAt: '2026-10-10T12:00:00.000Z',
@@ -114,7 +114,7 @@ for (const [label, text] of [
 ]) {
   test(`inbox reply with ${label} after Kontrakt is logged for a person, never answered or booked`, async () => {
     const id = `sale-prep-won-${label.replace(/\s+/g, '-')}`;
-    const email = `${id}@nordlys.no`;
+    const email = `${id}@nordlys.test`;
     const client = seedClient({ id, contactEmail: email });
     sales.updateSalesClient(client.id, { progression: { meetingHeld: true, offerSent: true, contractSigned: true } });
     const before = sales.getSalesClientById(client.id);
@@ -147,13 +147,13 @@ for (const [label, text] of [
 }
 
 test('write is skipped when From is not a known client email', async () => {
-  seedClient({ id: 'sale-prep-unknown', contactEmail: 'kjent@nordlys.no' });
+  seedClient({ id: 'sale-prep-unknown', contactEmail: 'kjent@nordlys.test' });
   const sent = [];
   let confirmed = 0;
   const result = await ingestInboxMessage({
     id: 'imap-ws-unknown',
     mailbox: 'damian@asoldi.com',
-    from: 'fremmed@annet.no',
+    from: 'fremmed@annet.test',
     subject: 'Workshop',
     text: 'Tirsdag kl 10 passer',
     mailAt: '2026-10-10T12:00:00.000Z',
@@ -190,7 +190,7 @@ test('day hint and call phrasing parse without inventing a clock', () => {
 test('sales meeting clock that is busy on the rep calendar proposes other times', async () => {
   const client = seedClient({
     id: 'sale-prep-sales-busy',
-    contactEmail: 'selgerkunde@nordlys.no',
+    contactEmail: 'selgerkunde@nordlys.test',
     ownerId: 'sales:rep-1',
   });
   const now = new Date('2026-10-10T12:00:00.000Z');
@@ -199,7 +199,7 @@ test('sales meeting clock that is busy on the rep calendar proposes other times'
   const result = await ingestInboxMessage({
     id: 'imap-ws-sales-busy',
     mailbox: 'damian@asoldi.com',
-    from: 'selgerkunde@nordlys.no',
+    from: 'selgerkunde@nordlys.test',
     subject: 'Møte',
     text: 'Jeg kan ikke da, mandag kl 10 passer',
     mailAt: '2026-10-10T12:00:00.000Z',
@@ -217,11 +217,11 @@ test('sales meeting clock that is busy on the rep calendar proposes other times'
 });
 
 test('uncertain scheduling text does not write a workshop time', async () => {
-  const client = seedClient({ id: 'sale-prep-time-3', contactEmail: 'uklar@nordlys.no' });
+  const client = seedClient({ id: 'sale-prep-time-3', contactEmail: 'uklar@nordlys.test' });
   const result = await ingestInboxMessage({
     id: 'imap-ws-3',
     mailbox: 'damian@asoldi.com',
-    from: 'uklar@nordlys.no',
+    from: 'uklar@nordlys.test',
     subject: 'Workshop',
     text: 'Kanskje neste uke, vi hører',
     mailAt: '2026-10-10T12:00:00.000Z',

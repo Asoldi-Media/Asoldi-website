@@ -11,6 +11,7 @@
 // Settings are edited from Superadmin and never live in Hostinger env.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { mailboxPolicy } from '../lib/inbox-bot/mailbox-config.js';
 import { getPersistentDataDir, writeDataJson } from './storage-path.js';
 import {
   BACKFILL_MODES,
@@ -75,6 +76,9 @@ const KIND_BASE_DEFAULTS = {
   nurture: { enabled: false, mode: 'shadow' },
   // A terms-update notice is only ever sent by a person; the kind stays off until it is turned on.
   termsUpdate: { enabled: false, mode: 'shadow' },
+  // Accepted and quote notices for a change request stay off until a person turns the kind on.
+  changeRequestAccepted: { enabled: false, mode: 'shadow' },
+  changeRequestNeedsQuote: { enabled: false, mode: 'shadow' },
 };
 
 export function defaultAutomationSettings() {
@@ -254,11 +258,16 @@ export function defaultAutomationSettings() {
     // cmsFleet.autoApplyFlip: with the monitor in auto and safe mode off, a proposal nobody dismissed for
     // 3 days is applied (featureEnforcement 'on').
     // cmsFleet.wakePing: the hourly GET /api/cms/health on every CMS site (5 s timeout).
+    // cmsFleet.health: a short history of that ping for each live site. Off: the ping stores exactly
+    // what it stores today, and the health routes answer 404. On (enabled, and not paused — the same
+    // rule as the ping): each result is also kept for 30 days. The history runs only while the ping
+    // is on. mode is stored with the switch and does not change the job.
     // A paused switch ({reason}) counts as off.
     cmsFleet: {
       monitor: { enabled: false, mode: 'shadow', paused: null },
       autoApplyFlip: false,
       wakePing: { enabled: false, paused: null },
+      health: { enabled: false, mode: 'shadow', paused: null },
     },
     // --- end cms fleet monitor
     // --- site rekey
@@ -296,6 +305,11 @@ export function defaultAutomationSettings() {
     claimsCheck: { enabled: false, mode: 'shadow', paused: null },
     googleReviews: { enabled: false, mode: 'shadow', paused: null },
     // --- end regulated reviews
+    // --- one-time purchase
+    // oneTimePurchase: the price rule for paying once (the numbers stay under pricing).
+    // Off: every offer, contract and change request stays as it is today. A paused switch counts as off.
+    oneTimePurchase: { enabled: false, mode: 'shadow', paused: null },
+    // --- end one-time purchase
   };
 }
 
@@ -303,6 +317,11 @@ export function defaultAutomationSettings() {
 
 function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function atMostTwoDecimals(number) {
+  const scaled = number * 100;
+  return Math.abs(scaled - Math.round(scaled)) < 1e-6;
 }
 
 function clone(value) {
@@ -446,6 +465,7 @@ const ENUMS = {
   // --- end intake
   // --- cms fleet monitor
   'cmsFleet.monitor.mode': ['shadow', 'auto'],
+  'cmsFleet.health.mode': ['shadow', 'auto'],
   // --- end cms fleet monitor
   // --- legal clauses
   'legalClauses.mode': ['shadow', 'auto'],
@@ -454,6 +474,9 @@ const ENUMS = {
   'claimsCheck.mode': ['shadow', 'auto'],
   'googleReviews.mode': ['shadow', 'auto'],
   // --- end regulated reviews
+  // --- one-time purchase
+  'oneTimePurchase.mode': ['shadow', 'auto'],
+  // --- end one-time purchase
   // --- visit statistics retention
   'retention.analyticsTraffic.mode': ['shadow', 'auto'],
   // --- end visit statistics retention
@@ -541,6 +564,7 @@ const BOOLEANS = new Set([
   'cmsFleet.monitor.enabled',
   'cmsFleet.autoApplyFlip',
   'cmsFleet.wakePing.enabled',
+  'cmsFleet.health.enabled',
   // --- end cms fleet monitor
   // --- legal clauses
   'legalClauses.enabled',
@@ -549,6 +573,9 @@ const BOOLEANS = new Set([
   'claimsCheck.enabled',
   'googleReviews.enabled',
   // --- end regulated reviews
+  // --- one-time purchase
+  'oneTimePurchase.enabled',
+  // --- end one-time purchase
   // --- site rekey
   'siteRekey.enabled',
   // --- end site rekey
@@ -784,7 +811,7 @@ export function validateAutomationSettings(patch, { current = null, by = '', now
   }
   // --- end intake
   // --- cms fleet monitor
-  for (const name of ['monitor', 'wakePing']) {
+  for (const name of ['monitor', 'wakePing', 'health']) {
     const node = value.cmsFleet?.[name];
     if (!isPlainObject(node)) continue;
     const paused = normalizePaused(node.paused, { by, now });
@@ -833,6 +860,13 @@ export function validateAutomationSettings(patch, { current = null, by = '', now
     else value[key].paused = paused;
   }
   // --- end regulated reviews
+  // --- one-time purchase
+  if (isPlainObject(value.oneTimePurchase)) {
+    const paused = normalizePaused(value.oneTimePurchase.paused, { by, now });
+    if (paused === undefined) fail('oneTimePurchase.paused', 'Must be null or {reason}.');
+    else value.oneTimePurchase.paused = paused;
+  }
+  // --- end one-time purchase
   // --- visit statistics retention
   if (isPlainObject(value.retention?.analyticsTraffic)) {
     const paused = normalizePaused(value.retention.analyticsTraffic.paused, { by, now });
@@ -862,6 +896,11 @@ export function validateAutomationSettings(patch, { current = null, by = '', now
     if (typeof number !== 'number' || !Number.isFinite(number) || number < min || number > max) {
       fail(path, `Must be a number from ${min} to ${max}.`);
     }
+  }
+  // An øre is one hundredth of a krone, so the one-time minimum can use two decimals and no more.
+  const minExMva = getPath(value, 'pricing.oneTimeMinExMva');
+  if (typeof minExMva === 'number' && Number.isFinite(minExMva) && !atMostTwoDecimals(minExMva)) {
+    fail('pricing.oneTimeMinExMva', 'At most 2 decimals.');
   }
   for (const path of BOOLEANS) {
     if (typeof getPath(value, path) !== 'boolean') fail(path, 'Must be true or false.');
@@ -910,6 +949,9 @@ export function validateAutomationSettings(patch, { current = null, by = '', now
     for (const [mailbox, flag] of Object.entries(map)) {
       if (!(mailboxes || []).includes(mailbox)) fail(`inbox.${mapKey}`, `${mailbox} is not in inbox.mailboxes.`);
       if (typeof flag !== 'boolean') fail(`inbox.${mapKey}`, `${mailbox} must be true or false.`);
+      // The mailbox policy decides: damian@ files mail only, so it never replies and never writes the calendar.
+      const policy = mailboxPolicy(mailbox);
+      if (policy && flag === true && mapKey === 'autoReply' && !policy.autoReplyAllowed) fail(`inbox.${mapKey}`, `${mailbox} may not reply (classify and file only).`);
     }
   }
   if (!Array.isArray(inbox.internalDomains) || inbox.internalDomains.some((domain) => !DOMAIN_RE.test(String(domain)))) {
