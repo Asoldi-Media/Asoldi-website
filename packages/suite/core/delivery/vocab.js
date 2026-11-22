@@ -600,6 +600,14 @@ export const SETTINGS_KEYS = Object.freeze({
   legalClausesMode: 'legalClauses.mode',
   legalClausesPaused: 'legalClauses.paused',
   // --- end legal clauses
+  // --- regulated reviews
+  claimsCheck: 'claimsCheck.enabled',
+  claimsCheckMode: 'claimsCheck.mode',
+  claimsCheckPaused: 'claimsCheck.paused',
+  googleReviews: 'googleReviews.enabled',
+  googleReviewsMode: 'googleReviews.mode',
+  googleReviewsPaused: 'googleReviews.paused',
+  // --- end regulated reviews
   // --- one-time purchase
   oneTimePurchase: 'oneTimePurchase.enabled',
   oneTimePurchaseMode: 'oneTimePurchase.mode',
