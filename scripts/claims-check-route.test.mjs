@@ -5,6 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { chmodSync, cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,6 +16,25 @@ process.env.APP_DATA_DIR = dataDir;
 process.env.DATA_DIR = '';
 process.env.PERSIST_PRODUCTION_ENV = '0';
 
+const { windowsAccountName } = await import('../data/private-dir.js');
+const isRoot = typeof process.getuid === 'function' && process.getuid() === 0;
+// Make a folder refuse new files (icacls on Windows, the mode elsewhere); root ignores modes, so those runs skip.
+function refuseWrites(folder, file) {
+  if (process.platform === 'win32') {
+    execFileSync('icacls', [folder, '/deny', `${windowsAccountName()}:(W)`, '/Q'], { stdio: 'ignore' });
+    return;
+  }
+  chmodSync(folder, 0o500);
+  if (file) chmodSync(file, 0o400);
+}
+function allowWrites(folder, file) {
+  if (process.platform === 'win32') {
+    execFileSync('icacls', [folder, '/remove:d', windowsAccountName(), '/Q'], { stdio: 'ignore' });
+    return;
+  }
+  if (file) chmodSync(file, 0o600);
+  chmodSync(folder, 0o700);
+}
 const hub = await import('../data/hub.js');
 const sc = await import('../lib/site-credentials.js');
 const { saveAutomationSettings, getAutomationSettings, invalidateAutomationSettingsCache } = await import('../data/automation-settings.js');
@@ -266,6 +286,7 @@ test('the file keeps at most maxSites counts by dropping the lowest', async () =
 });
 
 test('a disk fault fails closed: a site at its cap on disk stays refused, one warning per process', async () => {
+  if (isRoot) return; // root ignores folder modes
   const { createDailySiteLimit } = await import('../lib/routes/daily-site-limit.js');
   const folder = join(dataDir, 'daily-limits-fault');
   const file = join(folder, 'count.json');
@@ -279,7 +300,7 @@ test('a disk fault fails closed: a site at its cap on disk stays refused, one wa
   const realWarn = console.warn;
   console.warn = (...args) => warnings.push(args.join(' '));
   try {
-    chmodSync(folder, 0o500);
+    refuseWrites(folder);
     const probe = createDailySiteLimit({ perDay: 2, now: () => at, file });
     // A process that never read the file cannot lock it now: it fails closed instead of giving a fresh allowance.
     assert.equal(probe.take('s').ok, false);
@@ -293,11 +314,12 @@ test('a disk fault fails closed: a site at its cap on disk stays refused, one wa
     assert.ok(!warnings.join('\n').includes("'s'"));
   } finally {
     console.warn = realWarn;
-    chmodSync(folder, 0o700);
+    allowWrites(folder);
   }
 });
 
 test('a disk fault after a good read counts on from the last count read', async () => {
+  if (isRoot) return; // root ignores folder modes
   const { createDailySiteLimit } = await import('../lib/routes/daily-site-limit.js');
   const folder = join(dataDir, 'daily-limits-fault2');
   const file = join(folder, 'count.json');
@@ -307,16 +329,40 @@ test('a disk fault after a good read counts on from the last count read', async 
   const realWarn = console.warn;
   console.warn = () => {};
   try {
-    chmodSync(folder, 0o500);
-    chmodSync(file, 0o400);
+    refuseWrites(folder, file);
     // The lock file cannot be made, so the call falls back; one used already, two left.
     assert.equal(limit.take('s').ok, true);
     assert.equal(limit.take('s').ok, true);
     assert.equal(limit.take('s').ok, false);
   } finally {
     console.warn = realWarn;
-    chmodSync(file, 0o600);
-    chmodSync(folder, 0o700);
+    allowWrites(folder, file);
+  }
+});
+
+test('a fault counts from the higher of the memory count and the count last read from the file', async () => {
+  if (isRoot) return; // root ignores folder modes
+  const { createDailySiteLimit } = await import('../lib/routes/daily-site-limit.js');
+  const folder = join(dataDir, 'daily-limits-fault3');
+  const file = join(folder, 'count.json');
+  const at = Date.UTC(2026, 5, 3, 8);
+  const limit = createDailySiteLimit({ perDay: 3, now: () => at, file });
+  assert.equal(limit.take('s').ok, true); // disk 1
+  const realWarn = console.warn;
+  console.warn = () => {};
+  try {
+    refuseWrites(folder, file);
+    assert.equal(limit.take('s').ok, true); // fault: memory 2
+    allowWrites(folder, file);
+    assert.equal(limit.take('s').ok, true); // disk 2
+    assert.equal(limit.take('s').ok, true); // disk 3
+    refuseWrites(folder, file);
+    // The memory count (2) is stale; the file said 3, so the site is at its cap.
+    assert.equal(limit.take('s').ok, false);
+    assert.equal(limit.take('s').ok, false);
+  } finally {
+    console.warn = realWarn;
+    allowWrites(folder, file);
   }
 });
 
