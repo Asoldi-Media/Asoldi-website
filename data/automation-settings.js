@@ -11,6 +11,7 @@
 // Settings are edited from Superadmin and never live in Hostinger env.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { mailboxPolicy } from '../lib/inbox-bot/mailbox-config.js';
 import { getPersistentDataDir, writeDataJson } from './storage-path.js';
 import {
   BACKFILL_MODES,
@@ -75,6 +76,9 @@ const KIND_BASE_DEFAULTS = {
   nurture: { enabled: false, mode: 'shadow' },
   // A terms-update notice is only ever sent by a person; the kind stays off until it is turned on.
   termsUpdate: { enabled: false, mode: 'shadow' },
+  // Accepted and quote notices for a change request stay off until a person turns the kind on.
+  changeRequestAccepted: { enabled: false, mode: 'shadow' },
+  changeRequestNeedsQuote: { enabled: false, mode: 'shadow' },
 };
 
 export function defaultAutomationSettings() {
@@ -920,6 +924,9 @@ export function validateAutomationSettings(patch, { current = null, by = '', now
     for (const [mailbox, flag] of Object.entries(map)) {
       if (!(mailboxes || []).includes(mailbox)) fail(`inbox.${mapKey}`, `${mailbox} is not in inbox.mailboxes.`);
       if (typeof flag !== 'boolean') fail(`inbox.${mapKey}`, `${mailbox} must be true or false.`);
+      // The mailbox policy decides: damian@ files mail only, so it never replies and never writes the calendar.
+      const policy = mailboxPolicy(mailbox);
+      if (policy && flag === true && mapKey === 'autoReply' && !policy.autoReplyAllowed) fail(`inbox.${mapKey}`, `${mailbox} may not reply (classify and file only).`);
     }
   }
   if (!Array.isArray(inbox.internalDomains) || inbox.internalDomains.some((domain) => !DOMAIN_RE.test(String(domain)))) {
