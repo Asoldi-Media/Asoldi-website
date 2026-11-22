@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
-import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express from 'express';
@@ -265,16 +265,95 @@ test('the file keeps at most maxSites counts by dropping the lowest', async () =
   assert.deepEqual(saved.counts, { a: 2, c: 1 });
 });
 
-test('a disk fault falls back to the in-memory counter for that call', async () => {
+test('a disk fault fails closed: a site at its cap on disk stays refused, one warning per process', async () => {
   const { createDailySiteLimit } = await import('../lib/routes/daily-site-limit.js');
-  const blocker = join(dataDir, 'not-a-directory');
-  writeFileSync(blocker, 'x');
-  let at = Date.UTC(2026, 5, 3, 8);
-  const limit = createDailySiteLimit({ perDay: 1, now: () => at, file: join(blocker, 'count.json') });
+  const folder = join(dataDir, 'daily-limits-fault');
+  const file = join(folder, 'count.json');
+  const at = Date.UTC(2026, 5, 3, 8);
+  const writer = createDailySiteLimit({ perDay: 2, now: () => at, file });
+  assert.equal(writer.take('s').ok, true);
+  assert.equal(writer.take('s').ok, true);
+  assert.equal(writer.take('s').ok, false);
+  // Same process, the folder now refuses writes: the cap on disk still holds.
+  const warnings = [];
+  const realWarn = console.warn;
+  console.warn = (...args) => warnings.push(args.join(' '));
+  try {
+    chmodSync(folder, 0o500);
+    const probe = createDailySiteLimit({ perDay: 2, now: () => at, file });
+    // A process that never read the file cannot lock it now: it fails closed instead of giving a fresh allowance.
+    assert.equal(probe.take('s').ok, false);
+    assert.equal(probe.take('s').ok, false);
+    assert.equal(warnings.length, 1, 'one warning for the first process');
+    const fresh = createDailySiteLimit({ perDay: 2, now: () => at, file: join(dataDir, 'not-a-directory', 'x.json') });
+    writeFileSync(join(dataDir, 'not-a-directory'), 'x');
+    assert.equal(fresh.take('s').ok, false, 'no read worked: refuse rather than hand out a fresh allowance');
+    assert.equal(fresh.take('t').ok, false);
+    assert.equal(warnings.filter((line) => line.includes('daily-site-limit')).length, 2, 'one warning per process, no client data');
+    assert.ok(!warnings.join('\n').includes("'s'"));
+  } finally {
+    console.warn = realWarn;
+    chmodSync(folder, 0o700);
+  }
+});
+
+test('a disk fault after a good read counts on from the last count read', async () => {
+  const { createDailySiteLimit } = await import('../lib/routes/daily-site-limit.js');
+  const folder = join(dataDir, 'daily-limits-fault2');
+  const file = join(folder, 'count.json');
+  const at = Date.UTC(2026, 5, 3, 8);
+  const limit = createDailySiteLimit({ perDay: 3, now: () => at, file });
   assert.equal(limit.take('s').ok, true);
-  assert.equal(limit.take('s').ok, false);
-  at += 86_400_000;
+  const realWarn = console.warn;
+  console.warn = () => {};
+  try {
+    chmodSync(folder, 0o500);
+    chmodSync(file, 0o400);
+    // The lock file cannot be made, so the call falls back; one used already, two left.
+    assert.equal(limit.take('s').ok, true);
+    assert.equal(limit.take('s').ok, true);
+    assert.equal(limit.take('s').ok, false);
+  } finally {
+    console.warn = realWarn;
+    chmodSync(file, 0o600);
+    chmodSync(folder, 0o700);
+  }
+});
+
+test('a damaged count file does not reopen a site at its cap, and warns once', async () => {
+  const { createDailySiteLimit } = await import('../lib/routes/daily-site-limit.js');
+  const { clearJsonCacheForTests } = await import('../data/atomic-json.js');
+  const file = join(dataDir, 'daily-limits-damaged', 'count.json');
+  const at = Date.UTC(2026, 5, 3, 8);
+  const limit = createDailySiteLimit({ perDay: 2, now: () => at, file });
   assert.equal(limit.take('s').ok, true);
+  assert.equal(limit.take('s').ok, true);
+  writeFileSync(file, '{ damaged');
+  clearJsonCacheForTests();
+  const warnings = [];
+  const realWarn = console.warn;
+  console.warn = (...args) => warnings.push(args.join(' '));
+  try {
+    assert.equal(limit.take('s').ok, false);
+    assert.equal(limit.take('s').ok, false);
+    assert.equal(limit.take('other').ok, true);
+    assert.equal(warnings.filter((line) => line.includes('daily-site-limit')).length, 1);
+  } finally {
+    console.warn = realWarn;
+  }
+});
+
+test('above the site cap the site just counted is never the one pruned', async () => {
+  const { createDailySiteLimit } = await import('../lib/routes/daily-site-limit.js');
+  const file = join(dataDir, 'daily-limits', 'unit-prune.json');
+  const limit = createDailySiteLimit({ perDay: 5, maxSites: 2, now: () => Date.UTC(2026, 5, 4, 8), file });
+  assert.equal(limit.take('b').ok, true);
+  assert.equal(limit.take('b').ok, true);
+  assert.equal(limit.take('c').ok, true);
+  assert.equal(limit.take('a').ok, true);
+  const saved = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal(saved.counts.a, 1, 'the new site, with the smallest count and the first name, is kept');
+  assert.equal(Object.keys(saved.counts).length, 2);
 });
 
 test('an unreadable credential store answers 503 with no-store', async () => {

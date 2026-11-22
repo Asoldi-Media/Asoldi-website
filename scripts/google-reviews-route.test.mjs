@@ -283,16 +283,8 @@ test('a site with an empty domain does not inherit a profile that has no website
     clientDataBank: { generalInfo: { googlePlaceId: 'ChIJblankplaceid001', websiteUrl: '' } },
   }, { businessId: 'biz-blank-domain', ownerUserId: 'user-blank-domain', syncPortalState: false });
   const { findProfileForSiteKey } = await import('../lib/client-analytics-service.js');
-  assert.equal(findProfileForSiteKey(blank.site_key).profile, null);
-  let lookups = 0;
-  assert.equal(routes.placeIdForSite(blank.site_key, {
-    find: () => {
-      lookups += 1;
-      return { profile: { businessId: 'b1', clientDataBank: { generalInfo: { googlePlaceId: 'ChIJblankplaceid001' } } } };
-    },
-    connection: () => ({ placeId: 'ChIJgbpplaceid00003' }),
-  }), '');
-  assert.equal(lookups, 0);
+  assert.equal(findProfileForSiteKey(blank.site_key).profile, null, 'an empty host never matches a profile without a website');
+  assert.equal(routes.placeIdForSite(blank.site_key), '');
   const seen = [];
   const appBlank = express();
   routes.register(appBlank, {
@@ -312,4 +304,18 @@ test('a site with an empty domain does not inherit a profile that has no website
   } finally {
     listener.server.close();
   }
+});
+
+test('a site with an empty domain still finds a profile by the same business name', async () => {
+  const named = hub.createSite({ name: 'Fjellbakeri Test', domain: '' });
+  const portal = await import('../data/client-portal.js');
+  portal.upsertClientProfile('user-name-match', {
+    businessName: 'Fjellbakeri Test',
+    clientDataBank: { generalInfo: { googlePlaceId: 'ChIJnamematch00001', websiteUrl: 'https://fjellbakeri.example.com' } },
+  }, { businessId: 'biz-name-match', ownerUserId: 'user-name-match', syncPortalState: false });
+  const { findProfileForSiteKey } = await import('../lib/client-analytics-service.js');
+  const found = findProfileForSiteKey(named.site_key).profile;
+  assert.ok(found);
+  assert.equal(found.businessName, 'Fjellbakeri Test');
+  assert.equal(routes.placeIdForSite(named.site_key, { connection: () => null }), 'ChIJnamematch00001');
 });
