@@ -279,6 +279,8 @@ Developer-only info lines (`GATE_INFO_LINES`, never sent to the client, never bl
 | `siteLive` | service | no | shadow |
 | `changeRequestAck` | service | no | shadow |
 | `changeRequestDone` | service | no | shadow |
+| `changeRequestAccepted` | service | no | off |
+| `changeRequestNeedsQuote` | service | no | off |
 | `nurture` | scheduling | no | off (sends only with a recorded consent) |
 | `dpaSigning` | service | no | shadow |
 | `termsUpdate` | service | no | shadow |

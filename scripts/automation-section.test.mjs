@@ -39,6 +39,8 @@ const RELEASE_GATED_SWITCHES = [
   'emails.siteLive',
   'emails.changeRequestAck',
   'emails.changeRequestDone',
+  'emails.changeRequestAccepted',
+  'emails.changeRequestNeedsQuote',
   'emails.nurture',
   'emails.dpaSigning',
   'emails.preWorkshop.gate',
