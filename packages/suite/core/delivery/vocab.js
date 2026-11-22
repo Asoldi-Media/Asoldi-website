@@ -414,6 +414,10 @@ export const EMAIL_KINDS = freezeList([
   { id: 'siteLive', sender: 'service', legacy: false },
   { id: 'changeRequestAck', sender: 'service', legacy: false },
   { id: 'changeRequestDone', sender: 'service', legacy: false },
+  // --- change request mails
+  { id: 'changeRequestAccepted', sender: 'service', legacy: false },
+  { id: 'changeRequestNeedsQuote', sender: 'service', legacy: false },
+  // --- end change request mails
   { id: 'nurture', sender: 'scheduling', legacy: false },
   { id: 'dpaSigning', sender: 'service', legacy: false },
   { id: 'termsUpdate', sender: 'service', legacy: false },
@@ -567,6 +571,9 @@ export const SETTINGS_KEYS = Object.freeze({
   cmsFleetAutoApplyFlip: 'cmsFleet.autoApplyFlip',
   cmsFleetWakePing: 'cmsFleet.wakePing.enabled',
   cmsFleetWakePingPaused: 'cmsFleet.wakePing.paused',
+  cmsFleetHealth: 'cmsFleet.health.enabled',
+  cmsFleetHealthMode: 'cmsFleet.health.mode',
+  cmsFleetHealthPaused: 'cmsFleet.health.paused',
   // --- end cms fleet monitor
   // --- site rekey
   siteRekey: 'siteRekey.enabled',
@@ -598,6 +605,11 @@ export const SETTINGS_KEYS = Object.freeze({
   legalClausesMode: 'legalClauses.mode',
   legalClausesPaused: 'legalClauses.paused',
   // --- end legal clauses
+  // --- one-time purchase
+  oneTimePurchase: 'oneTimePurchase.enabled',
+  oneTimePurchaseMode: 'oneTimePurchase.mode',
+  oneTimePurchasePaused: 'oneTimePurchase.paused',
+  // --- end one-time purchase
   // --- dev reports and purge
   devReport: 'devReport.enabled',
   devReportMode: 'devReport.mode',

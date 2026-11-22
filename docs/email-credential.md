@@ -93,7 +93,7 @@ While the platform is off they answer `404 {"code":"disabled"}` like every other
 | `GET /api/hub/email/quota` | | the site's own quota view, `campaigns {allowed, reason}`, `paused`, `suspended`; nothing about other sites |
 | `GET /api/hub/email/suppressions` | `?since=<ISO>` | `{items:[{email, scope, source, at, updatedAt}], next}` |
 | `GET /api/hub/email/stats` | `?campaignId=` or `?kind=&from=&to=` or `?refs=a,b` | `{byRef, totals}` for the site's own messages |
-| `POST /api/hub/email/lint` | `{subject, html, text, kind}` | `{claims:[], claimsChecked:false, links:[{href, kind, ok, host, reason, tag}]}` (the relay's link check) |
+| `POST /api/hub/email/lint` | `{subject, html, text, kind}` | `{claims:[{kind, term, id}], claimsChecked:true, links:[…]}` when the text is clean; `422 {code:'regulated_claim', terms}` when a regulated claim is present (no links in that answer) |
 | `GET /api/hub/email/owner-recipients` | | `[{email, status}]` |
 | `PUT /api/hub/email/owner-recipients` | `{emails:[≤3], actor:{username, rank:"owner"}}` | the new list `[{email, status}]`; owner-rank only, new addresses pending until confirmed (`docs/email-owner-notify.md`) |
 | `POST /api/hub/email/owner-notify` | `{kind, subject, text, html?, dedupeKey}` | `{ok}`: a notice to the confirmed owners (`docs/email-owner-notify.md`) |
@@ -101,8 +101,7 @@ While the platform is off they answer `404 {"code":"disabled"}` like every other
 
 `POST /api/hub/email/brevo-webhook/:token` is the one `/api/hub/email/` route that takes another
 credential: the hub's Brevo webhook token, in the path and in the `x-asoldi-webhook` header. Any
-other token gets 404. Event handling is not built yet, so a valid call answers
-`503 {"code":"not_ready"}` with `Retry-After`.
+other token gets 404. A valid call enqueues the events and answers `200 {"ok":true,"accepted":n}`.
 
 ## The site-config `email` block
 

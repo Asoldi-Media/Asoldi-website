@@ -132,10 +132,21 @@ export function normalizeOfferPricing(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const multiplier = toNumber(raw.oneTimeMultiplier, NaN);
   if (!Number.isFinite(multiplier) || multiplier < 1 || multiplier > 36) return null;
-  return {
-    oneTimeMultiplier: multiplier,
-    source: sanitizeText(raw.source).slice(0, 80),
-  };
+  const source = sanitizeText(raw.source).slice(0, 80);
+  // Older snapshots have no minimum. Leave them unchanged so their content hash stays the same.
+  if (!Object.prototype.hasOwnProperty.call(raw, 'oneTimeMinExMva')) {
+    return { oneTimeMultiplier: multiplier, source };
+  }
+  const minExMva = toNumber(raw.oneTimeMinExMva, NaN);
+  if (!Number.isFinite(minExMva) || minExMva < 0 || !atMostTwoDecimals(minExMva)) {
+    return { oneTimeMultiplier: multiplier, source };
+  }
+  return { oneTimeMultiplier: multiplier, oneTimeMinExMva: minExMva, source };
+}
+
+function atMostTwoDecimals(number) {
+  const scaled = number * 100;
+  return Math.abs(scaled - Math.round(scaled)) < 1e-6;
 }
 
 /**
