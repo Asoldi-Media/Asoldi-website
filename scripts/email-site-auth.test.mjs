@@ -351,7 +351,7 @@ test('every email core route is called by a test', async () => {
   handle.stop();
   assert.ok(routes.length >= 11, `found ${routes.length}`);
   const dir = dirname(fileURLToPath(import.meta.url));
-  const sources = ['email-site-auth.test.mjs', 'email-unsubscribe.test.mjs', 'owner-routing-default.test.mjs', 'email-hub-boot.test.mjs']
+  const sources = ['email-site-auth.test.mjs', 'email-unsubscribe.test.mjs', 'owner-routing-default.test.mjs', 'email-hub-boot.test.mjs', 'email-health.test.mjs']
     .map((f) => readFileSync(join(dir, f), 'utf8')).join('\n');
   const missing = routes.filter((r) => {
     const pattern = r.split(' ')[1].split(/(:[A-Za-z_]+)/).map((part) => (part.startsWith(':') ? '[^/\'"`\\s?]+' : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join('');
