@@ -14,6 +14,8 @@ type EmailStatus = {
   quota?: { total?: number; limit?: number; pool?: { status?: string }; unavailable?: boolean } | null;
   sites?: EmailSite[];
   alerts?: EmailAlert[];
+  testRecipients?: string[];
+  testRecipientLock?: boolean;
   alertsUnavailable?: boolean;
 };
 
@@ -68,6 +70,8 @@ export function EmailCard() {
       } else {
         setWarmup(rows);
       }
+    } catch {
+      setError('Kunne ikke laste e-poststatus.');
     } finally {
       setLoading(false);
     }
@@ -173,6 +177,10 @@ export function EmailCard() {
           <p className="text-gray-300">
             Brevo-nøkkel: <span className="text-white">{keySource}</span>
             {keyLast4 ? <span className="text-white"> · ····{keyLast4}</span> : null}
+          </p>
+          <p className="text-gray-300">
+            Testmottakere: <span className="text-white">{data.testRecipientLock ? 'Låst' : 'Ikke låst'}</span>
+            {data.testRecipients?.length ? <span className="text-white"> · {data.testRecipients.join(', ')}</span> : null}
           </p>
           <p className="text-gray-300">Kvote: <span className="text-white">{quotaLine}</span></p>
           <button type="button" disabled={busy} onClick={() => void toggleKill()} className={`${button} ${data.killSwitch ? 'bg-red-500/20 text-red-300' : 'bg-white/10 text-white'}`}>

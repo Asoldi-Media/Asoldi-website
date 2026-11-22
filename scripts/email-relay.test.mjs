@@ -630,3 +630,20 @@ test('a non-empty testRecipients list refuses other addresses; an empty list let
   assert.equal(openBrevo.calls.length, 1);
   assert.ok(attempts > 0);
 });
+
+test('the explicit testRecipientLock locks even the built-in default pair, in either order; off by default', async () => {
+  const pair = ['damian@asoldi.com', 'alexander@asoldi.com'];
+  for (const list of [pair, [...pair].reverse()]) {
+    const locked = settingsFor({ testRecipients: list, testRecipientLock: true });
+    const brevo = brevoStub();
+    const refused = await relay.relaySend(SITES.shop, body({ to: { email: 'other@example.com' } }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings: locked, brevo, log, quota: quotaFor(null, locked) } });
+    assert.deepEqual([refused.status, refused.body.code], [403, 'test_recipients']);
+    assert.equal(brevo.calls.length, 0);
+    const allowed = await relay.relaySend(SITES.shop, body({ to: { email: pair[0] } }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings: locked, brevo, log, quota: quotaFor(null, locked) } });
+    assert.equal(allowed.status, 200, JSON.stringify(allowed.body));
+  }
+  const open = settingsFor({ testRecipients: pair });
+  const brevo = brevoStub();
+  const sent = await relay.relaySend(SITES.shop, body({ to: { email: 'other@example.com' } }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings: open, brevo, log, quota: quotaFor(null, open) } });
+  assert.equal(sent.status, 200, JSON.stringify(sent.body));
+});

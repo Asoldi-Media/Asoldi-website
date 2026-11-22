@@ -48,7 +48,7 @@ function assertReadsOnly(dns) {
 }
 
 test('SPF without the Brevo include fails; the other checks can still pass', async () => {
-  const dns = resolversFor(healthy({ [`TXT ${DOMAIN}`]: [['v=spf1 include:_spf.example.net -all']] }));
+  const dns = resolversFor(healthy({ [`TXT ${DOMAIN}`]: [['v=spf1 ip4:192.0.2.1 -all']] }));
   const result = await checkSenderDns({ domain: DOMAIN, resolvers: dns });
   assert.deepEqual(statuses(result), { spf: 'fail', dkim: 'pass', dmarc: 'pass', alignment: 'pass' });
   assert.equal(result.checks.find((row) => row.id === 'spf').detail, 'missing_brevo_include');
@@ -171,4 +171,23 @@ test('warmup caps: day 1 is 50, days 2-7 are 100, days 8-14 are 200, day 15 has 
   assert.deepEqual(run(15, 250), { day: 15, cap: null, allowed: 250 });
   assert.equal(run(1, 80).day, 1);
   assert.deepEqual(simulateWarmup({ startedAt: '', now: at(1), wanted: 10 }), { day: null, cap: null, allowed: 0 });
+});
+
+test('no DMARC record: alignment fails too, not a tautological pass', async () => {
+  const records = healthy();
+  delete records[`TXT _dmarc.${DOMAIN}`];
+  const result = await checkSenderDns({ domain: DOMAIN, resolvers: resolversFor(records) });
+  assert.equal(statuses(result).dmarc, 'fail');
+  assert.equal(statuses(result).alignment, 'fail');
+});
+
+test('SPF: a bare all is permissive; redirect or another include only warns', async () => {
+  const bare = await checkSenderDns({ domain: DOMAIN, resolvers: resolversFor(healthy({ [`TXT ${DOMAIN}`]: [['v=spf1 include:spf.brevo.com all']] })) });
+  assert.equal(statuses(bare).spf, 'warn');
+  const redirect = await checkSenderDns({ domain: DOMAIN, resolvers: resolversFor(healthy({ [`TXT ${DOMAIN}`]: [['v=spf1 redirect=_spf.example.net']] })) });
+  assert.equal(statuses(redirect).spf, 'warn');
+  const nested = await checkSenderDns({ domain: DOMAIN, resolvers: resolversFor(healthy({ [`TXT ${DOMAIN}`]: [['v=spf1 include:_spf.other.net -all']] })) });
+  assert.equal(statuses(nested).spf, 'warn');
+  const none = await checkSenderDns({ domain: DOMAIN, resolvers: resolversFor(healthy({ [`TXT ${DOMAIN}`]: [['v=spf1 ip4:1.2.3.4 -all']] })) });
+  assert.equal(statuses(none).spf, 'fail');
 });

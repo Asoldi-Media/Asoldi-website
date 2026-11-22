@@ -224,3 +224,9 @@ test('HD-7 per-recipient rate limit', async () => {
   assert.equal(blocked.status, 429);
   assert.equal((await send({ to: 'other@example.com', document: link })).status, 200, 'other recipients still work');
 });
+
+test('a brand logo URL with embedded credentials is dropped', async () => {
+  const { sanitizeBrand } = await import('../lib/shop-documents.js');
+  assert.equal(sanitizeBrand({ logoUrl: 'https://u:p@x.test/l.png' }), null);
+  assert.equal(sanitizeBrand({ logoUrl: 'https://x.test/l.png' }).logoUrl, 'https://x.test/l.png');
+});

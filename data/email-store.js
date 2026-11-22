@@ -575,6 +575,8 @@ export function defaultEmailSettings() {
       imageHosts: [],
     },
     testRecipients: ['damian@asoldi.com', 'alexander@asoldi.com'],
+    // Platform send lock. Off by default; on, only the listed testRecipients (even the default pair) may receive sends.
+    testRecipientLock: false,
     alerts: { recipients: ['damian@asoldi.com'], dailyAt: '08:30', quotaWarnRatio: 0.7, webhookSilenceHours: 24, staleTickMinutes: 30 },
     // Rolling send health. A site is suspended at or above bounceRate once minSent sends
     // have landed in the window. Read through emailHealthSettings, which drops values outside range.

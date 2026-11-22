@@ -315,3 +315,19 @@ test('every /api/admin/email/ route from the hub and admin modules is named in a
   });
   assert.deepEqual(missing, []);
 });
+
+test('the test-recipient lock is set through the settings route and shown in the status', async () => {
+  const off = await call('GET', '/api/admin/email/status', admin);
+  assert.equal(off.data.testRecipientLock, false);
+  assert.ok(Array.isArray(off.data.testRecipients));
+  const bad = await call('PUT', '/api/admin/email/settings', admin, { testRecipientLock: 'yes' });
+  assert.equal(bad.status, 400);
+  const denied = await call('PUT', '/api/admin/email/settings', sales, { testRecipientLock: true });
+  assert.equal(denied.status, 403);
+  const on = await call('PUT', '/api/admin/email/settings', admin, { testRecipientLock: true });
+  assert.equal(on.status, 200, on.text);
+  assert.equal(on.data.testRecipientLock, true);
+  const status = await call('GET', '/api/admin/email/status', admin);
+  assert.equal(status.data.testRecipientLock, true);
+  await call('PUT', '/api/admin/email/settings', admin, { testRecipientLock: false });
+});
