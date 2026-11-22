@@ -108,10 +108,8 @@ test('the owner decisions are in the texts', () => {
   assert.match(terms, /Ubegrensede endringer inngår i 6 måneder/);
   // Cancellation, export and hosting end after the paid period plus 30 days.
   assert.match(terms, /Nettsiden er oppe i 30 dager etter at den betalte perioden er over\. Deretter stopper hostingen/);
-  assert.match(terms, /Kunden kan bestille eksport av nettsiden, CMS-data og mediefiler i kundeportalen fram til hostingen stopper/);
-  assert.match(terms, /Nedlastingslenken kan brukes én gang og gjelder i 7 dager\. Koden til Asoldi CMS følger ikke med/);
-  // Nothing is promised that is not built: no export deadline beyond the link, no mail promise in the texts
-  // (the three notices are sent from the catalog lines, scripts/cancellation-stops.test.mjs).
+  assert.match(terms, /Kunden kan be Asoldi om eksport av nettsiden, CMS-data og mediefiler fram til hostingen stopper/);
+  // Nothing is promised that is not built: no portal export and no cancellation or hosting-stop mails.
   assert.doesNotMatch(terms, /i kundeportalen eller ved å kontakte|sju dager før hostingen|Asoldi sender e-post når avtalen avsluttes/);
   // No commitments beyond the owner decisions: no export deadline, no manual approval of AI changes.
   assert.doesNotMatch(terms, /virkedager\. Eksporten|leverer eksporten innen|godkjennes av en utvikler/);
@@ -324,10 +322,7 @@ test('the documents describe plan changes, self-booking links, site mail, storag
 test('the cancellation and booking clauses state only what the system does', () => {
   const clauses = declaredClauses();
   const cancellation = JSON.stringify(clauses.find((clause) => clause.id === 'general.cancellation'));
-  // The portal export is built (lib/routes/export-routes.js; the promise check is in scripts/cancellation-stops.test.mjs);
-  // the notices are not a promise of the texts.
-  assert.match(cancellation, /i kundeportalen fram til hostingen stopper/);
-  assert.doesNotMatch(cancellation, /sju dager før|sender e-post når avtalen/);
+  assert.doesNotMatch(cancellation, /kundeportalen|sju dager før|sender e-post når avtalen/);
   const booking = JSON.stringify(clauses.find((clause) => clause.id === 'privacy.booking'));
   assert.match(booking, /kunde-ID, formålet og tidspunktet/);
   assert.match(booking, /tidligst 60 dager etter at lenken utløp/);

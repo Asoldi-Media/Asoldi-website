@@ -231,3 +231,16 @@ test('the staff view answers 401 without credentials, 404 disabled while the can
     assert.deepEqual(on.json.cmsUpdateSkipList, []);
   } finally { await hub.close(); }
 });
+
+test('without a configured base the link uses the hub public URL, never the Host header', async () => {
+  settings.clientExport.enabled = true;
+  const hub = await boot({ baseUrl: '' });
+  try {
+    const res = await fetch(`${hub.base}/api/client/export`, { method: 'POST', headers: { 'x-test-user': 'u-a', host: 'evil.example.test' } }).catch(() => null);
+    const json = res ? await res.json() : null;
+    // node fetch refuses a custom Host; the link must in any case not carry the request host.
+    const own = json?.link ? json : (await call(hub.base, 'POST', '/api/client/export', { 'x-test-user': 'u-a' })).json;
+    assert.match(own.link, /^https:\/\/[^/]+\/api\/client\/export\/download\//);
+    assert.doesNotMatch(own.link, /127\.0\.0\.1|evil\.example\.test/);
+  } finally { await hub.close(); jobs.purgeClientExports({ now: clock + 40 * DAY, dataDir: DATA_DIR }); }
+});

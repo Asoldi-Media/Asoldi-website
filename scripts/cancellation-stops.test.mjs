@@ -31,7 +31,7 @@ function client(id, name) {
     sitePlan: plan('tier-2-seo'),
   };
 }
-const IDS = ['cs-mid', 'cs-replay', 'cs-off', 'cs-shadow', 'cs-active', 'cs-late'];
+const IDS = ['cs-mid', 'cs-replay', 'cs-off', 'cs-shadow', 'cs-active', 'cs-late', 'cs-lead'];
 writeFileSync(join(DATA_DIR, 'sales-clients.json'), JSON.stringify(IDS.map((id) => client(id, `Fjordbris ${id} AS`)), null, 2));
 writeFileSync(join(DATA_DIR, 'sites.json'), '[]');
 
@@ -220,9 +220,29 @@ test('the notice text is the catalog\'s cancellation lines, filled, with the dat
 
 test('every promise in the cancellation and export clause has a built feature; hiding the export route fails the check', () => {
   assert.deepEqual(promises.unbuiltExportPromises(), []);
-  const read = (file) => (file === 'lib/routes/export-routes.js' ? '' : realRead(file));
-  const missing = promises.unbuiltExportPromises({ read });
-  assert.deepEqual(missing, ['portal-export']);
+  // The clause as it is to read once the export is wired: the check names what the tree does not build yet.
+  const heldClause = { nb: { terms: ['Kunden kan bestille eksport av nettsiden, CMS-data og mediefiler i kundeportalen fram til hostingen stopper. Eksporten er en zip-fil med den ferdige nettsiden, CMS-data (produkter, bestillinger, kunder, innlegg, skjemaer og samtykkeregister) som JSON og CSV, og mediefilene. Nedlastingslenken kan brukes én gang og gjelder i 7 dager. Koden til Asoldi CMS følger ikke med.'], contract: [] }, en: { contract: [] } };
+  const unwired = (file) => (file === 'server.js' ? 'registerOptionalRoutes(app, {})' : realRead(file));
+  assert.deepEqual(promises.unbuiltExportPromises({ clause: heldClause, read: unwired }).sort(), ['export-contents', 'link-once-seven-days', 'portal-export'], 'a clause that promises the export fails while server.js passes no exportSources');
+  const wired = (file) => (file === 'server.js' ? 'registerOptionalRoutes(app, { exportSources: () => null })' : realRead(file));
+  assert.deepEqual(promises.unbuiltExportPromises({ clause: heldClause, read: wired }), [], 'control: with the wiring the same clause passes');
+  const noRoute = (file) => (file === 'lib/routes/export-routes.js' ? '' : wired(file));
+  assert.deepEqual(promises.unbuiltExportPromises({ clause: heldClause, read: noRoute }), ['portal-export'], 'hiding the export route fails the check');
+});
+
+test('a cancellation made inside the lead time sends one notice, with the days left when the notice comes late', async () => {
+  const h = harness();
+  const ended = await lifecycle.onSubscriptionEnded(subscriptionFor('cs-lead', 5), { now: T0 });
+  const serviceEnds = Date.parse(ended.serviceEndsAt);
+  // First tick two days before the stop: the cancellation notice only; the notice before the stop is covered by it.
+  await lifecycle.runLifecycleStep(h.ctx(serviceEnds - 2 * DAY), fresh('cs-lead'));
+  assert.deepEqual(h.sent.map((m) => m.subject), ['Oppsigelsen er registrert']);
+  await lifecycle.runLifecycleStep(h.ctx(serviceEnds - DAY), fresh('cs-lead'));
+  assert.equal(h.sent.length, 1, 'the covered notice is not sent later');
+  const text = notices.buildCancellationNotice('soon', fresh('cs-lead'), { serviceEndsAt: new Date(serviceEnds).toISOString(), now: serviceEnds - 2 * DAY });
+  assert.match(text.subject, /om 2 dager/);
+  assert.match(text.text, /om 2 dager/);
+  assert.doesNotMatch(text.text, /om 7 dager/);
 });
 
 import { readFileSync } from 'node:fs';
