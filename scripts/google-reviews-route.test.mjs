@@ -38,12 +38,20 @@ function setSwitch(patch) {
   invalidateAutomationSettingsCache?.();
 }
 
-/** Digest of every file under a folder: a refused request must leave it as it was. */
+/** Digest of every file under a folder. The data-dir digest skips daily-limits: accepted calls write only that count file. */
 function snapshot(dir = dataDir) {
   const hash = createHash('sha256');
   let files = 0;
   const walk = (folder) => {
-    for (const name of readdirSync(folder).sort()) {
+    let names;
+    try {
+      names = readdirSync(folder);
+    } catch (error) {
+      if (error?.code === 'ENOENT') return;
+      throw error;
+    }
+    for (const name of names.sort()) {
+      if (dir === dataDir && folder === dataDir && name === 'daily-limits') continue;
       const path = join(folder, name);
       if (statSync(path).isDirectory()) walk(path);
       else {
@@ -114,6 +122,7 @@ test('while the switch is off every request answers 404 disabled, calls nobody a
     requests += 1;
     assert.equal(res.status, 404);
     assert.deepEqual(res.data, { code: 'disabled' });
+    assert.equal(res.headers.get('cache-control'), 'no-store');
   }
   assert.ok(requests > 0);
   assert.equal(calls.length, 0);
@@ -124,10 +133,11 @@ test('with the switch on, a request without the site credential is 401, calls no
   setSwitch({ enabled: true, paused: null });
   const before = snapshot();
   let requests = 0;
-  for (const headers of [{}, { 'x-site-key': site.site_key }, { 'x-site-key': site.site_key, 'x-site-credential': credential() }, { cookie: 'asoldi_admin=session-token' }]) {
+  for (const headers of [{}, { 'x-site-key': site.site_key }, { 'x-site-key': site.site_key, 'x-site-credential': credential() }, { 'x-site-key': site.site_key, 'x-site-credential': otherCredential }, { cookie: 'asoldi_admin=session-token' }]) {
     const res = await call(base, 'GET', PATH, headers);
     requests += 1;
     assert.equal(res.status, 401);
+    assert.equal(res.headers.get('cache-control'), 'no-store');
   }
   assert.ok(requests > 0);
   assert.equal(calls.length, 0);
@@ -222,6 +232,10 @@ test('429 comes past 300 calls a day per site; refused requests call nobody and 
   const headers = { 'x-site-key': fresh.site_key, 'x-site-credential': freshCredential };
   for (let n = 0; n < 300; n += 1) assert.equal((await call(base, 'GET', PATH, headers)).status, 200);
   const before = snapshot();
+  const limitPath = join(dataDir, 'daily-limits', 'google-reviews.json');
+  const saved = JSON.parse(readFileSync(limitPath, 'utf8'));
+  assert.equal(saved.counts[String(fresh.id)], 300);
+  const limitsBefore = snapshot(join(dataDir, 'daily-limits'));
   const callsBefore = calls.length;
   let requests = 0;
   for (let n = 0; n < 3; n += 1) {
@@ -229,8 +243,73 @@ test('429 comes past 300 calls a day per site; refused requests call nobody and 
     requests += 1;
     assert.equal(res.status, 429);
     assert.equal(res.data.code, 'rate_limited');
+    assert.equal(res.headers.get('cache-control'), 'no-store');
   }
   assert.ok(requests > 0);
   assert.equal(calls.length, callsBefore);
   assert.deepEqual(snapshot(), before);
+  assert.deepEqual(snapshot(join(dataDir, 'daily-limits')), limitsBefore, 'a 429 leaves the daily limit file unchanged');
+});
+
+test('an unreadable credential store answers 503 with no-store and calls nobody', async () => {
+  setSwitch({ enabled: true, paused: null });
+  const dir = mkdtempSync(join(tmpdir(), 'asoldi-reviews-cred-503-'));
+  const local = sc.createSiteCredentialStore({ dataDir: dir });
+  writeFileSync(local.credentialsPath(), '{ damaged');
+  const { clearJsonCacheForTests } = await import('../data/atomic-json.js');
+  clearJsonCacheForTests();
+  const callsBefore = calls.length;
+  sc.setSiteCredentialStoreForTests(local);
+  try {
+    const res = await call(base, 'GET', PATH, good);
+    assert.equal(res.status, 503);
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    assert.equal(calls.length, callsBefore);
+  } finally {
+    sc.setSiteCredentialStoreForTests(store);
+    clearJsonCacheForTests();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a site with an empty domain does not inherit a profile that has no website', async () => {
+  setSwitch({ enabled: true, paused: null });
+  const blank = hub.createSite({ name: 'Tomt Domene Testbedrift', domain: '' });
+  const cred = credential();
+  store.enroll(blank.id, cred, { proofDomain: 'blank.example.com', proofOrigin: 'https://blank.example.com' });
+  const portal = await import('../data/client-portal.js');
+  portal.upsertClientProfile('user-blank-domain', {
+    businessName: 'Fjellkafe Uten Nettsted',
+    clientDataBank: { generalInfo: { googlePlaceId: 'ChIJblankplaceid001', websiteUrl: '' } },
+  }, { businessId: 'biz-blank-domain', ownerUserId: 'user-blank-domain', syncPortalState: false });
+  const { findProfileForSiteKey } = await import('../lib/client-analytics-service.js');
+  assert.equal(findProfileForSiteKey(blank.site_key).profile, null);
+  let lookups = 0;
+  assert.equal(routes.placeIdForSite(blank.site_key, {
+    find: () => {
+      lookups += 1;
+      return { profile: { businessId: 'b1', clientDataBank: { generalInfo: { googlePlaceId: 'ChIJblankplaceid001' } } } };
+    },
+    connection: () => ({ placeId: 'ChIJgbpplaceid00003' }),
+  }), '');
+  assert.equal(lookups, 0);
+  const seen = [];
+  const appBlank = express();
+  routes.register(appBlank, {
+    fetchImpl: async (url) => {
+      seen.push(String(url));
+      return new Response(JSON.stringify({ rating: 5, userRatingCount: 1, googleMapsUri: 'https://maps.google.com/?cid=9', reviews: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    },
+    env: { GOOGLE_MAPS_API_KEY: 'test-key' },
+  });
+  const listener = await listen(appBlank);
+  try {
+    const res = await call(listener.base, 'GET', PATH, { 'x-site-key': blank.site_key, 'x-site-credential': cred });
+    assert.equal(res.status, 200);
+    assert.equal(res.data.live, false);
+    assert.equal(res.data.reason, 'no_place');
+    assert.equal(seen.length, 0);
+  } finally {
+    listener.server.close();
+  }
 });

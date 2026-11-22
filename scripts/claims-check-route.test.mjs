@@ -38,12 +38,20 @@ function setSwitch(patch) {
   invalidateAutomationSettingsCache?.();
 }
 
-/** Digest of every file under a folder: a refused request must leave it as it was. */
+/** Digest of every file under a folder. The data-dir digest skips daily-limits: accepted checks write only that count file. */
 function snapshot(dir = dataDir) {
   const hash = createHash('sha256');
   let files = 0;
   const walk = (folder) => {
-    for (const name of readdirSync(folder).sort()) {
+    let names;
+    try {
+      names = readdirSync(folder);
+    } catch (error) {
+      if (error?.code === 'ENOENT') return;
+      throw error;
+    }
+    for (const name of names.sort()) {
+      if (dir === dataDir && folder === dataDir && name === 'daily-limits') continue;
       const path = join(folder, name);
       if (statSync(path).isDirectory()) walk(path);
       else {
@@ -97,6 +105,7 @@ test('while the switch is off every request answers 404 disabled, also with a va
     requests += 1;
     assert.equal(res.status, 404);
     assert.deepEqual(res.data, { code: 'disabled' });
+    assert.equal(res.headers.get('cache-control'), 'no-store');
   }
   assert.ok(requests > 0);
   assert.deepEqual(snapshot(), before);
@@ -107,6 +116,7 @@ test('a paused switch counts as off', async () => {
   const res = await call(base, 'POST', PATH, good, okBody);
   assert.equal(res.status, 404);
   assert.deepEqual(res.data, { code: 'disabled' });
+  assert.equal(res.headers.get('cache-control'), 'no-store');
   setSwitch({ enabled: true, paused: null });
 });
 
@@ -114,10 +124,11 @@ test('with the switch on, a request without the site credential is 401 and write
   setSwitch({ enabled: true, paused: null });
   const before = snapshot();
   let requests = 0;
-  for (const headers of [{}, { 'x-site-key': site.site_key }, { 'x-site-key': site.site_key, 'x-site-credential': credential() }, { 'x-site-credential': siteCredential }, { cookie: 'asoldi_admin=session-token' }]) {
+  for (const headers of [{}, { 'x-site-key': site.site_key }, { 'x-site-key': site.site_key, 'x-site-credential': credential() }, { 'x-site-key': site.site_key, 'x-site-credential': otherCredential }, { 'x-site-credential': siteCredential }, { cookie: 'asoldi_admin=session-token' }]) {
     const res = await call(base, 'POST', PATH, headers, okBody);
     requests += 1;
     assert.equal(res.status, 401);
+    assert.equal(res.headers.get('cache-control'), 'no-store');
   }
   assert.ok(requests > 0);
   assert.deepEqual(snapshot(), before);
@@ -129,6 +140,9 @@ test('a clean text passes; a regulated substance or a disease phrase in any fiel
   assert.equal(clean.data.ok, true);
   assert.equal(clean.data.mode, 'shadow');
   assert.equal(clean.headers.get('cache-control'), 'no-store');
+  const emptyFields = await call(base, 'POST', PATH, good, { fields: {} });
+  assert.equal(emptyFields.status, 200);
+  assert.equal(emptyFields.data.ok, true);
   const lex = await import('../lib/seo-ops/claims/index.js');
   const data = lex.loadClaimsData();
   const substance = data.substances.substances[0].terms[0];
@@ -164,10 +178,11 @@ test('boundary: register wording passes word for word and a one-word change fail
 test('a malformed body is 400 and writes nothing', async () => {
   const before = snapshot();
   let requests = 0;
-  for (const body of [{ fields: { title: 5 } }, { statements: [''] }, { fields: { a: 'x'.repeat(20_001) } }]) {
+  for (const body of [{ fields: { title: 5 } }, { statements: [''] }, { fields: { a: 'x'.repeat(20_001) } }, { fields: ['x'] }, { fields: 'x' }, { title: 'x' }, {}, { statements: 'x' }, { fields: { a: 'ok' }, statements: 'x' }, { fields: { a: 'ok' }, productFacts: 'x' }, { productFacts: {} }]) {
     const res = await call(base, 'POST', PATH, good, body);
     requests += 1;
-    assert.equal(res.status, 400);
+    assert.equal(res.status, 400, JSON.stringify(body));
+    assert.equal(res.headers.get('cache-control'), 'no-store');
   }
   assert.ok(requests > 0);
   assert.deepEqual(snapshot(), before);
@@ -184,15 +199,21 @@ test('the checks write nothing at all, and 429 comes past 300 a day per site, wi
     assert.equal(res.status, 200);
   }
   assert.deepEqual(snapshot(), before, 'accepted checks wrote nothing');
+  const limitPath = join(dataDir, 'daily-limits', 'claims-check.json');
+  const saved = JSON.parse(readFileSync(limitPath, 'utf8'));
+  assert.equal(saved.counts[String(fresh.id)], 300);
+  const limitsBefore = snapshot(join(dataDir, 'daily-limits'));
   let requests = 0;
   for (let n = 0; n < 3; n += 1) {
     const res = await call(base, 'POST', PATH, good, okBody);
     requests += 1;
     assert.equal(res.status, 429);
     assert.equal(res.data.code, 'rate_limited');
+    assert.equal(res.headers.get('cache-control'), 'no-store');
     assert.ok(Number(res.headers.get('retry-after')) >= 1);
   }
   assert.ok(requests > 0);
+  assert.deepEqual(snapshot(join(dataDir, 'daily-limits')), limitsBefore, 'a 429 leaves the daily limit file unchanged');
   assert.deepEqual(snapshot(), before, 'refused requests wrote nothing');
   const second = await call(base, 'POST', PATH, otherGood, okBody);
   assert.equal(second.status, 200, 'another site has its own count');
@@ -207,4 +228,70 @@ test('the day rolls over: the count starts again', async () => {
   assert.equal(limit.take('a').ok, false);
   at += 86_400_000;
   assert.equal(limit.take('a').ok, true);
+});
+
+test('a file-backed daily limit is shared by two instances and a restart, and a refusal writes nothing', async () => {
+  const { createDailySiteLimit } = await import('../lib/routes/daily-site-limit.js');
+  const file = join(dataDir, 'daily-limits', 'unit-shared.json');
+  let at = Date.UTC(2026, 5, 2, 8);
+  const now = () => at;
+  const first = createDailySiteLimit({ perDay: 2, now, file });
+  assert.equal(first.take('site-a').ok, true);
+  assert.equal(first.take('site-a').ok, true);
+  const second = createDailySiteLimit({ perDay: 2, now, file });
+  const blocked = second.take('site-a');
+  assert.equal(blocked.ok, false);
+  assert.ok(blocked.retryAfter >= 1);
+  const bytes = readFileSync(file);
+  assert.equal(second.take('site-a').ok, false);
+  assert.deepEqual(readFileSync(file), bytes, 'a refused take leaves the file bytes unchanged');
+  const restarted = createDailySiteLimit({ perDay: 2, now, file });
+  assert.equal(restarted.take('site-a').ok, false);
+  assert.deepEqual(readFileSync(file), bytes, 'a new instance keeps the count');
+  at += 86_400_000;
+  const nextDay = createDailySiteLimit({ perDay: 2, now, file });
+  assert.equal(nextDay.take('site-a').ok, true);
+});
+
+test('the file keeps at most maxSites counts by dropping the lowest', async () => {
+  const { createDailySiteLimit } = await import('../lib/routes/daily-site-limit.js');
+  const file = join(dataDir, 'daily-limits', 'unit-cap.json');
+  const limit = createDailySiteLimit({ perDay: 5, maxSites: 2, now: () => Date.UTC(2026, 5, 4, 8), file });
+  assert.equal(limit.take('a').ok, true);
+  assert.equal(limit.take('a').ok, true);
+  assert.equal(limit.take('b').ok, true);
+  assert.equal(limit.take('c').ok, true);
+  const saved = JSON.parse(readFileSync(file, 'utf8'));
+  assert.deepEqual(saved.counts, { a: 2, c: 1 });
+});
+
+test('a disk fault falls back to the in-memory counter for that call', async () => {
+  const { createDailySiteLimit } = await import('../lib/routes/daily-site-limit.js');
+  const blocker = join(dataDir, 'not-a-directory');
+  writeFileSync(blocker, 'x');
+  let at = Date.UTC(2026, 5, 3, 8);
+  const limit = createDailySiteLimit({ perDay: 1, now: () => at, file: join(blocker, 'count.json') });
+  assert.equal(limit.take('s').ok, true);
+  assert.equal(limit.take('s').ok, false);
+  at += 86_400_000;
+  assert.equal(limit.take('s').ok, true);
+});
+
+test('an unreadable credential store answers 503 with no-store', async () => {
+  setSwitch({ enabled: true, paused: null });
+  const dir = mkdtempSync(join(tmpdir(), 'asoldi-claims-cred-503-'));
+  const local = sc.createSiteCredentialStore({ dataDir: dir });
+  writeFileSync(local.credentialsPath(), '{ damaged');
+  const { clearJsonCacheForTests } = await import('../data/atomic-json.js');
+  clearJsonCacheForTests();
+  sc.setSiteCredentialStoreForTests(local);
+  try {
+    const res = await call(base, 'POST', PATH, good, okBody);
+    assert.equal(res.status, 503);
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+  } finally {
+    sc.setSiteCredentialStoreForTests(store);
+    clearJsonCacheForTests();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
