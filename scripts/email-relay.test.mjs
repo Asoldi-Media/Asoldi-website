@@ -606,3 +606,27 @@ test('a provider failure releases the reservation, so the retry sends', async ()
   assert.equal(retry.status, 200, JSON.stringify(retry.body));
   assert.equal(brevo.calls.length, 1);
 });
+
+test('a non-empty testRecipients list refuses other addresses; an empty list lets the send through', async () => {
+  const listed = 'only-listed@example.com';
+  const locked = settingsFor({ testRecipients: [listed] });
+  const brevo = brevoStub();
+  let attempts = 0;
+  const refused = await relay.relaySend(SITES.shop, body({ to: { email: 'other@example.com' } }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings: locked, brevo, log, quota: quotaFor(null, locked) } });
+  attempts += 1;
+  assert.equal(refused.status, 403);
+  assert.equal(refused.body.code, 'test_recipients');
+  assert.equal(brevo.calls.length, 0);
+  assert.ok(attempts > 0);
+  const allowed = await relay.relaySend(SITES.shop, body({ to: { email: listed } }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings: locked, brevo, log, quota: quotaFor(null, locked) } });
+  attempts += 1;
+  assert.equal(allowed.status, 200, JSON.stringify(allowed.body));
+  assert.equal(brevo.calls.length, 1);
+  const openBrevo = brevoStub();
+  const openSettings = settingsFor({ testRecipients: [] });
+  const open = await relay.relaySend(SITES.shop, body(), { now: NOW, emailKey: KEYS.site_shop, deps: { settings: openSettings, brevo: openBrevo, log, quota: quotaFor(null, openSettings) } });
+  attempts += 1;
+  assert.equal(open.status, 200, JSON.stringify(open.body));
+  assert.equal(openBrevo.calls.length, 1);
+  assert.ok(attempts > 0);
+});
