@@ -584,6 +584,11 @@ export const SETTINGS_KEYS = Object.freeze({
   changeRequestsMode: 'changeRequests.mode',
   changeRequestsPaused: 'changeRequests.paused',
   // --- end change requests
+  // --- cancel export
+  clientExportEnabled: 'clientExport.enabled',
+  clientExportMode: 'clientExport.mode',
+  clientExportPaused: 'clientExport.paused',
+  // --- end cancel export
   // --- iteration
   iterationProjectDocumentEnabled: 'iteration.projectDocument.enabled',
   iterationProjectDocumentMode: 'iteration.projectDocument.mode',

@@ -77,6 +77,16 @@ test('CSV quoting and formula guard', () => {
   assert.equal(csv, [`a,b`, `"x,""y""",'=SUM(A1)`, `"line\nbreak",`, ``].join("\r\n"));
 });
 
+test('CSV keeps phone numbers and negative numbers, and still guards formulas', () => {
+  const csv = toCsv(['a'], [{ a: '+4790000000' }, { a: '-12.50' }, { a: '+cmd|x' }, { a: '@SUM(1)' }]);
+  assert.equal(csv, ['a', '+4790000000', '-12.50', "'+cmd|x", "'@SUM(1)", ''].join('\r\n'));
+});
+
+test('a rendered page under a folder named server stays; the root server folder and env files do not', () => {
+  assert.ok(!isServerCodePath('it-tjenester/server/index.html') && !isServerCodePath('.environment/x.html') && !isServerCodePath('about.environment.html'));
+  assert.ok(isServerCodePath('server/index.js') && isServerCodePath('.env') && isServerCodePath('a/.env.local') && isServerCodePath('cms.site.json') && isServerCodePath('a/node_modules/x'));
+});
+
 test('paths: dot segments, drives and server code never enter the zip', () => {
   assert.equal(safeZipPath('../x'), '');
   assert.equal(safeZipPath('C:/x'), '');
