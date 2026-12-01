@@ -1,11 +1,11 @@
 ---
-description: Read .cursor-tasks.md and plan before that work
+description: Read .cursor-tasks.md only for a named Txx task or when updating the map
 alwaysApply: true
 ---
 
 # Cursor tasks
 
-At the start of a task, read `.cursor-tasks.md` in the repo root. It maps the workshop, admin board, developer page, and website-maker work. The code wins if the file is stale. Update both copies of the file (this repo and the sibling repo) when you learn something the next chat needs.
+Do not read `.cursor-tasks.md` at the start of every chat. Read it only when the user names a `Txx` task or when you are updating the map. It maps the workshop, admin board, developer page, and website-maker work. The code wins if the file is stale. Update both copies of the file (this repo and the sibling repo) when you learn something the next chat needs.
 
 Before writing or editing code for a task in that file, or for work that touches those systems:
 

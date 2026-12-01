@@ -1,0 +1,1803 @@
+{
+  "gold": [
+    {
+      "catalog": "Meny",
+      "category": "Drikke",
+      "title": "Kaffe m/påfyll",
+      "price": "45 kr",
+      "comparePrice": "41 kr",
+      "allergens": "",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Drikke",
+      "title": "Te",
+      "price": "45 kr",
+      "comparePrice": "41 kr",
+      "allergens": "",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Drikke",
+      "title": "Mineralvann",
+      "price": "45 kr",
+      "comparePrice": "41 kr",
+      "allergens": "",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Drikke",
+      "title": "Munkholm",
+      "price": "45 kr",
+      "comparePrice": "41 kr",
+      "allergens": "",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Drikke",
+      "title": "Sjokomelk",
+      "price": "35 kr",
+      "comparePrice": "32 kr",
+      "allergens": "",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Drikke",
+      "title": "Ekte kakao m/krem",
+      "price": "55 kr",
+      "comparePrice": "50 kr",
+      "allergens": "",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Småretter",
+      "title": "Nachostallerken",
+      "price": "135 kr",
+      "comparePrice": "124 kr",
+      "allergens": "",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Småretter",
+      "title": "Omelett",
+      "price": "135 kr",
+      "comparePrice": "124 kr",
+      "allergens": "Gluten, egg, melk",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Småretter",
+      "title": "Hamburger",
+      "price": "125 kr",
+      "comparePrice": "115 kr",
+      "allergens": "Gluten, melk",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Småretter",
+      "title": "Hamburger m/båtpoteter",
+      "price": "165 kr",
+      "comparePrice": "152 kr",
+      "allergens": "Gluten, melk",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Småretter",
+      "title": "Club sandwich",
+      "price": "165 kr",
+      "comparePrice": "152 kr",
+      "allergens": "Gluten",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Småretter",
+      "title": "Ravioli",
+      "price": "",
+      "comparePrice": "",
+      "allergens": "Gluten, egg",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Småretter",
+      "title": "Fish`n Chips m/båtpotet",
+      "price": "",
+      "comparePrice": "",
+      "allergens": "Gluten,melk,torsk,egg",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Smørbrød",
+      "title": "Reke",
+      "price": "125 kr",
+      "comparePrice": "115 kr",
+      "allergens": "Gluten(hvete,rug), egg,melk,reker",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Smørbrød",
+      "title": "Laks/Eggerøre",
+      "price": "125 kr",
+      "comparePrice": "115 kr",
+      "allergens": "Gluten(hvete,rug), egg,melk,laks",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Smørbrød",
+      "title": "Karbonade m/løk",
+      "price": "125 kr",
+      "comparePrice": "115 kr",
+      "allergens": "Gluten(hvete,rug),melk",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Smørbrød",
+      "title": "Dobbel karbonade",
+      "price": "160 kr",
+      "comparePrice": "147 kr",
+      "allergens": "Gluten(hvete,rug),melk",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Smørbrød",
+      "title": "Egg og bacon",
+      "price": "115 kr",
+      "comparePrice": "106 kr",
+      "allergens": "Gluten(hvete,rug), melk,egg; Gluten, melk, egg",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Smørbrød",
+      "title": "Dobbel egg/bacon",
+      "price": "150 kr",
+      "comparePrice": "138 kr",
+      "allergens": "Gluten(hvete,rug), melk,egg; Gluten, melk, egg",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Salater",
+      "title": "Kylling",
+      "price": "135 kr",
+      "comparePrice": "124 kr",
+      "allergens": "",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Salater",
+      "title": "Gresk",
+      "price": "135 kr",
+      "comparePrice": "124 kr",
+      "allergens": "",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Salater",
+      "title": "Ost/skinke",
+      "price": "135 kr",
+      "comparePrice": "124 kr",
+      "allergens": "",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Salater",
+      "title": "Pasta salat Ost/skinke",
+      "price": "145 kr",
+      "comparePrice": "134 kr",
+      "allergens": "Gluten, melk, egg, ev reker",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Salater",
+      "title": "Pasta salat Kylling",
+      "price": "145 kr",
+      "comparePrice": "134 kr",
+      "allergens": "Gluten, melk, egg, ev reker",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Salater",
+      "title": "Pasta salat Gresk m/soltørket tomat",
+      "price": "145 kr",
+      "comparePrice": "134 kr",
+      "allergens": "Gluten, melk, egg, ev reker",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Dessert",
+      "title": "Eplekake m/ is",
+      "price": "65 kr",
+      "comparePrice": "60 kr",
+      "allergens": "Gluten, egg, melk",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Dessert",
+      "title": "Iscup m/ frukt",
+      "price": "65 kr",
+      "comparePrice": "60 kr",
+      "allergens": "Melk,egg",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Brød og basis",
+      "title": "Ciabatta",
+      "price": "",
+      "comparePrice": "",
+      "allergens": "Gluten (hvete, rug, bygg), melk",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Brød og basis",
+      "title": "Grovis",
+      "price": "",
+      "comparePrice": "",
+      "allergens": "Gluten(hvete) ,sesamfrø, hvetekli,melk",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Brød og basis",
+      "title": "Pålegg",
+      "price": "",
+      "comparePrice": "",
+      "allergens": "Laks, melk,egg, reker",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Brød og basis",
+      "title": "Ostehorn",
+      "price": "",
+      "comparePrice": "",
+      "allergens": "Gluten(hvete), melk, soya",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Dagens",
+      "title": "Lettsaltet torsk",
+      "price": "",
+      "comparePrice": "",
+      "allergens": "Torsk, melk",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Dagens",
+      "title": "Skinkestek",
+      "price": "",
+      "comparePrice": "",
+      "allergens": "sausen(melk,gluten)",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Dagens",
+      "title": "Ravioli",
+      "price": "",
+      "comparePrice": "",
+      "allergens": "Gluten(hvete), egg",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Dagens",
+      "title": "Kjøttkaker",
+      "price": "",
+      "comparePrice": "",
+      "allergens": "sausen(melk,gluten)",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Dagens",
+      "title": "Pannekaker",
+      "price": "",
+      "comparePrice": "",
+      "allergens": "Melk,gluten (hvete)",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Kaker og desserter",
+      "title": "Donut",
+      "price": "",
+      "comparePrice": "",
+      "allergens": "Gluten, egg, melk, soya",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Kaker og desserter",
+      "title": "Snickers-kake",
+      "price": "",
+      "comparePrice": "",
+      "allergens": "Gluten, melk, egg, nøtter(hasselnøtter,mandler)",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Kaker og desserter",
+      "title": "Suksess-terte",
+      "price": "",
+      "comparePrice": "",
+      "allergens": "Gluten, melk, egg, nøtter(hasselnøtter, mandler)",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Kaker og desserter",
+      "title": "Konfekt-kuler",
+      "price": "",
+      "comparePrice": "",
+      "allergens": "Melke-sjokolade i de mørke",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Kaker og desserter",
+      "title": "Berliner-boller",
+      "price": "",
+      "comparePrice": "",
+      "allergens": "Gluten, egg, melk, soya",
+      "included": []
+    },
+    {
+      "catalog": "Tapas",
+      "category": "Tapas",
+      "title": "Tapas",
+      "price": "325 kr",
+      "comparePrice": "",
+      "allergens": "",
+      "included": [
+        "Husets kjøttboller i tomatsaus",
+        "Marinert scampi",
+        "Serranoskinke",
+        "3 typer ost med chutney og kjeks",
+        "Lakse-ruletter med urte-ost",
+        "Feta-ost",
+        "Aioli",
+        "Urtestekte små poteter",
+        "Tomat-salat m/ balsamico-olje",
+        "Foccacia, smør"
+      ]
+    },
+    {
+      "catalog": "Tapas",
+      "category": "Tillegg",
+      "title": "Piroger med kjøttfyll",
+      "price": "40 kr",
+      "comparePrice": "",
+      "allergens": "",
+      "included": []
+    },
+    {
+      "catalog": "Tapas",
+      "category": "Tillegg",
+      "title": "Kyllingklubber",
+      "price": "30 kr",
+      "comparePrice": "",
+      "allergens": "",
+      "included": []
+    },
+    {
+      "catalog": "Tapas",
+      "category": "Tillegg",
+      "title": "Quiche",
+      "price": "35 kr",
+      "comparePrice": "",
+      "allergens": "",
+      "included": []
+    },
+    {
+      "catalog": "Tapas",
+      "category": "Tillegg",
+      "title": "Løkringer m sweet chilisaus",
+      "price": "15 kr",
+      "comparePrice": "",
+      "allergens": "",
+      "included": []
+    },
+    {
+      "catalog": "Tapas",
+      "category": "Tillegg",
+      "title": "Chorizo",
+      "price": "25 kr",
+      "comparePrice": "",
+      "allergens": "",
+      "included": []
+    },
+    {
+      "catalog": "Tapas",
+      "category": "Tillegg",
+      "title": "Biff med rødløk og mais",
+      "price": "45 kr",
+      "comparePrice": "",
+      "allergens": "",
+      "included": []
+    },
+    {
+      "catalog": "Tapas",
+      "category": "Tillegg",
+      "title": "Satayspyd med peanøttsaus",
+      "price": "45 kr",
+      "comparePrice": "",
+      "allergens": "",
+      "included": []
+    },
+    {
+      "catalog": "Tapas",
+      "category": "Tillegg",
+      "title": "Dadler i bacon",
+      "price": "45 kr",
+      "comparePrice": "",
+      "allergens": "",
+      "included": []
+    },
+    {
+      "catalog": "Tapas",
+      "category": "Tillegg",
+      "title": "Nachos m guacomole og salsa",
+      "price": "30 kr",
+      "comparePrice": "",
+      "allergens": "",
+      "included": []
+    },
+    {
+      "catalog": "Tapas",
+      "category": "Tillegg",
+      "title": "Tzatziki",
+      "price": "15 kr",
+      "comparePrice": "",
+      "allergens": "",
+      "included": []
+    },
+    {
+      "catalog": "Tapas",
+      "category": "Tillegg",
+      "title": "Kalamatioliven",
+      "price": "5 kr",
+      "comparePrice": "",
+      "allergens": "",
+      "included": []
+    },
+    {
+      "catalog": "Tapas",
+      "category": "Tillegg",
+      "title": "Salsa",
+      "price": "10 kr",
+      "comparePrice": "",
+      "allergens": "",
+      "included": []
+    },
+    {
+      "catalog": "Tapas",
+      "category": "Tillegg",
+      "title": "Sweet chili saus",
+      "price": "5 kr",
+      "comparePrice": "",
+      "allergens": "",
+      "included": []
+    },
+    {
+      "catalog": "Tapas",
+      "category": "Tillegg",
+      "title": "Pastasalat",
+      "price": "15 kr",
+      "comparePrice": "",
+      "allergens": "Gluten, melk, egg, ev reker",
+      "included": []
+    },
+    {
+      "catalog": "Kaker",
+      "category": "Kaker",
+      "title": "Marsipankake",
+      "price": "900 kr",
+      "comparePrice": "",
+      "allergens": "",
+      "included": []
+    },
+    {
+      "catalog": "Kaker",
+      "category": "Kaker",
+      "title": "Romkake",
+      "price": "900 kr",
+      "comparePrice": "",
+      "allergens": "",
+      "included": []
+    },
+    {
+      "catalog": "Kaker",
+      "category": "Kaker",
+      "title": "Fruktkake",
+      "price": "900 kr",
+      "comparePrice": "",
+      "allergens": "",
+      "included": []
+    },
+    {
+      "catalog": "Kaker",
+      "category": "Kaker",
+      "title": "Kremkake",
+      "price": "900 kr",
+      "comparePrice": "",
+      "allergens": "",
+      "included": []
+    },
+    {
+      "catalog": "Kaker",
+      "category": "Kaker",
+      "title": "Wales-ring",
+      "price": "450 kr",
+      "comparePrice": "",
+      "allergens": "",
+      "included": []
+    },
+    {
+      "catalog": "Kaker",
+      "category": "Kaker",
+      "title": "Wales-kringle",
+      "price": "800 kr",
+      "comparePrice": "",
+      "allergens": "",
+      "included": []
+    },
+    {
+      "catalog": "Kaker",
+      "category": "Kaker",
+      "title": "Marsipankake",
+      "price": "550 kr",
+      "comparePrice": "",
+      "allergens": "",
+      "included": []
+    },
+    {
+      "catalog": "Kaker",
+      "category": "Kaker",
+      "title": "Romkake",
+      "price": "550 kr",
+      "comparePrice": "",
+      "allergens": "",
+      "included": []
+    },
+    {
+      "catalog": "Kaker",
+      "category": "Kaker",
+      "title": "Kransekake 18 ringer",
+      "price": "495 kr",
+      "comparePrice": "",
+      "allergens": "",
+      "included": []
+    },
+    {
+      "catalog": "Kaker",
+      "category": "Kaker",
+      "title": "Ostekake pasjon, bringebær",
+      "price": "650 kr",
+      "comparePrice": "",
+      "allergens": "Gluten, melk",
+      "included": []
+    },
+    {
+      "catalog": "Kaker",
+      "category": "Kaker",
+      "title": "Moussekake m sjoko el frukt",
+      "price": "625 kr",
+      "comparePrice": "",
+      "allergens": "Gluten,egg,melk",
+      "included": []
+    },
+    {
+      "catalog": "Kaker",
+      "category": "Kaker",
+      "title": "Moussekake trukket m bær",
+      "price": "950 kr",
+      "comparePrice": "",
+      "allergens": "Gluten,egg,melk",
+      "included": []
+    },
+    {
+      "catalog": "Koldtbord",
+      "category": "Koldtbord",
+      "title": "Alternativ 1",
+      "price": "355 kr",
+      "comparePrice": "",
+      "allergens": "",
+      "included": [
+        "Roastbiff med remulade",
+        "Egg og reker",
+        "Kalkun med waldorf-salat",
+        "Varmrøkt pepperlaks med rømme",
+        "Røkt laks med eggerøre",
+        "Spekemat med potetsalat",
+        "Aspic-cabaret med reker",
+        "Hjemmebakt kuvertbrød og loff med smør"
+      ]
+    },
+    {
+      "catalog": "Koldtbord",
+      "category": "Koldtbord",
+      "title": "Alternativ 2",
+      "price": "405 kr",
+      "comparePrice": "",
+      "allergens": "",
+      "included": [
+        "Roastbiff med remulade",
+        "Egg og reker",
+        "Kalkun med waldorf-salat",
+        "Varmrøkt pepperlaks med rømme",
+        "Røkt laks med eggerøre",
+        "Spekemat med potetsalat",
+        "Aspic-cabaret med reker",
+        "Hjemmebakt kuvertbrød og loff med smør",
+        "karbonade og løk eller kylling klubber med salat og dressing"
+      ]
+    },
+    {
+      "catalog": "Koldtbord",
+      "category": "Tillegg",
+      "title": "Vilt-gryte med ris",
+      "price": "185 kr",
+      "comparePrice": "",
+      "allergens": "",
+      "included": []
+    },
+    {
+      "catalog": "Koldtbord",
+      "category": "Tillegg",
+      "title": "Biff-gryte med ris",
+      "price": "155 kr",
+      "comparePrice": "",
+      "allergens": "",
+      "included": []
+    },
+    {
+      "catalog": "Koldtbord",
+      "category": "Tillegg",
+      "title": "Salat med rømmedressing",
+      "price": "35 kr",
+      "comparePrice": "",
+      "allergens": "",
+      "included": []
+    }
+  ],
+  "got": [
+    {
+      "catalog": "Meny",
+      "category": "Drikke",
+      "title": "Kaffe m/påfyll",
+      "price": "45 kr",
+      "comparePrice": "41 kr",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Drikke",
+      "title": "Te",
+      "price": "45 kr",
+      "comparePrice": "41 kr",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Drikke",
+      "title": "Mineralvann",
+      "price": "45 kr",
+      "comparePrice": "41 kr",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Drikke",
+      "title": "Munkholm",
+      "price": "45 kr",
+      "comparePrice": "41 kr",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Drikke",
+      "title": "Sjokomelk",
+      "price": "35 kr",
+      "comparePrice": "32 kr",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Drikke",
+      "title": "Ekte kakao m/krem",
+      "price": "55 kr",
+      "comparePrice": "50 kr",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Småretter",
+      "title": "Nachostallerken",
+      "price": "135 kr",
+      "comparePrice": "124 kr",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Småretter",
+      "title": "Omelett",
+      "price": "135 kr",
+      "comparePrice": "124 kr",
+      "allergens": "Gluten, egg, melk",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Småretter",
+      "title": "Hamburger",
+      "price": "125 kr",
+      "comparePrice": "115 kr",
+      "allergens": "Gluten, melk",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Småretter",
+      "title": "Hamburger m/båtpoteter",
+      "price": "165 kr",
+      "comparePrice": "152 kr",
+      "allergens": "Gluten, melk",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Småretter",
+      "title": "Club sandwich",
+      "price": "165 kr",
+      "comparePrice": "152 kr",
+      "allergens": "Gluten",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Småretter",
+      "title": "Ravioli",
+      "price": "",
+      "allergens": "Gluten, egg",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Småretter",
+      "title": "Fish`n Chips m/båtpotet",
+      "price": "",
+      "allergens": "Gluten,melk,torsk,egg",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Smørbrød",
+      "title": "Reke",
+      "price": "125 kr",
+      "comparePrice": "115 kr",
+      "allergens": "Gluten(hvete,rug), egg,melk,reker",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Smørbrød",
+      "title": "Laks/Eggerøre",
+      "price": "125 kr",
+      "comparePrice": "115 kr",
+      "allergens": "Gluten(hvete,rug), egg,melk,laks",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Smørbrød",
+      "title": "Karbonade m/løk",
+      "price": "125 kr",
+      "comparePrice": "115 kr",
+      "allergens": "Gluten(hvete,rug),melk",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Smørbrød",
+      "title": "Dobbel karbonade",
+      "price": "160 kr",
+      "comparePrice": "147 kr",
+      "allergens": "Gluten(hvete,rug),melk",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Smørbrød",
+      "title": "Egg og bacon",
+      "price": "115 kr",
+      "comparePrice": "106 kr",
+      "allergens": "Gluten(hvete,rug), melk,egg; Gluten, melk, egg",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Smørbrød",
+      "title": "Dobbel egg/bacon",
+      "price": "150 kr",
+      "comparePrice": "138 kr",
+      "allergens": "Gluten(hvete,rug), melk,egg; Gluten, melk, egg",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Salater",
+      "title": "Kylling",
+      "price": "135 kr",
+      "comparePrice": "124 kr",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Salater",
+      "title": "Gresk",
+      "price": "135 kr",
+      "comparePrice": "124 kr",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Salater",
+      "title": "Ost/skinke",
+      "price": "135 kr",
+      "comparePrice": "124 kr",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Salater",
+      "title": "Pasta salat Ost/skinke",
+      "price": "145 kr",
+      "comparePrice": "134 kr",
+      "allergens": "Gluten, melk, egg, ev reker",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Salater",
+      "title": "Pasta salat Kylling",
+      "price": "145 kr",
+      "comparePrice": "134 kr",
+      "allergens": "Gluten, melk, egg, ev reker",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Salater",
+      "title": "Pasta salat Gresk m/soltørket tomat",
+      "price": "145 kr",
+      "comparePrice": "134 kr",
+      "allergens": "Gluten, melk, egg, ev reker",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Dessert",
+      "title": "Eplekake m/ is",
+      "price": "65 kr",
+      "comparePrice": "60 kr",
+      "allergens": "Gluten, egg, melk",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Dessert",
+      "title": "Iscup m/ frukt",
+      "price": "65 kr",
+      "comparePrice": "60 kr",
+      "allergens": "Melk,egg",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Brød og basis",
+      "title": "Ciabatta",
+      "price": "",
+      "allergens": "Gluten (hvete, rug, bygg), melk",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Brød og basis",
+      "title": "Grovis",
+      "price": "",
+      "allergens": "Gluten(hvete) ,sesamfrø, hvetekli,melk",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Brød og basis",
+      "title": "Pålegg",
+      "price": "",
+      "allergens": "Laks, melk,egg, reker",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Brød og basis",
+      "title": "Ostehorn",
+      "price": "",
+      "allergens": "Gluten(hvete), melk, soya",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Dagens",
+      "title": "Lettsaltet torsk",
+      "price": "",
+      "allergens": "Torsk, melk",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Dagens",
+      "title": "Skinkestek",
+      "price": "",
+      "allergens": "sausen(melk,gluten)",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Dagens",
+      "title": "Ravioli",
+      "price": "",
+      "allergens": "Gluten(hvete), egg",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Dagens",
+      "title": "Kjøttkaker",
+      "price": "",
+      "allergens": "sausen(melk,gluten)",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Dagens",
+      "title": "Pannekaker",
+      "price": "",
+      "allergens": "Melk,gluten (hvete)",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Kaker og desserter",
+      "title": "Donut",
+      "price": "",
+      "allergens": "Gluten, egg, melk, soya",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Kaker og desserter",
+      "title": "Snickers-kake",
+      "price": "",
+      "allergens": "Gluten, melk, egg, nøtter(hasselnøtter,mandler)",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Kaker og desserter",
+      "title": "Suksess-terte",
+      "price": "",
+      "allergens": "Gluten, melk, egg, nøtter(hasselnøtter, mandler)",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Kaker og desserter",
+      "title": "Konfekt-kuler",
+      "price": "",
+      "allergens": "Melke-sjokolade i de mørke",
+      "included": []
+    },
+    {
+      "catalog": "Meny",
+      "category": "Kaker og desserter",
+      "title": "Berliner-boller",
+      "price": "",
+      "allergens": "Gluten, egg, melk, soya",
+      "included": []
+    },
+    {
+      "catalog": "Kaker",
+      "category": "Kaker",
+      "title": "Marsipankake",
+      "price": "900 kr",
+      "included": []
+    },
+    {
+      "catalog": "Kaker",
+      "category": "Kaker",
+      "title": "Romkake",
+      "price": "900 kr",
+      "included": []
+    },
+    {
+      "catalog": "Kaker",
+      "category": "Kaker",
+      "title": "Fruktkake",
+      "price": "900 kr",
+      "included": []
+    },
+    {
+      "catalog": "Kaker",
+      "category": "Kaker",
+      "title": "Kremkake",
+      "price": "900 kr",
+      "included": []
+    },
+    {
+      "catalog": "Kaker",
+      "category": "Kaker",
+      "title": "Wales-ring",
+      "price": "450 kr",
+      "included": []
+    },
+    {
+      "catalog": "Kaker",
+      "category": "Kaker",
+      "title": "Wales-kringle",
+      "price": "800 kr",
+      "included": []
+    },
+    {
+      "catalog": "Kaker",
+      "category": "Kaker",
+      "title": "Marsipankake",
+      "price": "550 kr",
+      "included": []
+    },
+    {
+      "catalog": "Kaker",
+      "category": "Kaker",
+      "title": "Romkake",
+      "price": "550 kr",
+      "included": []
+    },
+    {
+      "catalog": "Kaker",
+      "category": "Kaker",
+      "title": "Kransekake 18 ringer",
+      "price": "495 kr",
+      "included": []
+    },
+    {
+      "catalog": "Kaker",
+      "category": "Kaker",
+      "title": "Ostekake pasjon, bringebær",
+      "price": "650 kr",
+      "allergens": "Gluten, melk",
+      "included": []
+    },
+    {
+      "catalog": "Kaker",
+      "category": "Kaker",
+      "title": "Moussekake m sjoko el frukt",
+      "price": "625 kr",
+      "allergens": "Gluten,egg,melk",
+      "included": []
+    },
+    {
+      "catalog": "Kaker",
+      "category": "Kaker",
+      "title": "Moussekake trukket m bær",
+      "price": "950 kr",
+      "allergens": "Gluten,egg,melk",
+      "included": []
+    },
+    {
+      "catalog": "Tapas",
+      "category": "Tapas",
+      "title": "Tapas",
+      "price": "325 kr",
+      "included": [
+        "Husets kjøttboller i tomatsaus",
+        "Marinert scampi",
+        "Serranoskinke",
+        "3 typer ost med chutney og kjeks",
+        "Lakse-ruletter med urte-ost",
+        "Feta-ost",
+        "Aioli",
+        "Urtestekte små poteter",
+        "Tomat-salat m/ balsamico-olje",
+        "Foccacia, smør"
+      ]
+    },
+    {
+      "catalog": "Tapas",
+      "category": "Tillegg",
+      "title": "Piroger med kjøttfyll",
+      "price": "40 kr",
+      "included": []
+    },
+    {
+      "catalog": "Tapas",
+      "category": "Tillegg",
+      "title": "Kyllingklubber",
+      "price": "30 kr",
+      "included": []
+    },
+    {
+      "catalog": "Tapas",
+      "category": "Tillegg",
+      "title": "Quiche",
+      "price": "35 kr",
+      "included": []
+    },
+    {
+      "catalog": "Tapas",
+      "category": "Tillegg",
+      "title": "Løkringer m sweet chilisaus",
+      "price": "15 kr",
+      "included": []
+    },
+    {
+      "catalog": "Tapas",
+      "category": "Tillegg",
+      "title": "Chorizo",
+      "price": "25 kr",
+      "included": []
+    },
+    {
+      "catalog": "Tapas",
+      "category": "Tillegg",
+      "title": "Biff med rødløk og mais",
+      "price": "45 kr",
+      "included": []
+    },
+    {
+      "catalog": "Tapas",
+      "category": "Tillegg",
+      "title": "Satayspyd med peanøttsaus",
+      "price": "45 kr",
+      "included": []
+    },
+    {
+      "catalog": "Tapas",
+      "category": "Tillegg",
+      "title": "Dadler i bacon",
+      "price": "45 kr",
+      "included": []
+    },
+    {
+      "catalog": "Tapas",
+      "category": "Tillegg",
+      "title": "Nachos m guacomole og salsa",
+      "price": "30 kr",
+      "included": []
+    },
+    {
+      "catalog": "Tapas",
+      "category": "Tillegg",
+      "title": "Tzatziki",
+      "price": "15 kr",
+      "included": []
+    },
+    {
+      "catalog": "Tapas",
+      "category": "Tillegg",
+      "title": "Kalamatioliven",
+      "price": "5 kr",
+      "included": []
+    },
+    {
+      "catalog": "Tapas",
+      "category": "Tillegg",
+      "title": "Salsa",
+      "price": "10 kr",
+      "included": []
+    },
+    {
+      "catalog": "Tapas",
+      "category": "Tillegg",
+      "title": "Sweet chili saus",
+      "price": "5 kr",
+      "included": []
+    },
+    {
+      "catalog": "Tapas",
+      "category": "Tillegg",
+      "title": "Pastasalat",
+      "price": "15 kr",
+      "allergens": "Gluten, melk, egg, ev reker",
+      "included": []
+    },
+    {
+      "catalog": "Koldtbord",
+      "category": "Koldtbord",
+      "title": "Alternativ 1",
+      "price": "355 kr",
+      "included": [
+        "Roastbiff med remulade",
+        "Egg og reker",
+        "Kalkun med waldorf-salat",
+        "Varmrøkt pepperlaks med rømme",
+        "Røkt laks med eggerøre",
+        "Spekemat med potetsalat",
+        "Aspic-cabaret med reker",
+        "Hjemmebakt kuvertbrød og loff med smør"
+      ]
+    },
+    {
+      "catalog": "Koldtbord",
+      "category": "Koldtbord",
+      "title": "Alternativ 2",
+      "price": "405 kr",
+      "included": [
+        "Roastbiff med remulade",
+        "Egg og reker",
+        "Kalkun med waldorf-salat",
+        "Varmrøkt pepperlaks med rømme",
+        "Røkt laks med eggerøre",
+        "Spekemat med potetsalat",
+        "Aspic-cabaret med reker",
+        "Hjemmebakt kuvertbrød og loff med smør",
+        "karbonade og løk eller kylling klubber med salat og dressing"
+      ]
+    },
+    {
+      "catalog": "Koldtbord",
+      "category": "Tillegg",
+      "title": "Vilt-gryte med ris",
+      "price": "185 kr",
+      "included": []
+    },
+    {
+      "catalog": "Koldtbord",
+      "category": "Tillegg",
+      "title": "Biff-gryte med ris",
+      "price": "155 kr",
+      "included": []
+    },
+    {
+      "catalog": "Koldtbord",
+      "category": "Tillegg",
+      "title": "Salat med rømmedressing",
+      "price": "35 kr",
+      "included": []
+    }
+  ],
+  "missing": [],
+  "extra": [],
+  "catalogs": [
+    {
+      "layout": "meny",
+      "label": "Meny",
+      "categories": [
+        {
+          "name": "Drikke",
+          "products": [
+            {
+              "name": "Kaffe m/påfyll",
+              "price": "45 kr",
+              "comparePrice": "41 kr"
+            },
+            {
+              "name": "Te",
+              "price": "45 kr",
+              "comparePrice": "41 kr"
+            },
+            {
+              "name": "Mineralvann",
+              "price": "45 kr",
+              "comparePrice": "41 kr"
+            },
+            {
+              "name": "Munkholm",
+              "price": "45 kr",
+              "comparePrice": "41 kr"
+            },
+            {
+              "name": "Sjokomelk",
+              "price": "35 kr",
+              "comparePrice": "32 kr"
+            },
+            {
+              "name": "Ekte kakao m/krem",
+              "price": "55 kr",
+              "comparePrice": "50 kr"
+            }
+          ]
+        },
+        {
+          "name": "Småretter",
+          "products": [
+            {
+              "name": "Nachostallerken",
+              "price": "135 kr",
+              "comparePrice": "124 kr"
+            },
+            {
+              "name": "Omelett",
+              "price": "135 kr",
+              "comparePrice": "124 kr",
+              "allergens": "Gluten, egg, melk"
+            },
+            {
+              "name": "Hamburger",
+              "price": "125 kr",
+              "comparePrice": "115 kr",
+              "allergens": "Gluten, melk"
+            },
+            {
+              "name": "Hamburger m/båtpoteter",
+              "price": "165 kr",
+              "comparePrice": "152 kr",
+              "allergens": "Gluten, melk"
+            },
+            {
+              "name": "Club sandwich",
+              "price": "165 kr",
+              "comparePrice": "152 kr",
+              "allergens": "Gluten"
+            },
+            {
+              "name": "Ravioli",
+              "allergens": "Gluten, egg",
+              "description": "Allergener: Gluten, egg",
+              "price": ""
+            },
+            {
+              "name": "Fish`n Chips m/båtpotet",
+              "allergens": "Gluten,melk,torsk,egg",
+              "description": "Allergener: Gluten,melk,torsk,egg",
+              "price": ""
+            }
+          ]
+        },
+        {
+          "name": "Smørbrød",
+          "products": [
+            {
+              "name": "Reke",
+              "price": "125 kr",
+              "comparePrice": "115 kr",
+              "allergens": "Gluten(hvete,rug), egg,melk,reker"
+            },
+            {
+              "name": "Laks/Eggerøre",
+              "price": "125 kr",
+              "comparePrice": "115 kr",
+              "allergens": "Gluten(hvete,rug), egg,melk,laks"
+            },
+            {
+              "name": "Karbonade m/løk",
+              "price": "125 kr",
+              "comparePrice": "115 kr",
+              "allergens": "Gluten(hvete,rug),melk"
+            },
+            {
+              "name": "Dobbel karbonade",
+              "price": "160 kr",
+              "comparePrice": "147 kr",
+              "allergens": "Gluten(hvete,rug),melk"
+            },
+            {
+              "name": "Egg og bacon",
+              "price": "115 kr",
+              "comparePrice": "106 kr",
+              "allergens": "Gluten(hvete,rug), melk,egg; Gluten, melk, egg"
+            },
+            {
+              "name": "Dobbel egg/bacon",
+              "price": "150 kr",
+              "comparePrice": "138 kr",
+              "allergens": "Gluten(hvete,rug), melk,egg; Gluten, melk, egg"
+            }
+          ]
+        },
+        {
+          "name": "Salater",
+          "products": [
+            {
+              "name": "Kylling",
+              "price": "135 kr",
+              "comparePrice": "124 kr"
+            },
+            {
+              "name": "Gresk",
+              "price": "135 kr",
+              "comparePrice": "124 kr"
+            },
+            {
+              "name": "Ost/skinke",
+              "price": "135 kr",
+              "comparePrice": "124 kr"
+            },
+            {
+              "name": "Pasta salat Ost/skinke",
+              "price": "145 kr",
+              "comparePrice": "134 kr",
+              "allergens": "Gluten, melk, egg, ev reker"
+            },
+            {
+              "name": "Pasta salat Kylling",
+              "price": "145 kr",
+              "comparePrice": "134 kr",
+              "allergens": "Gluten, melk, egg, ev reker"
+            },
+            {
+              "name": "Pasta salat Gresk m/soltørket tomat",
+              "price": "145 kr",
+              "comparePrice": "134 kr",
+              "allergens": "Gluten, melk, egg, ev reker"
+            }
+          ]
+        },
+        {
+          "name": "Dessert",
+          "products": [
+            {
+              "name": "Eplekake m/ is",
+              "price": "65 kr",
+              "comparePrice": "60 kr",
+              "allergens": "Gluten, egg, melk"
+            },
+            {
+              "name": "Iscup m/ frukt",
+              "price": "65 kr",
+              "comparePrice": "60 kr",
+              "allergens": "Melk,egg"
+            }
+          ]
+        },
+        {
+          "name": "Brød og basis",
+          "products": [
+            {
+              "name": "Ciabatta",
+              "allergens": "Gluten (hvete, rug, bygg), melk",
+              "description": "Allergener: Gluten (hvete, rug, bygg), melk",
+              "price": ""
+            },
+            {
+              "name": "Grovis",
+              "allergens": "Gluten(hvete) ,sesamfrø, hvetekli,melk",
+              "description": "Allergener: Gluten(hvete) ,sesamfrø, hvetekli,melk",
+              "price": ""
+            },
+            {
+              "name": "Pålegg",
+              "allergens": "Laks, melk,egg, reker",
+              "description": "Allergener: Laks, melk,egg, reker",
+              "price": ""
+            },
+            {
+              "name": "Ostehorn",
+              "allergens": "Gluten(hvete), melk, soya",
+              "description": "Allergener: Gluten(hvete), melk, soya",
+              "price": ""
+            }
+          ]
+        },
+        {
+          "name": "Dagens",
+          "products": [
+            {
+              "name": "Lettsaltet torsk",
+              "allergens": "Torsk, melk",
+              "description": "Allergener: Torsk, melk",
+              "price": ""
+            },
+            {
+              "name": "Skinkestek",
+              "allergens": "sausen(melk,gluten)",
+              "description": "Allergener: sausen(melk,gluten)",
+              "price": ""
+            },
+            {
+              "name": "Ravioli",
+              "allergens": "Gluten(hvete), egg",
+              "description": "Allergener: Gluten(hvete), egg",
+              "price": ""
+            },
+            {
+              "name": "Kjøttkaker",
+              "allergens": "sausen(melk,gluten)",
+              "description": "Allergener: sausen(melk,gluten)",
+              "price": ""
+            },
+            {
+              "name": "Pannekaker",
+              "allergens": "Melk,gluten (hvete)",
+              "description": "Allergener: Melk,gluten (hvete)",
+              "price": ""
+            }
+          ]
+        },
+        {
+          "name": "Kaker og desserter",
+          "products": [
+            {
+              "name": "Donut",
+              "allergens": "Gluten, egg, melk, soya",
+              "description": "Allergener: Gluten, egg, melk, soya",
+              "price": ""
+            },
+            {
+              "name": "Snickers-kake",
+              "allergens": "Gluten, melk, egg, nøtter(hasselnøtter,mandler)",
+              "description": "Allergener: Gluten, melk, egg, nøtter(hasselnøtter,mandler)",
+              "price": ""
+            },
+            {
+              "name": "Suksess-terte",
+              "allergens": "Gluten, melk, egg, nøtter(hasselnøtter, mandler)",
+              "description": "Allergener: Gluten, melk, egg, nøtter(hasselnøtter, mandler)",
+              "price": ""
+            },
+            {
+              "name": "Konfekt-kuler",
+              "allergens": "Melke-sjokolade i de mørke",
+              "description": "Allergener: Melke-sjokolade i de mørke",
+              "price": ""
+            },
+            {
+              "name": "Berliner-boller",
+              "allergens": "Gluten, egg, melk, soya",
+              "description": "Allergener: Gluten, egg, melk, soya",
+              "price": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "layout": "normal",
+      "label": "Kaker",
+      "categories": [
+        {
+          "name": "Kaker",
+          "products": [
+            {
+              "name": "Marsipankake",
+              "price": "900 kr",
+              "subtitle": "28 cm 18-20 stk"
+            },
+            {
+              "name": "Romkake",
+              "price": "900 kr",
+              "subtitle": "28 cm 18-20 stk"
+            },
+            {
+              "name": "Fruktkake",
+              "price": "900 kr",
+              "subtitle": "28 cm 18-20 stk"
+            },
+            {
+              "name": "Kremkake",
+              "price": "900 kr",
+              "subtitle": "28 cm 18-20 stk"
+            },
+            {
+              "name": "Wales-ring",
+              "price": "450 kr",
+              "subtitle": "28 cm 18-20 stk"
+            },
+            {
+              "name": "Wales-kringle",
+              "price": "800 kr",
+              "subtitle": "28 cm 18-20 stk"
+            },
+            {
+              "name": "Marsipankake",
+              "price": "550 kr",
+              "subtitle": "20 cm 8-10stk"
+            },
+            {
+              "name": "Romkake",
+              "price": "550 kr",
+              "subtitle": "20 cm 8-10stk"
+            },
+            {
+              "name": "Kransekake 18 ringer",
+              "price": "495 kr",
+              "subtitle": "20 cm 8-10stk"
+            },
+            {
+              "name": "Ostekake pasjon, bringebær",
+              "price": "650 kr",
+              "subtitle": "26 cm",
+              "allergens": "Gluten, melk"
+            },
+            {
+              "name": "Moussekake m sjoko el frukt",
+              "price": "625 kr",
+              "subtitle": "26 cm",
+              "allergens": "Gluten,egg,melk"
+            },
+            {
+              "name": "Moussekake trukket m bær",
+              "price": "950 kr",
+              "subtitle": "26 cm",
+              "allergens": "Gluten,egg,melk"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "layout": "meny",
+      "label": "Tapas",
+      "categories": [
+        {
+          "name": "Tapas",
+          "products": [
+            {
+              "name": "Tapas",
+              "price": "325 kr",
+              "included": [
+                "Husets kjøttboller i tomatsaus",
+                "Marinert scampi",
+                "Serranoskinke",
+                "3 typer ost med chutney og kjeks",
+                "Lakse-ruletter med urte-ost",
+                "Feta-ost",
+                "Aioli",
+                "Urtestekte små poteter",
+                "Tomat-salat m/ balsamico-olje",
+                "Foccacia, smør"
+              ],
+              "description": "Pakkepris 325 kr per person"
+            }
+          ]
+        },
+        {
+          "name": "Tillegg",
+          "products": [
+            {
+              "name": "Piroger med kjøttfyll",
+              "price": "40 kr"
+            },
+            {
+              "name": "Kyllingklubber",
+              "price": "30 kr"
+            },
+            {
+              "name": "Quiche",
+              "price": "35 kr"
+            },
+            {
+              "name": "Løkringer m sweet chilisaus",
+              "price": "15 kr"
+            },
+            {
+              "name": "Chorizo",
+              "price": "25 kr"
+            },
+            {
+              "name": "Biff med rødløk og mais",
+              "price": "45 kr"
+            },
+            {
+              "name": "Satayspyd med peanøttsaus",
+              "price": "45 kr"
+            },
+            {
+              "name": "Dadler i bacon",
+              "price": "45 kr"
+            },
+            {
+              "name": "Nachos m guacomole og salsa",
+              "price": "30 kr"
+            },
+            {
+              "name": "Tzatziki",
+              "price": "15 kr"
+            },
+            {
+              "name": "Kalamatioliven",
+              "price": "5 kr"
+            },
+            {
+              "name": "Salsa",
+              "price": "10 kr"
+            },
+            {
+              "name": "Sweet chili saus",
+              "price": "5 kr"
+            },
+            {
+              "name": "Pastasalat",
+              "price": "15 kr",
+              "allergens": "Gluten, melk, egg, ev reker"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "layout": "meny",
+      "label": "Koldtbord",
+      "categories": [
+        {
+          "name": "Koldtbord",
+          "products": [
+            {
+              "name": "Alternativ 1",
+              "price": "355 kr",
+              "included": [
+                "Roastbiff med remulade",
+                "Egg og reker",
+                "Kalkun med waldorf-salat",
+                "Varmrøkt pepperlaks med rømme",
+                "Røkt laks med eggerøre",
+                "Spekemat med potetsalat",
+                "Aspic-cabaret med reker",
+                "Hjemmebakt kuvertbrød og loff med smør"
+              ],
+              "description": ""
+            },
+            {
+              "name": "Alternativ 2",
+              "price": "405 kr",
+              "included": [
+                "Roastbiff med remulade",
+                "Egg og reker",
+                "Kalkun med waldorf-salat",
+                "Varmrøkt pepperlaks med rømme",
+                "Røkt laks med eggerøre",
+                "Spekemat med potetsalat",
+                "Aspic-cabaret med reker",
+                "Hjemmebakt kuvertbrød og loff med smør",
+                "karbonade og løk eller kylling klubber med salat og dressing"
+              ],
+              "description": "Samme som alternativ 1, men med karbonade og løk eller kylling klubber med salat og dressing"
+            }
+          ]
+        },
+        {
+          "name": "Tillegg",
+          "products": [
+            {
+              "name": "Vilt-gryte med ris",
+              "price": "185 kr"
+            },
+            {
+              "name": "Biff-gryte med ris",
+              "price": "155 kr"
+            },
+            {
+              "name": "Salat med rømmedressing",
+              "price": "35 kr"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

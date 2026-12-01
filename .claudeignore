@@ -1,0 +1,44 @@
+# Junk only. Do not hide product context.
+# Do NOT ignore .env / .env.local — Ultra may read keys locally.
+# Never commit those files or paste secrets into git, chat, or GitHub.
+# Do NOT ignore docs/, app/, lib/, server.js, packages/, scripts/, or daily-logs.
+
+node_modules/
+build/
+dist/
+web/
+coverage/
+.builds/
+*.log
+server.log
+
+tmp/
+tmp-*
+.tmp-*
+
+package-lock.json
+**/package-lock.json
+
+# Hosted media copies, not source
+public/media/**/*.mp4
+public/media/**/*.webm
+public/media/**/*.mov
+public/media/**/*.m4v
+public/media/**/*.mp3
+public/media/**/*.wav
+public/media/**/*.m4a
+public/media/**/*.ogg
+public/media/**/*.flac
+public/myphoner-audio/*
+
+*.exe
+*.zip
+*.pdf
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.gif
+*.map
+
+.git/

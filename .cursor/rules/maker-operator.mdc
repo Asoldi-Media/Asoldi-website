@@ -1,0 +1,24 @@
+---
+description: Local Maker operator path for preview edits and imports
+alwaysApply: true
+---
+
+# Maker operator
+
+- Maker is `http://127.0.0.1:3000`, never `localhost`. Quote query strings in PowerShell.
+- POST JSON from a temp file (`--data-binary @tmp-….json`). Do not put JSON in a PowerShell double-quoted `-d` string.
+- A sales-preview id **is** the sales client id. Resolve with `GET /api/runs?salesClientId=`. Do not grep `.generated-runs`.
+- Sales-preview HTML is Maker `POST /api/runs/<runId>/publish-sales-preview` with `x-asoldi-local: 1`. It is not a GitHub deploy.
+- Targeted edit: `/rediger`. Leftover copy sweep: `/start-rediger` then `/rediger-tekstoptimalisering`.
+- Do not `docker restart` Maker unless the user asked. Compiling is not down.
+- Do not read `.cursor-tasks.md` for an import, kundenettside, or rediger chat.
+
+## Ensure Maker (before /import-template, /kundenettside, /start-rediger, /rediger, /rediger-tekstoptimalisering)
+
+Do this first. Do not start the job on a dead stack.
+
+1. `curl.exe -s -m 20 http://127.0.0.1:3000/api/health`. HTTP 200 with `ok` → continue.
+2. Slow / compiling (hang, then 200, or Next still compiling) → wait up to 3 minutes and retry health. Compiling is not down.
+3. Connection refused or HTTP 000: from the website-maker repo run `docker start website-maker-app-1`. No `--build`, no `docker restart`, no `docker compose up --build`. Wait 20s, ping health again (first compile can take 1–2 min).
+4. If that container name is missing: `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d` (still no `--build`). Wait for health 200, up to 90s.
+5. Docker CLI 500 / `dockerDesktopLinuxEngine` / named-pipe error: Docker Desktop is not running. Tell the user to open Docker Desktop. Stop. Do not loop.
