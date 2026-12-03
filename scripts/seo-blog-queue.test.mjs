@@ -86,7 +86,37 @@ test('one post per Oslo week, and the rolling week is a different rule', () => {
   assert.equal(queue.blogCadenceAllows(made, sundayNight, 1), false);
   assert.equal(queue.blogCadenceAllows(made, nextMonday, 1), true);
   assert.equal(queue.blogCadenceAllows([], monday, 0), false);
-  assert.equal(queue.blogCadenceAllows(made, monday + DAY, 3), true);
+  const gap = queue.minBlogGapMs(3);
+  assert.equal(gap, 2 * DAY, '3/week waits two days; 56h is not a daily tick and would drop under 3/week');
+  assert.equal(queue.minBlogGapMs(1), 7 * DAY);
+  assert.equal(queue.blogCadenceAllows(made, monday + gap - 1, 3), false);
+  assert.equal(queue.blogCadenceAllows(made, monday + gap, 3), true);
+  const failed = [{ createdAt: new Date(monday).toISOString(), status: 'failed', keyword: 'kafé' }];
+  const expired = [{ createdAt: new Date(monday).toISOString(), status: 'expired', keyword: 'kafé' }];
+  assert.equal(queue.blogCadenceAllows(failed, monday + 60 * 60 * 1000, 1), true);
+  assert.equal(queue.blogCadenceAllows(expired, monday + 60 * 60 * 1000, 1), true);
+  assert.equal(queue.keywordBlock('kafé', failed, monday + DAY), '');
+  assert.equal(queue.keywordBlock('kafé', expired, monday + DAY), '');
+});
+
+test('a pending-client post expires after 60 days', () => {
+  const now = Date.parse('2026-06-01T10:00:00.000Z');
+  const freshAt = new Date(now - 59 * DAY).toISOString();
+  const oldAt = new Date(now - 60 * DAY).toISOString();
+  let fresh = queue.newQueuedPost({ id: 'fresh', siteKey: 'site-a', keyword: 'kafé', at: freshAt });
+  fresh = queue.withBlogStatus(fresh, 'drafting', { at: freshAt });
+  fresh = queue.withBlogStatus(fresh, 'pending-asoldi', { at: freshAt });
+  fresh = queue.withBlogStatus(fresh, 'ready-client', { at: freshAt });
+  fresh = queue.withBlogStatus(fresh, 'delivered', { at: freshAt });
+  fresh = queue.withBlogStatus(fresh, 'pending-client', { at: freshAt });
+  let old = queue.newQueuedPost({ id: 'old', siteKey: 'site-a', keyword: 'lunsj', at: oldAt });
+  for (const status of ['drafting', 'pending-asoldi', 'ready-client', 'delivered', 'pending-client']) {
+    old = queue.withBlogStatus(old, status, { at: oldAt });
+  }
+  const items = queue.expirePendingClient([fresh, old], now);
+  assert.equal(items[0].status, 'pending-client');
+  assert.equal(items[1].status, 'expired');
+  assert.equal(items[1].statuses.at(-1).reason, 'pending-client-60d');
 });
 
 test('the store keeps a status history that a later write tried to replace', async () => {

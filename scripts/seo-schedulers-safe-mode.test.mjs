@@ -50,7 +50,7 @@ writeFileSync(join(dataDir, 'client-portal-profiles.json'), JSON.stringify([
 
 const safeMode = await import('../lib/safe-mode.js');
 const { createSeoOpsStore } = await import('../lib/seo-ops/store.js');
-const { createSeoSchedulerRegistry, seoScheduler, dfsFixtureName } = await import('../lib/seo-ops/schedulers.js');
+const { createSeoSchedulerRegistry, seoScheduler, dfsFixtureName, schedulerAllowSites } = await import('../lib/seo-ops/schedulers.js');
 const { runDueMapsRankingJobs } = await import('../lib/maps-ranking-scheduler.js');
 
 const store = createSeoOpsStore();
@@ -134,6 +134,11 @@ test('per-scheduler lists and caps override the shared ones', () => {
   assert.deepEqual(registry.get('rank-tracker.maps').allowSites, ['site-b']);
   assert.equal(registry.get('rank-tracker.maps').spendCapUsd, 0.5);
   assert.deepEqual(registry.get('report').allowSites, ['site-a']);
+  assert.deepEqual(schedulerAllowSites('blog-scheduler', { safeMode: { allowSites: ['site-a'] } }), []);
+  assert.deepEqual(schedulerAllowSites('report', { safeMode: { allowSites: ['site-a'] } }), ['site-a']);
+  assert.deepEqual(schedulerAllowSites('blog-scheduler', {
+    safeMode: { allowSites: ['site-a'], schedulers: { 'blog-scheduler': { allowSites: ['site-b'] } } },
+  }), ['site-b']);
   assert.equal(registry.planFor('rank-tracker.maps', 'site-a').run, false);
   assert.equal(registry.planFor('rank-tracker.maps', 'site-b').replay, true);
   assert.equal(registry.planFor('no-such-loop', 'site-b').run, false);

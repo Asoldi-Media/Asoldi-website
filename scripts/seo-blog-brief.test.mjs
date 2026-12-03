@@ -65,6 +65,10 @@ test('a regulated flag or a regulated industry carries asoldi+client and the cla
   const record = buildBlogBriefV2(input({ clientRecord: { compliance: { regulated: true } } }));
   assert.equal(record.approval, 'asoldi+client');
   assert.equal(buildBlogBriefV2(input({ industry: 'Bakeri' })).approval, 'auto');
+  const fromSales = buildBlogBriefV2(input({
+    salesClient: { businessName: 'Eksempel Tannklinikk', industry: 'Tannlegeklinikk' },
+  }));
+  assert.equal(fromSales.approval, 'asoldi+client');
 });
 
 test('GET /api/hub/local-blog-brief still returns the version 1 brief alone', () => {
