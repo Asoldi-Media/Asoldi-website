@@ -131,8 +131,12 @@ test('a cancellation mid-period keeps every service; the notices go once each; t
 });
 
 test('nothing is deleted for 90 days after the stop: the retention check holds until the record date', () => {
-  const after = fresh('cs-mid');
-  const serviceEnds = Date.parse(after.delivery.events.serviceEndsAt);
+  const stored = fresh('cs-mid');
+  const serviceEnds = Date.parse(stored.delivery.events.serviceEndsAt);
+  // The contract end falls back to the card's last write (wall clock); pin it to the service end so the
+  // day counts below do not move with the real clock.
+  const endIso = new Date(serviceEnds).toISOString();
+  const after = { ...stored, updatedAt: endIso, delivery: { ...stored.delivery, stageAt: endIso } };
   const settings = settingsStore.getAutomationSettings();
   // afterContractMonths is 1 in these settings, so the plain rule would expire the data 30 days after the end.
   assert.equal(personalData.clientRetentionExpired({ ...after, delivery: { ...after.delivery, events: { ...after.delivery.events, cancellationStops: undefined } } }, { settings, now: new Date(serviceEnds + 40 * DAY) }), true, 'control: without the record the data would be due');
