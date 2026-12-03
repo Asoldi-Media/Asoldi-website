@@ -71,8 +71,12 @@ function seed(id, extra = {}) {
   return sales.getSalesClientById(id);
 }
 
+// The outbox purges days older than 30 days from `now`; list at a fixed date after the test dates so the
+// fixtures (November 2026) never age out with the real clock.
+const OUTBOX_LIST_NOW = new Date('2026-11-21T00:00:00.000Z');
+
 function shadowRecords(id) {
-  return listOutbox(DATA_DIR, { limit: 500 }).items.filter((item) => item.channel === emails.SHADOW_CHANNEL && item.to.includes(`${id}@example.com`));
+  return listOutbox(DATA_DIR, { limit: 500, now: OUTBOX_LIST_NOW }).items.filter((item) => item.channel === emails.SHADOW_CHANNEL && item.to.includes(`${id}@example.com`));
 }
 
 function tickInChild(id, now, mode = 'auto') {
