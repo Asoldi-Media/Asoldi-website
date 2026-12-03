@@ -27,7 +27,8 @@
 // CMS fleet monitor and wake ping, and site rekey switches.
 // 8: settings keys for the change request and iteration (project document, processing, Cursor prompt) switches.
 // 9: settings keys for the developer board view, developer report, client purge and legal clause switches.
-export const VOCAB_VERSION = 9;
+// 10: settings keys for the automatic blog queue switch.
+export const VOCAB_VERSION = 10;
 
 function freezeList(list) {
   return Object.freeze(list.map((item) => (item && typeof item === 'object' ? Object.freeze({ ...item }) : item)));
@@ -626,6 +627,10 @@ export const SETTINGS_KEYS = Object.freeze({
   purgeJobsMode: 'purgeJobs.mode',
   purgeJobsPaused: 'purgeJobs.paused',
   // --- end dev reports and purge
+  // --- blog queue
+  seoBlogQueue: 'seo.blogQueue.enabled',
+  seoBlogQueueMode: 'seo.blogQueue.mode',
+  // --- end blog queue
 });
 
 export const EMAIL_SETTINGS_FIELDS = Object.freeze(['enabled', 'mode', 'paused']);

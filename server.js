@@ -575,6 +575,7 @@ import {
 } from './lib/client-google-auth.js';
 import { mountClientAnalyticsRoutes } from './lib/client-analytics-http.js';
 import { startMapsRankingLoop } from './lib/maps-ranking-scheduler.js';
+import { startBlogQueueLoop } from './lib/seo-ops/blog-scheduler.js';
 import {
   analyticsAccessFor,
   buildAnalyticsDashboard,
@@ -22443,6 +22444,7 @@ function startBackgroundJobs() {
     salesGeocodeWarmup: () => startSalesGeocodeWarmupLoop(),
     lanPreviewAutoPublish: () => startLanPreviewAutoPublishLoop(),
     mapsRanking: () => startMapsRankingLoop(),
+    blogQueue: () => startBlogQueueLoop(),
     salesRecordingBackfill: () => runStartupSalesRecordingBackfill().catch((error) => {
       console.error('[sales] startup recording backfill crashed:', sanitizeText(error?.message) || error);
     }),

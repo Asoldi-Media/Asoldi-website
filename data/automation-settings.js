@@ -217,10 +217,14 @@ export function defaultAutomationSettings() {
     // paused): the producer returns immediately and does not read its state file. On: a delivery tick
     // may queue seo.refresh and seo.maintenance. mode is not a third gate for those jobs.
     // --- end keyword jobs
+    // blogQueue: the automatic post queue (lib/seo-ops/blog-scheduler.js). Off, or a paused switch:
+    // a tick reads no site and writes nothing. Shadow decides and writes nothing. Auto writes for
+    // sites on the blog-scheduler allow list. A paused switch ({reason}) counts as off.
     seo: {
       jobGating: { enabled: false, mode: 'shadow', paused: null },
       dfsLedger: { enabled: false, paused: null },
       recordPull: { enabled: false, paused: null },
+      blogQueue: { enabled: false, mode: 'shadow', paused: null },
     },
     // delivery loop: the 60 s delivery tick and the Maker job queue. Off by default; 'shadow'
     // records what the tick would do, 'auto' acts for pilot clients only (lib/spine-mode.js).
@@ -442,6 +446,7 @@ const ENUMS = {
   'migrations.deliveryBackfill': [...BACKFILL_MODES],
   // seo
   'seo.jobGating.mode': ['shadow', 'auto'],
+  'seo.blogQueue.mode': ['shadow', 'auto'],
   // delivery loop
   'delivery.loop.mode': ['shadow', 'auto'],
   // gate: 'auto' is not offered yet; the gate runs in shadow only.
@@ -539,6 +544,7 @@ const BOOLEANS = new Set([
   'seo.jobGating.enabled',
   'seo.dfsLedger.enabled',
   'seo.recordPull.enabled',
+  'seo.blogQueue.enabled',
   // delivery loop
   'delivery.loop.enabled',
   // gate
@@ -767,7 +773,7 @@ export function validateAutomationSettings(patch, { current = null, by = '', now
     else node.paused = paused;
   }
   // seo
-  for (const name of ['jobGating', 'dfsLedger', 'recordPull']) {
+  for (const name of ['jobGating', 'dfsLedger', 'recordPull', 'blogQueue']) {
     const node = value.seo?.[name];
     if (!isPlainObject(node)) continue;
     const paused = normalizePaused(node.paused, { by, now });

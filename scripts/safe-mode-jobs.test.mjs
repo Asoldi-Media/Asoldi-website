@@ -40,7 +40,7 @@ test('safe mode default: only the outbox loops and local backfills start', () =>
 test('Fireflies ingest, live-join, inbox, Myphoner, geocode, LAN autopublish, maps ranking are off by default', () => {
   safeMode.installSafeMode({ env: { HUB_SAFE_MODE: '1' }, dataDir, log: null, egress: false });
   const plan = backgroundJobPlan();
-  for (const name of ['firefliesIngest', 'firefliesLiveJoin', 'inboxBot', 'myphonerWebhookReconcile', 'myphonerRecordingRetry', 'salesGeocodeWarmup', 'lanPreviewAutoPublish', 'mapsRanking', 'salesRecordingBackfill', 'salesLinkBackfill', 'ssuWinsBackfill', 'ownerMeetHostBackfill', 'cmsWakePing']) {
+  for (const name of ['firefliesIngest', 'firefliesLiveJoin', 'inboxBot', 'myphonerWebhookReconcile', 'myphonerRecordingRetry', 'salesGeocodeWarmup', 'lanPreviewAutoPublish', 'mapsRanking', 'blogQueue', 'salesRecordingBackfill', 'salesLinkBackfill', 'ssuWinsBackfill', 'ownerMeetHostBackfill', 'cmsWakePing']) {
     assert.equal(plan[name], 'off', name);
   }
 });
@@ -75,11 +75,11 @@ test('server.js starts every background job through runBackgroundJobs, each one 
   assert.match(body, /runBackgroundJobs\(\{/);
   const names = [...body.matchAll(/^ {4}([A-Za-z]+): /gm)].map((m) => m[1]);
   assert.deepEqual(names.slice().sort(), Object.keys(BACKGROUND_JOBS).sort(), 'jobMap keys == BACKGROUND_JOBS keys');
-  for (const loop of ['startSalesReminderLoop', 'startWorkshopDeskEmailLoop', 'startFirefliesLiveJoinLoop', 'startInboxBotLoop', 'startFirefliesTranscriptIngestLoop', 'startOfferLetterFillLoop', 'startMyphonerWebhookReconcileLoop', 'startMyphonerRecordingRetryLoop', 'startSalesGeocodeWarmupLoop', 'startLanPreviewAutoPublishLoop', 'startMapsRankingLoop']) {
+  for (const loop of ['startSalesReminderLoop', 'startWorkshopDeskEmailLoop', 'startFirefliesLiveJoinLoop', 'startInboxBotLoop', 'startFirefliesTranscriptIngestLoop', 'startOfferLetterFillLoop', 'startMyphonerWebhookReconcileLoop', 'startMyphonerRecordingRetryLoop', 'startSalesGeocodeWarmupLoop', 'startLanPreviewAutoPublishLoop', 'startMapsRankingLoop', 'startBlogQueueLoop']) {
     assert.ok(body.includes(`${loop}()`), `${loop} is wired through the plan`);
   }
   const outside = source.slice(0, start) + source.slice(start + body.length);
-  assert.doesNotMatch(outside, /^\s*start(SalesReminder|WorkshopDeskEmail|FirefliesLiveJoin|InboxBot|FirefliesTranscriptIngest|OfferLetterFill|MyphonerWebhookReconcile|MyphonerRecordingRetry|SalesGeocodeWarmup|LanPreviewAutoPublish|MapsRanking)Loop\(\);/m, 'no loop is started outside the plan');
+  assert.doesNotMatch(outside, /^\s*start(SalesReminder|WorkshopDeskEmail|FirefliesLiveJoin|InboxBot|FirefliesTranscriptIngest|OfferLetterFill|MyphonerWebhookReconcile|MyphonerRecordingRetry|SalesGeocodeWarmup|LanPreviewAutoPublish|MapsRanking|BlogQueue)Loop\(\);/m, 'no loop is started outside the plan');
 });
 
 test('server.js: safe mode boots first, health reports it, ingest and prod logins are guarded', () => {
