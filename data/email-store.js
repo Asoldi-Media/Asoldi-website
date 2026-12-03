@@ -552,6 +552,7 @@ export function defaultEmailSettings() {
       perSiteSignupMax: 10,
       signupPoolMax: 40,
       perSiteMin: 10,
+      // Campaign sends one site may make in one Oslo day. A missing stored value uses this same number.
       perSiteCampaignMax: 100,
       borrowAfterHour: 16,
       perRecipientMarketingPerDay: 2,

@@ -97,7 +97,7 @@ While the platform is off they answer `404 {"code":"disabled"}` like every other
 | `GET /api/hub/email/owner-recipients` | | `[{email, status}]` |
 | `PUT /api/hub/email/owner-recipients` | `{emails:[≤3], actor:{username, rank:"owner"}}` | the new list `[{email, status}]`; owner-rank only, new addresses pending until confirmed (`docs/email-owner-notify.md`) |
 | `POST /api/hub/email/owner-notify` | `{kind, subject, text, html?, dedupeKey}` | `{ok}`: a notice to the confirmed owners (`docs/email-owner-notify.md`) |
-| `POST /api/hub/email/campaigns`, `…/campaigns/:id/recipients`, `…/start`, `…/cancel`, `GET …/campaigns/:id` | | `501 {"code":"not_available"}` until that part of the platform is built |
+| `POST /api/hub/email/campaigns`, `…/campaigns/:id/recipients`, `…/start`, `…/cancel`, `GET …/campaigns/:id` | | `501 {"code":"not_available"}`. Sending a campaign goes through `POST /api/hub/email/send` |
 
 `POST /api/hub/email/brevo-webhook/:token` is the one `/api/hub/email/` route that takes another
 credential: the hub's Brevo webhook token, in the path and in the `x-asoldi-webhook` header. Any
