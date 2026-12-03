@@ -3,7 +3,8 @@
 // rotation and the regulated brief are decided here. Every business is made up.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,7 +14,8 @@ process.env.APP_DATA_DIR = dataDir;
 process.env.DATA_DIR = dataDir;
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
-const { createSeoOpsStore, MAX_SITE_FILE_BYTES } = await import('../lib/seo-ops/store.js');
+const { applySiteRetention, createSeoOpsStore, MAX_SITE_FILE_BYTES, RETENTION } = await import('../lib/seo-ops/store.js');
+const blogQueue = await import('../lib/seo-ops/blog-queue.js');
 const { runBlogQueueTick, blogQueueSwitchMode } = await import('../lib/seo-ops/blog-scheduler.js');
 const { minBlogGapMs } = await import('../lib/seo-ops/blog-queue.js');
 const { BLOG_CLAIMS_POLICY } = await import('../lib/seo-ops/blog-brief.js');
@@ -180,7 +182,7 @@ test('1 per Oslo week, 3 per rolling 7 days with at most one per tick, and 0 giv
   await tick({ site: weekly, now: new Date(monday).toISOString() });
   await tick({ site: weekly, now: new Date(sunday).toISOString() });
   assert.equal(queueOf('site-week').length, 1);
-  await tick({ site: weekly, now: new Date(nextMonday).toISOString() });
+  await tick({ site: weekly, now: new Date(monday + minBlogGapMs(1)).toISOString() });
   const weekPosts = queueOf('site-week');
   assert.equal(weekPosts.length, 2);
   assert.equal(weekPosts[0].keyword, 'kafé');
@@ -378,7 +380,10 @@ test('no topics skips the generator, raises one developer task, and a candidate 
   await store.updateClient('client-topics', (doc) => {
     doc.planSummary = {
       town: 'Bergen',
-      candidates: [{ phrase: 'kafé i bergen', role: 'local' }, { phrase: 'hva koster kaffe', role: 'question' }],
+      candidates: [
+        { phrase: 'kafé i bergen', role: 'home', volume: 40 },
+        { phrase: 'hva koster kaffe', role: 'faq', intent: 'informational' },
+      ],
       pageMap: [{ primary: 'lunsjmeny', indexable: true }],
     };
   });
@@ -622,6 +627,298 @@ test('client erasure removes blog post text and the sign-off name', async () => 
     const copy = JSON.parse(readFileSync(join(dataDir, 'backups', name), 'utf8'));
     assert.equal(copy.blogQueue.length, 0, name);
   }
+});
+
+test('maker roles: faq is a question and a phrase that names the town is local', async () => {
+  await tick({
+    site: site('site-faq', { keywords: undefined }),
+    now: '2026-05-04T10:00:00.000Z',
+    clientForSite: () => ({ id: 'client-faq', businessName: 'Eksempel Bakeri' }),
+    clientRecordForSite: () => ({
+      agreedKeywords: [],
+      planSummary: { town: 'Stavanger', candidates: [{ phrase: 'hvordan bake surdeig', role: 'faq' }] },
+    }),
+    generate: () => ({ ok: true, title: 'Surdeig', html: '<p>Deig.</p>' }),
+  });
+  assert.equal(queueOf('site-faq')[0].keyword, 'hvordan bake surdeig');
+});
+
+test('a blocked keyword and a brand phrase never become the topic', async () => {
+  const record = {
+    agreedKeywords: [{ phrase: 'billig bakst stavanger', status: 'blocked' }],
+    planSummary: {
+      town: 'Stavanger',
+      brand: ['Eksempel Bakeri meny'],
+      candidates: [{ phrase: 'billig bakst stavanger', role: 'faq' }],
+      pageMap: [{ primary: 'Eksempel Bakeri meny', indexable: true }, { primary: 'surdeig stavanger', indexable: true }],
+    },
+  };
+  await tick({
+    site: site('site-blocked', { keywords: undefined, name: 'Eksempel Bakeri' }),
+    now: '2026-05-04T10:00:00.000Z',
+    clientForSite: () => ({ id: 'client-blocked', businessName: 'Eksempel Bakeri' }),
+    clientRecordForSite: () => record,
+    generate: () => ({ ok: true, title: 'Surdeig', html: '<p>Deig.</p>' }),
+  });
+  assert.equal(queueOf('site-blocked')[0].keyword, 'surdeig stavanger');
+});
+
+test('a failing generator is not called again inside 24 hours, and the failure takes the weekly slot', async () => {
+  const one = site('site-backoff', { postsPerWeek: 1, keywords: ['kafé', 'lunsj'] });
+  const start = Date.parse('2026-05-04T08:00:00.000Z');
+  let calls = 0;
+  const generate = () => { calls += 1; return { ok: false }; };
+  await tick({ site: one, now: new Date(start).toISOString(), generate });
+  await tick({ site: one, now: new Date(start + 60 * 60 * 1000).toISOString(), generate });
+  await tick({ site: one, now: new Date(start + 25 * 60 * 60 * 1000).toISOString(), generate });
+  assert.equal(calls, 1);
+  assert.equal(queueOf('site-backoff').filter((item) => item.status === 'failed').length, 1);
+});
+
+test('failed rows do not evict a published post, so its keyword stays on cooldown', () => {
+  const now = new Date('2026-06-01T10:00:00.000Z');
+  const failed = Array.from({ length: 12 }, (_, i) => ({
+    id: `fail-${i}`, status: 'failed', keyword: `tema ${i}`, html: '<p>feil</p>',
+    createdAt: new Date(Date.parse('2026-05-25T10:00:00.000Z') + i * 60 * 60 * 1000).toISOString(),
+  }));
+  const doc = {
+    blogQueue: [
+      { id: 'old', status: 'published', keyword: 'gammel', createdAt: '2024-01-01T00:00:00.000Z', html: '<p>gammel</p>', slug: 'gammel', contentHash: 'old' },
+      { id: 'pub', status: 'published', keyword: 'kafé', createdAt: '2026-05-20T10:00:00.000Z', html: '<p>Kaffe.</p>', slug: 'kafe', contentHash: 'abc123' },
+      ...failed,
+    ],
+  };
+  applySiteRetention(doc, now);
+  const kept = doc.blogQueue;
+  assert.equal(kept.filter((item) => item.status === 'failed').length, RETENTION.blogFailed);
+  assert.equal(kept.some((item) => item.id === 'old'), false);
+  const pub = kept.find((item) => item.id === 'pub');
+  assert.equal(pub.html, '');
+  assert.equal(pub.slug, 'kafe');
+  assert.equal(pub.contentHash, 'abc123');
+  assert.equal(blogQueue.pickBlogKeyword(['kafé', 'lunsj'], kept, now.getTime()), 'lunsj');
+});
+
+test('shadow does not write when a tier-1 site or a site with no client would only expire', async () => {
+  const created = Date.parse('2026-05-01T10:00:00.000Z');
+  for (const key of ['site-shadow-tier', 'site-shadow-none']) {
+    await store.updateSite(key, (doc) => {
+      doc.blogQueue.push({
+        id: key, siteKey: key, status: 'queued', keyword: 'kafé',
+        createdAt: new Date(created).toISOString(),
+        statuses: [{ status: 'queued', at: new Date(created).toISOString() }],
+      });
+    });
+  }
+  const beforeTier = readFileSync(store.sitePath('site-shadow-tier'), 'utf8');
+  const beforeNone = readFileSync(store.sitePath('site-shadow-none'), 'utf8');
+  const tier = await runBlogQueueTick({
+    store, settings: settingsFor('shadow'), seoSettings: allow(['site-shadow-tier']),
+    sites: [site('site-shadow-tier', { websitePlan: 'tier-1-standard' })],
+    clientForSite: () => null, now: new Date(created + 20 * DAY).toISOString(),
+  });
+  const none = await runBlogQueueTick({
+    store, settings: settingsFor('shadow'), seoSettings: allow(['site-shadow-none']),
+    sites: [site('site-shadow-none')], clients: [], now: new Date(created + 20 * DAY).toISOString(),
+  });
+  assert.equal(tier.wrote, false);
+  assert.equal(tier.results[0].wouldWrite, true);
+  assert.equal(readFileSync(store.sitePath('site-shadow-tier'), 'utf8'), beforeTier);
+  assert.equal(none.wrote, false);
+  assert.equal(none.results[0].wouldWrite, true);
+  assert.equal(readFileSync(store.sitePath('site-shadow-none'), 'utf8'), beforeNone);
+});
+
+test('three delivered posts block the queue, and one unacked for 14 days is blanked', async () => {
+  const key = 'site-delivered';
+  const at = '2026-05-04T10:00:00.000Z';
+  await store.updateSite(key, (doc) => {
+    for (let i = 0; i < 3; i += 1) {
+      doc.blogQueue.push({
+        id: `del-${i}`, siteKey: key, status: 'delivered', keyword: `tema ${i}`,
+        title: `Innlegg ${i}`, html: '<p>Venter.</p>', createdAt: at, updatedAt: at,
+        statuses: [{ status: 'delivered', at }],
+      });
+    }
+  });
+  let generated = 0;
+  const blocked = await tick({
+    site: site(key, { postsPerWeek: 3, keywords: ['kafé', 'lunsj', 'brød', 'kake'] }),
+    now: '2026-05-05T10:00:00.000Z',
+    generate() { generated += 1; return { ok: true, title: 'T', html: '<p>x</p>' }; },
+  });
+  assert.equal(generated, 0);
+  assert.equal(blocked.results[0].reason, 'waiting-on-approval');
+  const old = '2026-04-01T10:00:00.000Z';
+  await store.updateSite('site-ack', (doc) => {
+    doc.blogQueue.push({
+      id: 'late', siteKey: 'site-ack', status: 'delivered', keyword: 'kafé',
+      title: 'Sen', html: '<p>Sen tekst</p>', slug: 'sen', contentHash: 'bead',
+      createdAt: old, updatedAt: old, statuses: [{ status: 'delivered', at: old }],
+    });
+  });
+  await tick({ site: site('site-ack', { postsPerWeek: 0 }), now: '2026-04-20T10:00:00.000Z' });
+  const late = queueOf('site-ack')[0];
+  assert.equal(late.status, 'ack-failed');
+  assert.equal(late.html, '');
+  assert.equal(late.slug, 'sen');
+  assert.equal(late.contentHash, 'bead');
+});
+
+test('a paused client gets no new post', async () => {
+  const settings = settingsFor('auto');
+  settings.pilotClientIds = ['client-paused'];
+  const client = {
+    id: 'client-paused', businessName: 'Eksempel Bakeri', progression: { contractSigned: true },
+    sitePlan: {
+      version: 1, status: 'active', tierId: 'tier-2-seo', services: servicesForTier('tier-2-seo'),
+      pages: 5, billing: 'month', source: 'portal-accept', offerId: 'offer-paused', alternativeIndex: 0,
+      signedAt: '2026-01-01T00:00:00.000Z', history: [],
+    },
+    delivery: { events: { pausedAt: '2026-04-20T00:00:00.000Z', pauseReason: 'payment' } },
+  };
+  let generated = 0;
+  await tick({
+    site: site('site-paused'), now: '2026-05-04T10:00:00.000Z', settings,
+    clientForSite: () => client,
+    generate() { generated += 1; return { ok: true, title: 'Nei', html: '<p>x</p>' }; },
+  });
+  assert.equal(generated, 0);
+  assert.equal(queueOf('site-paused').length, 0);
+});
+
+test('postsPerWeek 0 with no topics does not raise a developer task', async () => {
+  const result = await tick({
+    site: site('site-zero-topics', { keywords: undefined, postsPerWeek: 0 }),
+    now: '2026-05-04T10:00:00.000Z',
+    clientForSite: () => ({ id: 'client-zero' }),
+    clientRecordForSite: () => ({ agreedKeywords: [] }),
+  });
+  assert.equal(result.results[0].developerTask, undefined);
+  assert.equal(result.wrote, false);
+});
+
+test('an unreadable client record skips the site and makes no post', async () => {
+  const errors = [];
+  const errorLog = console.error;
+  console.error = (...args) => { errors.push(args.join(' ')); };
+  try {
+    await store.updateClient('client-corrupt', (doc) => { doc.compliance = { regulated: true }; });
+    writeFileSync(store.clientPath('client-corrupt'), '{"compliance": {"regulated": true', 'utf8');
+    const result = await tick({
+      site: site('site-corrupt', { keywords: undefined }),
+      now: '2026-05-04T10:00:00.000Z',
+      clientForSite: () => ({ id: 'client-corrupt', businessName: 'Eksempel Bakeri' }),
+      generate: () => ({ ok: true, title: 'Nei', html: '<p>x</p>' }),
+    });
+    assert.equal(result.results[0].code, 'corrupt');
+    assert.equal(result.wrote, false);
+  } finally {
+    console.error = errorLog;
+  }
+  assert.match(errors.join('\n'), /site-corrupt corrupt/);
+  assert.equal(queueOf('site-corrupt').length, 0);
+});
+
+test('cadence wins over postsPerWeek, and a draft keeps slug, hash, rel and external hosts', async () => {
+  await tick({
+    site: site('site-cadence', { cadence: 1, postsPerWeek: 3 }),
+    now: '2026-05-04T10:00:00.000Z',
+    generate: () => ({ ok: true, title: 'Første', html: '<p>En.</p>' }),
+  });
+  await tick({
+    site: site('site-cadence', { cadence: 1, postsPerWeek: 3 }),
+    now: '2026-05-07T10:00:00.000Z',
+    generate: () => ({ ok: true, title: 'Andre', html: '<p>To.</p>' }),
+  });
+  assert.equal(queueOf('site-cadence').length, 1);
+
+  const html = '<p>Brød.</p><a href="https://cdn.example.invalid/bilde">bilde</a><a href="/lokal">her</a>';
+  await tick({
+    site: site('site-shape'),
+    now: '2026-05-04T10:00:00.000Z',
+    generate: () => ({ ok: true, title: 'Gode råd', html, excerpt: 'Kort', slug: 'gode-rad', contentHash: 'sha256-abc', rel: 'network' }),
+  });
+  const kept = queueOf('site-shape')[0];
+  assert.equal(kept.slug, 'gode-rad');
+  assert.equal(kept.contentHash, 'sha256-abc');
+  assert.equal(kept.rel, 'network');
+  assert.deepEqual(kept.allowedExternalDomains, ['cdn.example.invalid']);
+
+  const plain = '<p>Bare tekst.</p>';
+  await tick({
+    site: site('site-hash', { keywords: ['lunsj', 'brød', 'kake'] }),
+    now: '2026-05-04T10:00:00.000Z',
+    generate: () => ({ ok: true, title: 'Lunsj', html: plain, slug: 'lunsj-rett' }),
+  });
+  const hashed = queueOf('site-hash')[0];
+  assert.equal(hashed.contentHash, createHash('sha256').update(plain, 'utf8').digest('hex'));
+  await store.updateSite('site-hash', (doc) => {
+    const item = doc.blogQueue[0];
+    item.status = 'published';
+    item.statuses.push({ status: 'published', at: '2026-05-05T10:00:00.000Z' });
+  });
+  const blanked = queueOf('site-hash')[0];
+  assert.equal(blanked.html, '');
+  assert.equal(blanked.slug, hashed.slug);
+  assert.equal(blanked.contentHash, hashed.contentHash);
+});
+
+test('the generator receives an AbortSignal and a timeout aborts it', async () => {
+  let signal;
+  await tick({
+    site: site('site-abort'),
+    now: '2026-05-04T10:00:00.000Z',
+    generateTimeoutMs: 30,
+    generate(_brief, _topic, ctx) {
+      signal = ctx.signal;
+      return new Promise(() => {});
+    },
+  });
+  assert.equal(signal?.aborted, true);
+  assert.equal(queueOf('site-abort')[0].statuses.at(-1).reason, 'timeout');
+});
+
+test('a tick that changes nothing reports wrote false', async () => {
+  const one = site('site-nowrite', { postsPerWeek: 1, keywords: ['kafé'] });
+  await tick({ site: one, now: '2026-05-04T10:00:00.000Z', generate: () => ({ ok: true, title: 'T', html: '<p>x</p>' }) });
+  const again = await tick({ site: one, now: '2026-05-04T11:00:00.000Z', generate: () => ({ ok: true, title: 'T', html: '<p>x</p>' }) });
+  assert.equal(again.wrote, false);
+  assert.equal(again.results[0].wrote, false);
+});
+
+test('erasure clears backups when the live queue is already empty, and a dry run lists them', async () => {
+  const personal = await import('../lib/personal-data.js');
+  await personal.loadStoreModules();
+  const key = 'site-erase-backup';
+  const at = '2026-05-04T10:00:00.000Z';
+  await store.updateSite(key, (doc) => { doc.blogQueue = []; });
+  const backupDir = join(dataDir, 'backups');
+  mkdirSync(backupDir, { recursive: true });
+  const backupName = `seo-ops__sites__${key}.json.2026-05-04T10-00-00-000Z.json`;
+  writeFileSync(join(backupDir, backupName), `${JSON.stringify({
+    siteKey: key,
+    blogQueue: [{
+      id: 'secret', status: 'ready', title: 'Hemmelig backup', html: '<p>Hemmelig backuptekst</p>',
+      keyword: 'kafé', createdAt: at, updatedAt: at, statuses: [{ status: 'ready', at }],
+    }],
+  })}\n`);
+  const ctx = {
+    clientId: 'client-erase-backup',
+    client: { id: 'client-erase-backup', hubSite: { siteKey: key } },
+    site: { site_key: key },
+    dataDir,
+    dryRun: true,
+  };
+  const plan = await personal.getStore('seo-blog-posts').erase('client-erase-backup', ctx);
+  assert.equal(plan.action, 'delete');
+  assert.ok(plan.files.some((file) => file.includes('backups/')), plan.files.join(','));
+  const still = readdirSync(join(dataDir, 'backups')).filter((name) => name.startsWith(`seo-ops__sites__${key}.json`));
+  assert.ok(still.some((name) => readFileSync(join(dataDir, 'backups', name), 'utf8').includes('Hemmelig backuptekst')));
+  const erased = await personal.getStore('seo-blog-posts').erase('client-erase-backup', { ...ctx, dryRun: false });
+  assert.equal(erased.action, 'delete');
+  const leaks = still.filter((name) => readFileSync(join(dataDir, 'backups', name), 'utf8').includes('Hemmelig backuptekst'));
+  assert.deepEqual(leaks, []);
 });
 
 test.after(() => {

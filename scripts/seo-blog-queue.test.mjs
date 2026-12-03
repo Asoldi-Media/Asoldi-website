@@ -29,6 +29,12 @@ test('statuses follow the allowed edges, and a sign-off is the only way out of p
   item = queue.signOffBlogPost(item, { at: '2026-03-03T09:00:00.000Z', by: 'Ada' });
   assert.equal(item.status, 'ready-client');
   assert.equal(item.statuses.at(-1).reason, 'sign-off:Ada');
+  const signed = queue.signOffBlogPost(
+    queue.withBlogStatus(queue.withBlogStatus(queued({ id: 'signed' }), 'drafting', { at: T0 }), 'pending-asoldi', { at: T0 }),
+    { at: '2026-03-03T09:00:00.000Z', name: 'Ada Kontroll', role: 'redaktør' },
+  );
+  assert.deepEqual(signed.signOff, { name: 'Ada Kontroll', role: 'redaktør', at: '2026-03-03T09:00:00.000Z' });
+  assert.equal(signed.statuses.at(-1).reason, 'sign-off:Ada Kontroll');
   item = queue.withBlogStatus(item, 'delivered', { at: '2026-03-04T09:00:00.000Z' });
   const published = queue.withBlogStatus(item, 'published', { at: '2026-03-04T10:00:00.000Z' });
   const waiting = queue.withBlogStatus(item, 'pending-client', { at: '2026-03-04T10:00:00.000Z' });
@@ -84,19 +90,40 @@ test('one post per Oslo week, and the rolling week is a different rule', () => {
   assert.notEqual(queue.osloWeekKey(sundayNight), queue.osloWeekKey(nextMonday));
   const made = [{ createdAt: new Date(monday).toISOString() }];
   assert.equal(queue.blogCadenceAllows(made, sundayNight, 1), false);
-  assert.equal(queue.blogCadenceAllows(made, nextMonday, 1), true);
+  assert.equal(queue.blogCadenceAllows(made, nextMonday, 1), false, 'a new Oslo week inside the 167h gap is still too soon');
+  const weekGap = queue.minBlogGapMs(1);
+  assert.equal(queue.blogCadenceAllows(made, monday + weekGap, 1), true);
   assert.equal(queue.blogCadenceAllows([], monday, 0), false);
   const gap = queue.minBlogGapMs(3);
-  assert.equal(gap, 2 * DAY, '3/week waits two days; 56h is not a daily tick and would drop under 3/week');
-  assert.equal(queue.minBlogGapMs(1), 7 * DAY);
+  assert.equal(gap, 2 * DAY, '3/week waits two days; 55h is not a daily tick and would drop under 3/week');
+  assert.equal(weekGap, 7 * DAY - 60 * 60 * 1000, '1/week is 168 hours minus 1 hour');
   assert.equal(queue.blogCadenceAllows(made, monday + gap - 1, 3), false);
   assert.equal(queue.blogCadenceAllows(made, monday + gap, 3), true);
   const failed = [{ createdAt: new Date(monday).toISOString(), status: 'failed', keyword: 'kafé' }];
   const expired = [{ createdAt: new Date(monday).toISOString(), status: 'expired', keyword: 'kafé' }];
-  assert.equal(queue.blogCadenceAllows(failed, monday + 60 * 60 * 1000, 1), true);
+  assert.equal(queue.blogCadenceAllows(failed, monday + 60 * 60 * 1000, 1), false, 'a failed draft blocks the next one for 24 hours');
+  assert.equal(queue.blogCadenceAllows(failed, monday + 25 * 60 * 60 * 1000, 1), false, 'after the backoff the failure still takes the weekly slot');
+  assert.equal(queue.blogCadenceAllows(failed, monday + 8 * DAY, 1), true);
   assert.equal(queue.blogCadenceAllows(expired, monday + 60 * 60 * 1000, 1), true);
   assert.equal(queue.keywordBlock('kafé', failed, monday + DAY), '');
   assert.equal(queue.keywordBlock('kafé', expired, monday + DAY), '');
+});
+
+test('a delivered post that is not acknowledged in 14 days becomes ack-failed and loses its html', () => {
+  const now = Date.parse('2026-06-01T10:00:00.000Z');
+  const oldAt = new Date(now - 14 * DAY).toISOString();
+  const freshAt = new Date(now - 13 * DAY).toISOString();
+  const aged = queue.withBlogStatus(queue.withBlogStatus(queued({ id: 'aged', at: oldAt }), 'drafting', { at: oldAt }), 'ready', { at: oldAt });
+  const delivered = { ...queue.withBlogStatus(aged, 'delivered', { at: oldAt }), html: '<p>Lang</p>', slug: 'lang', contentHash: 'abc123' };
+  const fresh = queue.withBlogStatus(queued({ id: 'fresh', at: freshAt }), 'drafting', { at: freshAt });
+  const kept = { ...queue.withBlogStatus(queue.withBlogStatus(fresh, 'ready', { at: freshAt }), 'delivered', { at: freshAt }), html: '<p>Ny</p>', slug: 'ny', contentHash: 'def456' };
+  const items = queue.expireUnacked([delivered, kept], now);
+  assert.equal(items[0].status, 'ack-failed');
+  assert.equal(items[0].html, '');
+  assert.equal(items[0].slug, 'lang');
+  assert.equal(items[0].contentHash, 'abc123');
+  assert.equal(items[1].status, 'delivered');
+  assert.equal(items[1].html, '<p>Ny</p>');
 });
 
 test('a pending-client post expires after 60 days', () => {
