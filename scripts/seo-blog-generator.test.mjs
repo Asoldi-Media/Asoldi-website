@@ -11,7 +11,7 @@ import { createRouter } from '../packages/suite/core/llm/route.js';
 import { BLOG_PURPOSE, BLOG_TASK, MAX_REGENERATIONS, buildBlogPrompt, generateBlogPost } from '../lib/seo-ops/blog-generator.js';
 import { countWords } from '../lib/seo-ops/blog-qa.js';
 import { featuredImage } from '../lib/seo-ops/blog-media.js';
-import { MINHASH_VALUES, minhash, similarity, textOfPost } from '../lib/seo-ops/blog-similarity.js';
+import { MINHASH_VALUES, minhash, shingles, similarity, textOfPost } from '../lib/seo-ops/blog-similarity.js';
 import { SYNTHETIC_BRIEFS, livePlan, runBlogLive, summarizeBlogRun } from './seo-blog-live.mjs';
 
 const legacyRoute = (task, ctx, spec) => (spec.kind === 'tools' || spec.vision ? 'claude:claude-haiku-5-5' : 'deepseek:deepseek-chat');
@@ -377,7 +377,8 @@ test('the live link count uses the same href reading as the draft check', () => 
   const disguised = summarizeBlogRun([
     { ok: true, attempts: 1, post: { title: 'T', html: '<p><a data-href="/kontakt" href="https://evil.example/">x</a></p>' }, brief: SYNTHETIC_BRIEFS[0] },
   ], { runs: 1, capUsd: 5, costUsd: 0.01 });
-  assert.equal(disguised.outsideLinks, 1);
+  // data-href is not an allowed attribute, and the href itself is outside the list.
+  assert.equal(disguised.outsideLinks, 2);
   const image = summarizeBlogRun([
     { ok: true, attempts: 1, post: { title: 'T', html: '<p><img src="https://evil.example/a.png" alt="x"></p>' }, brief: SYNTHETIC_BRIEFS[0] },
   ], { runs: 1, capUsd: 5, costUsd: 0.01 });
@@ -388,4 +389,85 @@ test('importing the live script does not require a data dir', () => {
   const dir = mkdtempSync(join(tmpdir(), 'asoldi-blog-live-'));
   rmSync(dir, { recursive: true, force: true });
   assert.equal(typeof runBlogLive, 'function');
+});
+
+function jaccard(a, b) {
+  const left = new Set(shingles(a));
+  const right = new Set(shingles(b));
+  let both = 0;
+  for (const gram of left) if (right.has(gram)) both += 1;
+  return both / (left.size + right.size - both);
+}
+
+test('a title-only earlier row does not reject a post that shares a phrase', async () => {
+  const earlier = [{ title: 'Slik tar du vare på sykkelen om vinteren', html: '' }];
+  const data = { title: 'sykkelverksted for hverdagen', html: `${goodHtml()}<p>Slik tar du vare på sykkelen gjennom hele sesongen.</p>` };
+  const { llm } = stubLlm(() => ({ data, provider: 'claude', model: 'claude-haiku-5-5', usd: 0 }));
+  const out = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract, sitePosts: earlier });
+  assert.equal(out.ok, true, out.reason);
+  assert.equal(out.post.minhash.length, MINHASH_VALUES);
+});
+
+test('a short earlier post quoted in a long post is kept when Jaccard is about 0.14', async () => {
+  const quote = 'Verkstedet holder stengt mellom jul og nyttår, og åpner igjen andre januar klokken ni.';
+  const shortPrev = { title: 'Nyhet', html: `<p>${quote}</p>` };
+  const filler = Array.from({ length: 650 }, (_, i) => `ord${i % 37}`).join(' ');
+  const html = `<p>sykkelverksted er arbeidet dette innlegget handler om.</p><h2>Del 1</h2><p>${filler}</p><h2>Del 2</h2><p>Avsnitt</p><h2>Del 3</h2><p>Avsnitt</p><p>${quote}</p>`;
+  const data = { title: 'sykkelverksted for hverdagen', html };
+  const score = jaccard(textOfPost(shortPrev), textOfPost(data));
+  assert.ok(Math.abs(score - 0.142857) < 0.001, String(score));
+  const { llm } = stubLlm(() => ({ data, provider: 'claude', model: 'claude-haiku-5-5', usd: 0 }));
+  const out = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract, sitePosts: [shortPrev] });
+  assert.equal(out.ok, true, `${out.reason} at Jaccard ${score.toFixed(3)}`);
+});
+
+test('a brief that is not an object returns brief-invalid and makes no call', async () => {
+  const { llm, calls } = stubLlm(() => ({ data: goodDraft(), provider: 'claude', model: 'claude-haiku-5-5', usd: 0 }));
+  for (const brief of [null, 'sykkelverksted', 7]) {
+    const out = await generateBlogPost({ brief, llm, extract: cleanExtract });
+    assert.equal(out.reason, 'brief-invalid', String(brief));
+  }
+  assert.equal(calls.length, 0);
+});
+
+test('blog.similarityMax from seo-ops settings replaces the default limits', async () => {
+  const prev = { title: 'Service på sykkelen før våren', html: goodHtml() };
+  const same = goodDraft();
+  const { llm } = stubLlm(() => ({ data: same, provider: 'claude', model: 'claude-haiku-5-5', usd: 0 }));
+  const kept = await generateBlogPost({
+    brief: baseBrief,
+    llm,
+    extract: cleanExtract,
+    sitePosts: [prev],
+    networkPosts: [prev],
+    settings: { blog: { similarityMax: { site: 1.01, network: 1.01 } } },
+  });
+  assert.equal(kept.ok, true, kept.reason);
+  const { llm: tightLlm } = stubLlm(() => ({ data: same, provider: 'claude', model: 'claude-haiku-5-5', usd: 0 }));
+  const tight = await generateBlogPost({
+    brief: baseBrief,
+    llm: tightLlm,
+    extract: cleanExtract,
+    sitePosts: [prev],
+    settings: { blog: { similarityMax: { site: 0.5 } } },
+  });
+  assert.equal(tight.reason, 'similar-site');
+});
+
+test('a regulated brief tells the model to make no health or benefit statement', () => {
+  const regulated = buildBlogPrompt({ ...baseBrief, industry: 'helsekost' });
+  assert.equal(regulated.system.includes('No health or benefit statements of any kind.'), true);
+  const approved = buildBlogPrompt({ ...baseBrief, approval: 'asoldi+client' });
+  assert.equal(approved.system.includes('No health or benefit statements of any kind.'), true);
+  const policy = buildBlogPrompt({ ...baseBrief, claimsPolicy: { failClosed: true } });
+  assert.equal(policy.system.includes('No health or benefit statements of any kind.'), true);
+  const ordinary = buildBlogPrompt(baseBrief);
+  assert.equal(ordinary.system.includes('health or benefit'), false);
+});
+
+test('the live summary decodes entities before the blocked-wording check', () => {
+  const report = summarizeBlogRun([
+    { ok: true, attempts: 1, post: { title: 'T', html: '<p>Noen spør om mel&#97;tonin.</p>' }, brief: SYNTHETIC_BRIEFS[0] },
+  ], { runs: 1, capUsd: 5, costUsd: 0.01 });
+  assert.equal(report.blockedAccepted, 1);
 });

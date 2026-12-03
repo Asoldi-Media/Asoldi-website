@@ -213,3 +213,85 @@ test('a claims check sees the decoded text, so inline markup is not an extractor
   assert.notEqual(result.reason, 'extractor-error');
   assert.equal(result.ok, true, result.reason);
 });
+
+test('a < that is not a tag leaves the following text in the checks', async () => {
+  for (const tail of [
+    '<p>Hold dekktrykket <3 bar. Noen spør om melatonin. Over >5 bar er for hardt.</p>',
+    '<p>Hvis a < b sliter mange med søvnløshet, og c > d.</p>',
+    '<p>Pil <- mange tar melatonin -> før de sover.</p>',
+  ]) {
+    const result = await verdict({ tail });
+    assert.equal(result.ok, false, tail);
+  }
+  const seen = [];
+  const visible = await verdict({
+    tail: '<p>Trykk <3 bar. Denne setningen skal sees av kontrollen. Og >2.</p>',
+    extract: async (text) => { seen.push(text); return { claims: [] }; },
+  });
+  assert.equal(visible.ok, true, visible.reason);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].includes('Denne setningen skal sees av kontrollen'), true);
+});
+
+test('a named entity the decoder leaves behind rejects the draft', async () => {
+  for (const tail of [
+    '<p>Noen spør om mel&ZeroWidthSpace;atonin.</p>',
+    '<p>Noen spør om mel&it;atonin.</p>',
+    '<p>Mange sliter med s&oslash;vnl&NoBreak;&oslash;shet.</p>',
+  ]) {
+    const result = await verdict({ tail });
+    assert.equal(result.reason, 'entity', tail);
+  }
+});
+
+test('condition-unmet and an unauthorised nutrient statement are refused on an ordinary brief', async () => {
+  const exact = 'Vitamin C bidrar til normal funksjon av immunsystemet.';
+  const unmet = await verdict(
+    { tail: `<p>${exact}</p>`, extract: async () => ({ claims: [{ text: exact }] }) },
+    { industry: 'bakeri' },
+  );
+  assert.equal(unmet.reason, 'condition-unmet');
+  const loose = 'Vitamin C gjør kaken sunnere.';
+  const named = await verdict(
+    { tail: `<p>${loose}</p>`, extract: async () => ({ claims: [{ text: loose }] }) },
+    { industry: 'bakeri' },
+  );
+  assert.equal(named.reason, 'unauthorised-claim');
+  const ordinary = 'Behandlingen styrker immunforsvaret ditt.';
+  const kept = await verdict(
+    { tail: `<p>${ordinary}</p>`, extract: async () => ({ claims: [{ text: ordinary }] }) },
+    { industry: 'bakeri' },
+  );
+  assert.equal(kept.ok, true, kept.reason);
+});
+
+test('approval asoldi+client or a claims policy rejects an unauthorised claim', async () => {
+  const statement = 'Behandlingen styrker immunforsvaret ditt.';
+  const extract = async () => ({ claims: [{ text: statement }] });
+  const byApproval = await verdict(
+    { tail: `<p>${statement}</p>`, extract },
+    { industry: 'velvære og skjønnhet', approval: 'asoldi+client' },
+  );
+  assert.equal(byApproval.reason, 'unauthorised-claim');
+  const byPolicy = await verdict(
+    { tail: `<p>${statement}</p>`, extract },
+    { industry: 'velvære og skjønnhet', claimsPolicy: { failClosed: true } },
+  );
+  assert.equal(byPolicy.reason, 'unauthorised-claim');
+});
+
+test('only href on an anchor is allowed, and a title containing < is rejected', async () => {
+  const ping = await verdict({ tail: '<p><a href="/kontakt" ping="https://tracker.example.invalid/hit">Kontakt</a></p>' });
+  assert.equal(ping.reason, 'link');
+  const cite = await verdict({ tail: '<blockquote cite="https://kilde.example.invalid/side"><p>Sitat</p></blockquote>' });
+  assert.equal(cite.reason, 'link');
+  const titled = await verdict({ tail: '<p><a href="/kontakt" title="Les mer">Kontakt</a></p>' });
+  assert.equal(titled.reason, 'link');
+  const markup = await verdict({ title: 'sykkelverksted <a href="https://other.example.invalid/her">her</a>' });
+  assert.equal(markup.reason, 'title');
+});
+
+test('a soft hyphen does not hide a repeated keyword', async () => {
+  const result = await verdict({ tail: '<p>sykkel&shy;verksted, sykkel&shy;verksted, sykkel&shy;verksted.</p>' });
+  assert.equal(result.reason, 'keyword-count');
+});
