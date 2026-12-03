@@ -224,6 +224,8 @@ export function defaultAutomationSettings() {
       // linkNetwork: partner links between client sites. Off: the partner route answers 404 and
       // site-config has no linkNetwork field. Shadow: the assignment is stored and not served.
       // Auto: a site on the blog-scheduler allow-list is told to ask for its links.
+      // The suite vocabulary names these two paths in the release-wiring pass. Until then the hub
+      // keeps them here so the defaults stay valid without editing packages/suite.
       linkNetwork: { enabled: false, mode: 'shadow', paused: null },
     },
     // delivery loop: the 60 s delivery tick and the Maker job queue. Off by default; 'shadow'
@@ -418,6 +420,12 @@ function leafPaths(obj, prefix = '') {
 
 const LEAF_OBJECT_PATHS = [/^releases$/, /\.paused$/, /^inbox\.autoActions$/, /^inbox\.autoReply$/];
 const REPLACE_OBJECT_PATHS = [/^releases$/, /\.paused$/];
+
+/** seo.linkNetwork leaves. Named in the suite vocabulary by the release-wiring pass, not before. */
+export const LINK_NETWORK_SETTING_PATHS = Object.freeze([
+  'seo.linkNetwork.enabled',
+  'seo.linkNetwork.mode',
+]);
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i;
 const DOMAIN_RE = /^(?=.{1,253}$)([a-z0-9-]+\.)+[a-z]{2,}$/i;

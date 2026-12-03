@@ -397,7 +397,7 @@ test('settings fill in the defaults; the safe-mode gate runs only allow-listed s
   const store = createSeoOpsStore();
   const settings = store.readSettings();
   assert.deepEqual(settings.safeMode, { allowSites: [], spendCapUsd: 1, live: false });
-  assert.equal(settings.linkNetwork.enabled, false);
+  assert.equal(settings.linkNetwork, undefined);
   await store.updateGlobal('settings', (doc) => { doc.safeMode = { allowSites: ['canary'], live: false }; });
   const saved = store.readSettings();
   assert.deepEqual(saved.safeMode, { allowSites: ['canary'], spendCapUsd: 1, live: false }, 'defaults fill missing fields');

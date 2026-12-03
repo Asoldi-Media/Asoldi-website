@@ -4,9 +4,10 @@
 // Run: node --test scripts/seo-link-network.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { domainToASCII } from 'node:url';
 
 const dataDir = mkdtempSync(join(tmpdir(), 'asoldi-link-network-'));
 process.env.APP_DATA_DIR = dataDir;
@@ -252,7 +253,13 @@ test('site-config stays unchanged while the switch is off, and is true only for 
   const settings = defaultAutomationSettings();
   settings.seo.linkNetwork = { enabled: true, mode: 'auto', paused: null };
   const seoSettings = { safeMode: { schedulers: { 'blog-scheduler': { allowSites: [site.site_key] } } } };
-  const on = net.applyLinkNetworkSiteConfig(config, site, { settings, seoSettings, killed: false });
+  const client = {
+    id: 'c-bakeri',
+    businessName: 'Bakeri Nordvik AS',
+    industry: 'bakeri',
+    makerRun: { goLive: { target: 'production', liveVerifiedAt: '2026-01-01T00:00:00.000Z' } },
+  };
+  const on = net.applyLinkNetworkSiteConfig(config, site, { settings, seoSettings, killed: false, client });
   assert.equal(on.linkNetwork.enabled, true);
   const other = net.applyLinkNetworkSiteConfig(config, { ...site, site_key: 'someone-else' }, { settings, seoSettings, killed: false });
   assert.equal(other.linkNetwork.enabled, false);
@@ -260,4 +267,235 @@ test('site-config stays unchanged while the switch is off, and is true only for 
   assert.equal(killed.linkNetwork.enabled, false);
   const cancelled = net.applyLinkNetworkSiteConfig(config, { ...site, deliveryPhase: 'cancelled' }, { settings, seoSettings, killed: false });
   assert.equal(cancelled.linkNetwork.enabled, false);
+  let loads = 0;
+  const loadClient = () => {
+    loads += 1;
+    return client;
+  };
+  const unlisted = net.applyLinkNetworkSiteConfig(config, { ...site, site_key: 'someone-else' }, { settings, seoSettings, killed: false, loadClient });
+  assert.equal(unlisted.linkNetwork.enabled, false);
+  assert.equal(loads, 0, 'a site that is not allow-listed must not load sales data');
+  loads = 0;
+  net.applyLinkNetworkSiteConfig(config, site, { settings, seoSettings, killed: false, loadClient });
+  assert.equal(loads, 1);
+});
+
+const liveGo = { goLive: { target: 'production', liveVerifiedAt: '2026-01-01T00:00:00.000Z' } };
+
+function siteRow(key, phase = 'client') {
+  return { site_key: key, name: key, domain: `${key}.example`, websitePlan: 'tier-2-seo', deliveryPhase: phase };
+}
+
+test('only a live production client is a member', () => {
+  const client = { id: 'c-live', businessName: 'Fjell Bakeri AS', industry: 'bakeri', makerRun: liveGo };
+  assert.equal(net.isMemberEligible(net.memberFromSite(siteRow('live-1'), client)), true);
+  assert.equal(net.isMemberEligible(net.memberFromSite(siteRow('live-1', 'development'), client)), false);
+  assert.equal(net.isMemberEligible(net.memberFromSite(siteRow('live-1', 'archived'), client)), false);
+  const { makerRun, ...unverified } = client;
+  assert.equal(makerRun.goLive.target, 'production');
+  assert.equal(net.isMemberEligible(net.memberFromSite(siteRow('live-1'), unverified)), false);
+  const testTarget = { ...client, makerRun: { goLive: { target: 'test', liveVerifiedAt: liveGo.goLive.liveVerifiedAt } } };
+  assert.equal(net.isMemberEligible(net.memberFromSite(siteRow('live-1'), testTarget)), false);
+});
+
+test('the town comes from the plan summary, never the street address', () => {
+  const street = net.memberFromSite(siteRow('gate'), {
+    id: 'c-gate', businessName: 'Gate AS', industry: 'bakeri', businessAddress: 'Storgata 1', makerRun: liveGo,
+  });
+  assert.equal(street.town, '');
+  const osloA = net.memberFromSite(siteRow('frisor-a'), {
+    id: 'c-fa', businessName: 'Klipp A AS', industry: 'Frisør', businessAddress: 'Storgata 1, 0150 Oslo', makerRun: liveGo,
+  });
+  const osloB = net.memberFromSite(siteRow('frisor-b'), {
+    id: 'c-fb', businessName: 'Klipp B AS', industry: 'Frisør', businessAddress: 'Kirkegata 5, 0151 Oslo, Norge', makerRun: liveGo,
+  });
+  assert.equal(osloA.town, '');
+  assert.equal(osloB.town, '');
+  assert.equal(net.pairAllowed(osloA, osloB), false);
+  const named = net.memberFromSite(siteRow('named'), {
+    id: 'c-named', businessName: 'Navn AS', industry: 'bakeri', businessAddress: 'Storgata 1', planSummary: { town: 'Nordvik' }, makerRun: liveGo,
+  });
+  assert.equal(named.town, 'Nordvik');
+});
+
+test('a site with no town pairs only across a known different region and industry', () => {
+  const base = { town: '', businessName: 'Uten Sted AS', salesClientId: 'c-x', hasLinkNetwork: true };
+  const a = member({ ...base, siteKey: 'nt-a', industry: 'bakeri', region: 'Fylke A', domain: 'nta.example' });
+  const otherIndustry = member({ ...base, siteKey: 'nt-b', industry: 'rorlegger', region: 'Fylke B', domain: 'ntb.example', salesClientId: 'c-y' });
+  const sameIndustry = member({ ...base, siteKey: 'nt-c', industry: 'bakeri', region: 'Fylke B', domain: 'ntc.example', salesClientId: 'c-z' });
+  const sameRegion = member({ ...base, siteKey: 'nt-d', industry: 'elektriker', region: 'Fylke A', domain: 'ntd.example', salesClientId: 'c-w' });
+  assert.equal(net.pairAllowed(a, otherIndustry), true);
+  assert.equal(net.pairAllowed(a, sameIndustry), false);
+  assert.equal(net.pairAllowed(a, sameRegion), false);
+});
+
+test('the same owner or the same organisation number is not a pair', () => {
+  const a = member({ siteKey: 'own-a', salesClientId: 'c-same', businessName: 'Eier Bakeri AS', industry: 'bakeri', town: 'Nordvik', domain: 'eierbakeri.example', orgNumber: '999888777' });
+  const b = member({ siteKey: 'own-b', salesClientId: 'c-same', businessName: 'Eier Kafe AS', industry: 'kafe', town: 'Nordvik', domain: 'eierkafe.example' });
+  const c = member({ siteKey: 'own-c', salesClientId: 'c-other', businessName: 'Annen AS', industry: 'maler', town: 'Nordvik', domain: 'annenorg.example', orgNumber: '999 888 777' });
+  assert.equal(net.pairAllowed(a, b), false);
+  assert.equal(net.pairAllowed(a, c), false);
+  assert.equal(net.rebuildAssignment([a, b], null, { now: atWeek(0) }).edges.length, 0);
+});
+
+test('www and punycode are one host, and an æøå domain stays a member', () => {
+  const apex = member({ siteKey: 'apex', salesClientId: 'c-apex', businessName: 'Fjord Bakeri AS', industry: 'bakeri', town: 'Nordvik', domain: 'fjordbakeri.example' });
+  const www = member({ siteKey: 'www', salesClientId: 'c-www', businessName: 'Fjord Kafe AS', industry: 'kafe', town: 'Nordvik', domain: 'www.fjordbakeri.example' });
+  assert.equal(net.rebuildAssignment([apex, www], null, { now: atWeek(0) }).edges.length, 0);
+  const idn = 'frisør-nordvik.example';
+  const idnMember = member({ siteKey: 'idn', businessName: 'Frisør Nordvik AS', industry: 'frisør', town: 'Nordvik', domain: idn });
+  assert.equal(net.isMemberEligible(idnMember), true);
+  const other = member({ siteKey: 'idn-b', businessName: 'Nordvik Elektro AS', industry: 'elektriker', town: 'Nordvik', domain: 'nordvikelektro.example' });
+  const page = net.pageLinksFor('idn-b', { members: [idnMember, other], graph: { edges: [{ from: 'idn-b', to: 'idn' }] }, now: atWeek(0) });
+  assert.deepEqual(page.links.map((link) => link.href), [`https://${domainToASCII(idn)}/`]);
+  const unicode = member({ siteKey: 'uni', businessName: 'Bær AS', industry: 'bakeri', town: 'Nordvik', domain: 'bær.example' });
+  const puny = member({ siteKey: 'puny', businessName: 'Bær Kafe AS', industry: 'kafe', town: 'Nordvik', domain: domainToASCII('bær.example') });
+  const third = member({ siteKey: 'third', businessName: 'Annen AS', industry: 'maler', town: 'Nordvik', domain: 'annenhost.example' });
+  const sameHost = net.rebuildAssignment([unicode, puny, third], null, { now: atWeek(0) });
+  assert.equal(sameHost.edges.some((edge) => (edge.from === 'uni' && edge.to === 'puny') || (edge.from === 'puny' && edge.to === 'uni')), false);
+});
+
+test('a rekeyed site does not reverse the link inside 90 days', () => {
+  const a = member({ siteKey: 'aaa', salesClientId: 'c-a', businessName: 'Bakeri A AS', industry: 'bakeri', town: 'Nordvik', domain: 'bakeria.example' });
+  const b = member({ siteKey: 'bbb', salesClientId: 'c-b', businessName: 'Ror B AS', industry: 'rorlegger', town: 'Nordvik', domain: 'rorb.example' });
+  const week0 = net.rebuildAssignment([a, b], null, { now: atWeek(0) });
+  assert.ok(week0.edges.some((edge) => edge.from === 'aaa' && edge.to === 'bbb'));
+  assert.equal(week0.edges[0].fromClientId, 'c-a');
+  assert.equal(week0.edges[0].toClientId, 'c-b');
+  const week1 = net.rebuildAssignment([a, { ...b, siteKey: 'bbb-new' }], week0, { now: atWeek(1) });
+  assert.equal(week1.edges.some((edge) => edge.from === 'bbb-new' && edge.to === 'aaa'), false);
+  const removed = week1.history.find((row) => row.to === 'bbb' || row.from === 'bbb');
+  assert.equal(removed.fromClientId, 'c-a');
+  assert.equal(removed.toClientId, 'c-b');
+});
+
+test('the same town name in two known regions is not a pair', () => {
+  const a = member({ siteKey: 'nes-a', businessName: 'Nes Bakeri AS', industry: 'bakeri', town: 'Nes', region: 'Fylke A', domain: 'nesbakeri.example' });
+  const b = member({ siteKey: 'nes-b', businessName: 'Nes Ror AS', industry: 'rorlegger', town: 'Nes', region: 'Fylke B', domain: 'nesror.example' });
+  assert.equal(net.pairAllowed(a, b), false);
+});
+
+test('members are ordered by code unit, so æ does not sort ahead of z', () => {
+  const rows = ['æ-site', 'z-site', 'a-site'].map((siteKey, index) => member({
+    siteKey,
+    salesClientId: `c-${index}`,
+    businessName: `${siteKey} AS`,
+    industry: ['bakeri', 'rorlegger', 'elektriker'][index],
+    town: 'Nordvik',
+    domain: `ord${index}.example`,
+  }));
+  const graph = net.rebuildAssignment(rows, null, { now: atWeek(0) });
+  assert.deepEqual(graph.members, ['a-site', 'z-site', 'æ-site']);
+});
+
+test('a probe that leaves the host is not OK, and the weekly rebuild drops that site', async () => {
+  const target = member({ siteKey: 'probe', salesClientId: 'c-probe', businessName: 'Probe AS', industry: 'bakeri', town: 'Nordvik', domain: 'probe.example' });
+  const offHost = await net.probeMemberTarget(target, {
+    fetchImpl: async () => ({ ok: true, url: 'https://other.example/', redirects: [{ to: 'https://other.example/' }] }),
+  });
+  assert.equal(offHost, false);
+  const sameHost = await net.probeMemberTarget(target, {
+    fetchImpl: async (_url, options) => {
+      assert.ok(options.timeoutMs <= 4000);
+      return { ok: true, url: 'https://www.probe.example/om', redirects: [{ to: 'https://www.probe.example/om' }] };
+    },
+  });
+  assert.equal(sameHost, true);
+  const settings = await import('../data/automation-settings.js');
+  const current = settings.getAutomationSettings();
+  settings.saveAutomationSettings({
+    ...current,
+    seo: { ...current.seo, linkNetwork: { enabled: true, mode: 'auto', paused: null } },
+  }, { by: 'test' });
+  settings.invalidateAutomationSettingsCache();
+  try {
+    const rows = [target, member({ siteKey: 'keep', salesClientId: 'c-keep', businessName: 'Keep AS', industry: 'rorlegger', town: 'Nordvik', domain: 'keep.example' })];
+    const ran = await net.runLinkNetworkTick({
+      now: atWeek(40),
+      members: rows,
+      probe: async (row) => row.siteKey !== 'probe',
+    });
+    assert.equal(ran.ran, true, ran.reason || '');
+    const graph = net.readNetwork();
+    assert.equal(graph.members.includes('probe'), false);
+    assert.equal(graph.members.includes('keep'), true);
+  } finally {
+    const again = settings.getAutomationSettings({ fresh: true });
+    settings.saveAutomationSettings({
+      ...again,
+      seo: { ...again.seo, linkNetwork: { enabled: false, mode: 'shadow', paused: null } },
+    }, { by: 'test' });
+    settings.invalidateAutomationSettingsCache();
+  }
+});
+
+test('a partner who leaves is replaced, and links that did not involve them stay', () => {
+  const a = member({ siteKey: 'ref-a', salesClientId: 'c-ra', businessName: 'A AS', industry: 'bakeri', town: 'Nordvik', domain: 'refa.example' });
+  const b = member({ siteKey: 'ref-b', salesClientId: 'c-rb', businessName: 'B AS', industry: 'rorlegger', town: 'Nordvik', domain: 'refb.example' });
+  const c = member({ siteKey: 'ref-c', salesClientId: 'c-rc', businessName: 'C AS', industry: 'elektriker', town: 'Nordvik', domain: 'refc.example' });
+  const d = member({ siteKey: 'ref-d', salesClientId: 'c-rd', businessName: 'D AS', industry: 'maler', town: 'Sorhavn', domain: 'refd.example' });
+  const previous = {
+    members: ['ref-a', 'ref-b', 'ref-c', 'ref-d'],
+    edges: [
+      { from: 'ref-a', to: 'ref-b', anchor: 'B AS', assignedAt: '2026-01-05T00:00:00.000Z', fromClientId: 'c-ra', toClientId: 'c-rb', fromHost: 'refa.example', toHost: 'refb.example' },
+      { from: 'ref-c', to: 'ref-d', anchor: 'D AS', assignedAt: '2026-01-05T00:00:00.000Z', fromClientId: 'c-rc', toClientId: 'c-rd', fromHost: 'refc.example', toHost: 'refd.example' },
+    ],
+    history: [],
+  };
+  const second = net.rebuildAssignment([a, { ...b, cancelled: true }, c, d], previous, { now: atWeek(1) });
+  assert.deepEqual(second.edges.filter((edge) => edge.from === 'ref-c').map((edge) => edge.to), ['ref-d']);
+  assert.deepEqual(second.edges.filter((edge) => edge.from === 'ref-d').map((edge) => edge.to), []);
+  assert.ok(second.edges.some((edge) => edge.from === 'ref-a' && edge.to !== 'ref-b'));
+  assert.equal(second.edges.some((edge) => edge.from === 'ref-b' || edge.to === 'ref-b'), false);
+});
+
+test('the kill switch records who turned it and when', async () => {
+  const store = net.createNetworkStore();
+  await net.setNetworkKilled(true, { store, by: 'ada', at: '2026-04-01T00:00:00.000Z' });
+  await net.setNetworkKilled(false, { store, by: 'bea', at: '2026-04-02T00:00:00.000Z' });
+  const graph = net.readNetwork(store);
+  assert.equal(graph.killed, false);
+  assert.deepEqual(graph.killLog, [
+    { killed: true, by: 'ada', at: '2026-04-01T00:00:00.000Z' },
+    { killed: false, by: 'bea', at: '2026-04-02T00:00:00.000Z' },
+  ]);
+});
+
+test('erase removes history by client id and uses the caller data directory', async () => {
+  const other = mkdtempSync(join(tmpdir(), 'asoldi-link-erase-'));
+  mkdirSync(join(other, 'seo-ops'), { recursive: true });
+  const file = join(other, 'seo-ops', 'link-network.json');
+  writeFileSync(file, JSON.stringify({
+    version: 1,
+    killed: false,
+    members: ['pd-other'],
+    edges: [{ from: 'pd-other', to: 'pd-gone', anchor: 'Gone AS', assignedAt: '2026-01-05T00:00:00.000Z', fromClientId: 'c-other', toClientId: 'c-gone' }],
+    history: [{ from: 'pd-gone', to: 'pd-other', assignedAt: '2026-01-05T00:00:00.000Z', removedAt: '2026-01-06T00:00:00.000Z' }],
+  }));
+  const personal = await import('../lib/personal-data.js');
+  const row = personal.getStore('link-network');
+  const plan = await row.erase('c-gone', { dryRun: true, site: null, client: null, dataDir: other });
+  assert.ok(plan.records >= 1);
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).edges.length, 1);
+  await row.erase('c-gone', { dryRun: false, site: null, client: null, dataDir: other });
+  const after = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal(after.edges.length, 0);
+  assert.equal(after.history.length, 0);
+  rmSync(other, { recursive: true, force: true });
+});
+
+test('the link-network switch is a hub constant until the suite vocabulary names it', async () => {
+  const vocab = await import('../packages/suite/core/delivery/vocab.js');
+  const values = Object.values(vocab.SETTINGS_KEYS);
+  assert.equal(values.includes('seo.linkNetwork.enabled'), false);
+  assert.equal(values.includes('seo.linkNetwork.mode'), false);
+  const settings = await import('../data/automation-settings.js');
+  assert.deepEqual([...settings.LINK_NETWORK_SETTING_PATHS], ['seo.linkNetwork.enabled', 'seo.linkNetwork.mode']);
+});
+
+test('the admin card lists each site\'s links and shows a fetch error once', () => {
+  const source = readFileSync(new URL('../app/pages/Admin/sections/LinkNetworkCard.tsx', import.meta.url), 'utf8');
+  assert.match(source, /linksBySite/);
+  assert.equal(source.split('text-red-400').length - 1, 1);
+  assert.equal(source.split('catch {').length - 1, 2);
 });
