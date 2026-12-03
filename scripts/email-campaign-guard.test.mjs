@@ -1,6 +1,7 @@
-// Campaign sends refuse a regulated substance or disease wording, an authorised claim worded
-// exactly is delivered, and every other kind is unchanged. The 3-day gap and the per-site
-// campaign cap still apply to a campaign that the claims check lets through.
+// Campaign sends refuse a regulated substance or, when the site asks for it, disease wording.
+// An authorised claim worded exactly is delivered. Marketing kinds share that check and the
+// per-site campaign cap. Welcome and double-opt-in do not. The 3-day gap still applies to a
+// campaign that the claims check lets through.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync } from 'node:fs';
@@ -51,7 +52,7 @@ test.before(async () => {
   await auth.issuePending(SITE.id, { now: DAY0 });
   key = store.readEmailSiteKeys()[SITE.id].pending.key;
   await auth.confirmProvision(key, { now: DAY0 });
-  await store.patchEmailSite(SITE.id, { dpa: { acceptedAt: '2026-10-01T00:00:00.000Z', version: 'v1' } });
+  await store.patchEmailSite(SITE.id, { dpa: { acceptedAt: '2026-10-01T00:00:00.000Z', version: 'v1' }, regulatedClaims: true });
 });
 
 function paidSettings(extra = {}) {
@@ -183,40 +184,37 @@ test('a refused campaign does not take a quota slot, and a later clean send of t
   assert.equal(mem.peek().bySite[SITE.id].p3, 1);
 });
 
-test('other kinds keep the regulated words and the same mail shape', async () => {
+test('marketing kinds are claims-checked; welcome and double-opt-in are not', async () => {
   const settings = paidSettings();
   const quota = quotaFor(settings);
   const brevo = stubBrevo();
   const page = (word) => `<html><body><p>${word} i kveld</p><a href="https://nordlys.example.com/kasse">Til butikken</a> <a href="{{unsubscribeUrl}}">Meld deg av</a></body></html>`;
   const text = (word) => `${word} i kveld. Til butikken: https://nordlys.example.com/kasse Meld deg av: {{unsubscribeUrl}}`;
-  const normalize = (payload) => ({
-    subject: payload.subject,
-    html: payload.htmlContent.replace(/unsubscribe\?t=[A-Za-z0-9_-]+/g, 'unsubscribe?t=TOKEN'),
-    text: payload.textContent.replace(/unsubscribe\?t=[A-Za-z0-9_-]+/g, 'unsubscribe?t=TOKEN'),
-    sender: payload.sender,
-    tags: payload.tags,
-    headerKeys: Object.keys(payload.headers).sort(),
-    listPost: payload.headers['List-Unsubscribe-Post'],
-  });
-  for (const kind of ['welcome', 'cart-recovery', 'review-request', 'winback', 'back-in-stock']) {
-    const plain = await send(mail({ kind, subject: 'Butikken i kveld', html: page('Butikken'), text: text('Butikken') }), { settings, quota, brevo });
+  for (const kind of ['welcome', 'double-opt-in']) {
     const spicy = await send(mail({ kind, subject: 'Melatonin i kveld', html: page('Melatonin'), text: text('Melatonin og høyt blodtrykk') }), { settings, quota, brevo });
-    assert.equal(plain.result.status, 200, kind);
-    assert.equal(spicy.result.status, 200, `${kind} must not be claims-checked`);
-    const left = normalize(brevo.calls.at(-2));
-    const right = normalize(brevo.calls.at(-1));
-    assert.equal(right.subject, 'Melatonin i kveld');
-    assert.equal(right.subject.replaceAll('Melatonin', 'Butikken'), left.subject);
-    assert.equal(right.html.replaceAll('Melatonin', 'Butikken'), left.html);
-    assert.equal(right.text.replace('Melatonin og høyt blodtrykk', 'Butikken'), left.text);
-    assert.deepEqual(right.sender, left.sender);
-    assert.deepEqual(right.tags, left.tags);
-    assert.deepEqual(right.headerKeys, left.headerKeys);
-    assert.equal(right.listPost, left.listPost);
+    assert.equal(spicy.result.status, 200, `${kind}: ${JSON.stringify(spicy.result.body)}`);
+    assert.equal(brevo.calls.at(-1).subject, 'Melatonin i kveld');
   }
-  const blocked = await send(mail({ subject: 'Melatonin i kveld' }), { settings, quota, brevo: stubBrevo() });
-  assert.equal(blocked.result.status, 422);
-  assert.equal(blocked.brevo.calls.length, 0);
+  for (const kind of ['cart-recovery', 'review-request', 'winback', 'back-in-stock', 'campaign']) {
+    const before = brevo.calls.length;
+    const spicy = await send(mail({ kind, subject: 'Melatonin i kveld', html: page('Melatonin'), text: text('Melatonin') }), { settings, quota, brevo });
+    assert.equal(spicy.result.status, 422, kind);
+    assert.equal(spicy.result.body.code, 'regulated_claims', kind);
+    assert.equal(brevo.calls.length, before, `${kind} must not reach Brevo`);
+  }
+});
+
+test('marketing kinds share the per-site campaign cap; a welcome does not', async () => {
+  const settings = paidSettings({ quota: { perSiteCampaignMax: 1 } });
+  const quota = quotaFor(settings);
+  const win = await send(mail({ kind: 'winback' }), { settings, quota });
+  assert.equal(win.result.status, 200, JSON.stringify(win.result.body));
+  const campaign = await send(mail(), { settings, quota });
+  assert.deepEqual([campaign.result.status, campaign.result.body.code], [429, 'quota']);
+  const recovery = await send(mail({ kind: 'cart-recovery' }), { settings, quota });
+  assert.deepEqual([recovery.result.status, recovery.result.body.code], [429, 'quota']);
+  const welcome = await send(mail({ kind: 'welcome' }), { settings, quota });
+  assert.equal(welcome.result.status, 200, JSON.stringify(welcome.result.body));
 });
 
 test('lintEmailClaims reads the subject, the html and the text, and skips an exact authorised sentence', () => {

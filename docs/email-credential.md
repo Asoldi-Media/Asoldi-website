@@ -93,7 +93,7 @@ While the platform is off they answer `404 {"code":"disabled"}` like every other
 | `GET /api/hub/email/quota` | | the site's own quota view, `campaigns {allowed, reason}`, `paused`, `suspended`; nothing about other sites |
 | `GET /api/hub/email/suppressions` | `?since=<ISO>` | `{items:[{email, scope, source, at, updatedAt}], next}` |
 | `GET /api/hub/email/stats` | `?campaignId=` or `?kind=&from=&to=` or `?refs=a,b` | `{byRef, totals}` for the site's own messages |
-| `POST /api/hub/email/lint` | `{subject, html, text, kind}` | `{claims:[{kind, term, id}], claimsChecked:true, links:[…]}` when the text is clean; `422 {code:'regulated_claim', terms}` when a regulated claim is present (no links in that answer) |
+| `POST /api/hub/email/lint` | `{subject, html, text, kind}` | `{claims:[{kind, term, id}], claimsChecked:true, links:[…]}` when the text is clean; `422 {code:'regulated_claims', terms}` when a regulated claim is present (no links in that answer) |
 | `GET /api/hub/email/owner-recipients` | | `[{email, status}]` |
 | `PUT /api/hub/email/owner-recipients` | `{emails:[≤3], actor:{username, rank:"owner"}}` | the new list `[{email, status}]`; owner-rank only, new addresses pending until confirmed (`docs/email-owner-notify.md`) |
 | `POST /api/hub/email/owner-notify` | `{kind, subject, text, html?, dedupeKey}` | `{ok}`: a notice to the confirmed owners (`docs/email-owner-notify.md`) |

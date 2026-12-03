@@ -14,7 +14,7 @@ process.env.APP_DATA_DIR = dataDir;
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const store = await import('../data/email-store.js');
 const auth = await import('../lib/email-site-auth.js');
-const { checkCampaignClaims, visibleEmailText } = await import('../lib/email-claims.js');
+const { checkCampaignClaims, lintEmailClaims, visibleEmailText } = await import('../lib/email-claims.js');
 const { registerEmailSiteRoutes } = await import('../lib/routes/email-site-routes.js');
 
 const EXACT = 'Vitamin C contributes to the normal function of the immune system';
@@ -61,7 +61,7 @@ test('POST /api/hub/email/lint returns 422 for a hit and 200 when the text is cl
     const bad = await post(CHANGED);
     assert.equal(bad.status, 422);
     const badBody = await bad.json();
-    assert.equal(badBody.code, 'regulated_claim');
+    assert.equal(badBody.code, 'regulated_claims');
     assert.equal(Object.hasOwn(badBody, 'links'), false);
     assert.ok(badBody.terms.some((term) => term.term.toLowerCase() === 'cancer'));
     const ok = await post(EXACT);
@@ -105,4 +105,65 @@ test('entity-encoded and zero-width variants of a regulated term are still found
   const html = checkCampaignClaims(visibleEmailText({ html: '<p>h&oslash;yt blodtrykk</p>' }), site);
   assert.equal(html.ok, false);
   assert.equal(checkCampaignClaims('Hello &oslash; world', site).ok, true);
+});
+
+test('a word split by inline markup, a comment or a stray "<" is still one word', () => {
+  const site = { regulatedClaims: true };
+  const caught = [
+    'Prøv mela<b>to</b>nin i kveld',
+    'Prøv mela<span></span>tonin i kveld',
+    'Prøv mela<wbr>tonin i kveld',
+    'Prøv mela<!-- x -->tonin i kveld',
+    'Mot høyt blod<i>trykk</i>',
+    'Hjelper mot kre<u>ft</u>',
+    'Sov godt <3 Melatonin i kveld',
+    'Pris < 100 kr for melatonin',
+  ];
+  for (const html of caught) {
+    const result = lintEmailClaims({ html: `<p>${html}</p>` }, site);
+    assert.equal(result.ok, false, html);
+  }
+  assert.equal(lintEmailClaims({ html: '<img alt="Melatonin 5 mg">' }, site).ok, false);
+  assert.equal(lintEmailClaims({ html: '<a title="Melatonin" href="https://shop.example.com/x">x</a>' }, site).ok, false);
+});
+
+test('invisible named entities, an unknown name and U+034F do not split a word', () => {
+  const site = { regulatedClaims: true };
+  for (const html of [
+    'Prøv mela&ZeroWidthSpace;tonin i kveld',
+    'Prøv mela&NoBreak;tonin i kveld',
+    'Prøv mela&NegativeThinSpace;tonin i kveld',
+    'Prøv mela&InvisibleTimes;tonin i kveld',
+    'Prøv mela&ic;tonin i kveld',
+    'Prøv mela&NotARealEntityName;tonin i kveld',
+    'Prøv mela\u034Ftonin i kveld',
+  ]) {
+    assert.equal(lintEmailClaims({ html }, site).ok, false, html);
+  }
+});
+
+test('a Cyrillic or Greek look-alike letter does not hide the word', () => {
+  const site = { regulatedClaims: true };
+  assert.equal(lintEmailClaims({ text: 'Prøv mel\u0430tonin i kveld' }, site).ok, false);
+  assert.equal(lintEmailClaims({ text: 'Prøv mel\u03b1tonin i kveld' }, site).ok, false);
+});
+
+test('an ordinary shop is not refused for treat wording; a disease name and a substance still count', () => {
+  const shop = { regulatedClaims: false };
+  assert.equal(lintEmailClaims({ text: 'Weekend treats for your dog' }, shop).ok, true);
+  assert.equal(lintEmailClaims({ text: 'Vi behandler bestillingen din samme dag' }, shop).ok, true);
+  assert.equal(lintEmailClaims({ text: 'Nå med melatonin' }, shop).ok, false);
+  assert.equal(lintEmailClaims({ text: 'Mot høyt blodtrykk' }, shop).ok, false);
+  assert.equal(lintEmailClaims({ text: 'Mot høyt blodtrykk', kind: 'welcome' }, shop).ok, true);
+  assert.equal(lintEmailClaims({ text: 'Vi behandler bestillingen', kind: 'winback' }, { regulatedClaims: true }).ok, false);
+});
+
+test('a 200 KB body with no hit is checked in under 50 ms', () => {
+  const html = 'Ok. '.repeat(51_000);
+  lintEmailClaims({ subject: 'warm' }, { regulatedClaims: true });
+  const t0 = performance.now();
+  const result = lintEmailClaims({ subject: 'Hei', html, text: '' }, { regulatedClaims: true });
+  const ms = performance.now() - t0;
+  assert.equal(result.ok, true);
+  assert.ok(ms < 50, `took ${ms.toFixed(0)} ms`);
 });
