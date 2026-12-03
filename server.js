@@ -38,6 +38,7 @@ import { createHeartbeatLimits, heartbeatMarksSeen, registerSiteCredentialRoutes
 import { registerDeliveryRoutes } from './lib/routes/delivery-routes.js';
 import { registerCmsFeatureRoutes } from './lib/routes/cms-feature-routes.js';
 import { registerOptionalRoutes } from './lib/routes/optional-routes.js';
+import { applyLinkNetworkSiteConfig, startLinkNetworkLoop } from './lib/seo-ops/link-network.js';
 import { noteCmsEmailHeartbeat } from './lib/email-alerts.js';
 import { startEmailAccountSyncLoop } from './lib/email-account-sync.js';
 import { startEmailHealthLoop } from './lib/email-health.js';
@@ -13438,13 +13439,13 @@ app.get('/api/hub/site-config', (req, res) => {
     const config = hub.getSiteConfig(siteKey, false, { includeAdmin: credential === 'valid', withFeatures: cmsFeatures.siteConfigFeatures });
     if (!config) return res.status(404).json({ message: 'Site not found' });
     res.set('Cache-Control', 'no-store');
-    return res.json(withGoals(config, siteKey));
+    return res.json(withGoals(applyLinkNetworkSiteConfig(config, site), siteKey));
   }
   if (domain) {
     const config = hub.getSiteConfig(domain, true, { withFeatures: cmsFeatures.siteConfigFeatures });
     if (!config) return res.status(404).json({ message: 'Site not found' });
     const site = hub.getSiteByDomain(domain);
-    return res.json(withGoals(config, site?.site_key));
+    return res.json(withGoals(applyLinkNetworkSiteConfig(config, site), site?.site_key));
   }
   return res.status(400).json({ message: 'Provide site_key or domain' });
 });
@@ -22443,6 +22444,7 @@ function startBackgroundJobs() {
     salesGeocodeWarmup: () => startSalesGeocodeWarmupLoop(),
     lanPreviewAutoPublish: () => startLanPreviewAutoPublishLoop(),
     mapsRanking: () => startMapsRankingLoop(),
+    linkNetwork: () => startLinkNetworkLoop(),
     salesRecordingBackfill: () => runStartupSalesRecordingBackfill().catch((error) => {
       console.error('[sales] startup recording backfill crashed:', sanitizeText(error?.message) || error);
     }),

@@ -6,6 +6,7 @@ import { MakerHostsCard } from './MakerHostsCard';
 import { EmailCard } from './EmailCard';
 import { AiStatusCard } from './AiStatusCard';
 import { CmsRolloutCard } from './CmsRolloutCard';
+import { LinkNetworkCard } from './LinkNetworkCard';
 
 type EgressRule = { key: string; label: string; on: boolean; readOnly: boolean; hosts: string[] };
 type Intent = { at: string; kind: string; detail: string; layer?: string; host?: string };
@@ -169,6 +170,7 @@ export function SystemSafetySection() {
       <EmailCard />
       <AiStatusCard />
       <CmsRolloutCard />
+      <LinkNetworkCard />
 
       {snapshot.safeMode && (
         <div className="grid gap-4 md:grid-cols-3">

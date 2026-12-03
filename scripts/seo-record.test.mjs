@@ -318,6 +318,7 @@ test('each seo switch takes paused (null or {reason}), and a paused switch is of
     jobGating: { enabled: false, mode: 'shadow', paused: null },
     dfsLedger: { enabled: false, paused: null },
     recordPull: { enabled: false, paused: null },
+    linkNetwork: { enabled: false, mode: 'shadow', paused: null },
   });
   const current = settings.defaultAutomationSettings();
   current.releases['seo.jobGating'] = { passedAt: '2026-11-01T00:00:00.000Z', suite: 'gating-diff', evidence: 'scripts/seo-gating-diff.mjs', by: 'test' };

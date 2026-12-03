@@ -521,6 +521,8 @@ export const SETTINGS_KEYS = Object.freeze({
   seoJobGatingMode: 'seo.jobGating.mode',
   seoDfsLedger: 'seo.dfsLedger.enabled',
   seoRecordPull: 'seo.recordPull.enabled',
+  seoLinkNetwork: 'seo.linkNetwork.enabled',
+  seoLinkNetworkMode: 'seo.linkNetwork.mode',
   // delivery loop
   deliveryLoopEnabled: 'delivery.loop.enabled',
   deliveryLoopMode: 'delivery.loop.mode',

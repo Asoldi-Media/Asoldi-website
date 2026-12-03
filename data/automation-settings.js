@@ -221,6 +221,10 @@ export function defaultAutomationSettings() {
       jobGating: { enabled: false, mode: 'shadow', paused: null },
       dfsLedger: { enabled: false, paused: null },
       recordPull: { enabled: false, paused: null },
+      // linkNetwork: partner links between client sites. Off: the partner route answers 404 and
+      // site-config has no linkNetwork field. Shadow: the assignment is stored and not served.
+      // Auto: a site on the blog-scheduler allow-list is told to ask for its links.
+      linkNetwork: { enabled: false, mode: 'shadow', paused: null },
     },
     // delivery loop: the 60 s delivery tick and the Maker job queue. Off by default; 'shadow'
     // records what the tick would do, 'auto' acts for pilot clients only (lib/spine-mode.js).
@@ -442,6 +446,7 @@ const ENUMS = {
   'migrations.deliveryBackfill': [...BACKFILL_MODES],
   // seo
   'seo.jobGating.mode': ['shadow', 'auto'],
+  'seo.linkNetwork.mode': ['shadow', 'auto'],
   // delivery loop
   'delivery.loop.mode': ['shadow', 'auto'],
   // gate: 'auto' is not offered yet; the gate runs in shadow only.
@@ -539,6 +544,7 @@ const BOOLEANS = new Set([
   'seo.jobGating.enabled',
   'seo.dfsLedger.enabled',
   'seo.recordPull.enabled',
+  'seo.linkNetwork.enabled',
   // delivery loop
   'delivery.loop.enabled',
   // gate
@@ -867,6 +873,15 @@ export function validateAutomationSettings(patch, { current = null, by = '', now
     else value[key].paused = paused;
   }
   // --- end dev reports and purge
+  // --- link network
+  if (isPlainObject(value.seo?.linkNetwork)) {
+    const mode = normalizeAutomationMode(value.seo.linkNetwork.mode);
+    if (mode) value.seo.linkNetwork.mode = mode;
+    const paused = normalizePaused(value.seo.linkNetwork.paused, { by, now });
+    if (paused === undefined) fail('seo.linkNetwork.paused', 'Must be null or {reason}.');
+    else value.seo.linkNetwork.paused = paused;
+  }
+  // --- end link network
   // --- legal clauses
   if (isPlainObject(value.legalClauses)) {
     const paused = normalizePaused(value.legalClauses.paused, { by, now });
