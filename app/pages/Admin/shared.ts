@@ -929,6 +929,8 @@ export type SalesClient = {
   offerLetterApprovedAt?: string;
   offerLetterFilledAt?: string;
   inboxBot?: {
+    /** Staff may accept a signed contract from the inbox only while this is true. */
+    contractAccept?: boolean;
     pendingContracts: number;
     stagedElements: number;
     signed?: {

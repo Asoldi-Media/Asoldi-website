@@ -27,7 +27,8 @@
 // CMS fleet monitor and wake ping, and site rekey switches.
 // 8: settings keys for the change request and iteration (project document, processing, Cursor prompt) switches.
 // 9: settings keys for the developer board view, developer report, client purge and legal clause switches.
-export const VOCAB_VERSION = 9;
+// 10: settings keys for the client approval, fleet rollout, e-mail health and admin, one-time purchase, change quote and inbox contract accept switches.
+export const VOCAB_VERSION = 10;
 
 function freezeList(list) {
   return Object.freeze(list.map((item) => (item && typeof item === 'object' ? Object.freeze({ ...item }) : item)));
@@ -414,6 +415,10 @@ export const EMAIL_KINDS = freezeList([
   { id: 'siteLive', sender: 'service', legacy: false },
   { id: 'changeRequestAck', sender: 'service', legacy: false },
   { id: 'changeRequestDone', sender: 'service', legacy: false },
+  // --- change request mails
+  { id: 'changeRequestAccepted', sender: 'service', legacy: false },
+  { id: 'changeRequestNeedsQuote', sender: 'service', legacy: false },
+  // --- end change request mails
   { id: 'nurture', sender: 'scheduling', legacy: false },
   { id: 'dpaSigning', sender: 'service', legacy: false },
   { id: 'termsUpdate', sender: 'service', legacy: false },
@@ -567,7 +572,15 @@ export const SETTINGS_KEYS = Object.freeze({
   cmsFleetAutoApplyFlip: 'cmsFleet.autoApplyFlip',
   cmsFleetWakePing: 'cmsFleet.wakePing.enabled',
   cmsFleetWakePingPaused: 'cmsFleet.wakePing.paused',
+  cmsFleetHealth: 'cmsFleet.health.enabled',
+  cmsFleetHealthMode: 'cmsFleet.health.mode',
+  cmsFleetHealthPaused: 'cmsFleet.health.paused',
   // --- end cms fleet monitor
+  // --- cms fleet rollout
+  cmsFleetRollout: 'cmsFleetRollout.enabled',
+  cmsFleetRolloutMode: 'cmsFleetRollout.mode',
+  cmsFleetRolloutPaused: 'cmsFleetRollout.paused',
+  // --- end cms fleet rollout
   // --- site rekey
   siteRekey: 'siteRekey.enabled',
   siteRekeyPaused: 'siteRekey.paused',
@@ -577,6 +590,11 @@ export const SETTINGS_KEYS = Object.freeze({
   changeRequestsMode: 'changeRequests.mode',
   changeRequestsPaused: 'changeRequests.paused',
   // --- end change requests
+  // --- cancel export
+  clientExportEnabled: 'clientExport.enabled',
+  clientExportMode: 'clientExport.mode',
+  clientExportPaused: 'clientExport.paused',
+  // --- end cancel export
   // --- iteration
   iterationProjectDocumentEnabled: 'iteration.projectDocument.enabled',
   iterationProjectDocumentMode: 'iteration.projectDocument.mode',
@@ -593,6 +611,19 @@ export const SETTINGS_KEYS = Object.freeze({
   legalClausesMode: 'legalClauses.mode',
   legalClausesPaused: 'legalClauses.paused',
   // --- end legal clauses
+  // --- regulated reviews
+  claimsCheck: 'claimsCheck.enabled',
+  claimsCheckMode: 'claimsCheck.mode',
+  claimsCheckPaused: 'claimsCheck.paused',
+  googleReviews: 'googleReviews.enabled',
+  googleReviewsMode: 'googleReviews.mode',
+  googleReviewsPaused: 'googleReviews.paused',
+  // --- end regulated reviews
+  // --- one-time purchase
+  oneTimePurchase: 'oneTimePurchase.enabled',
+  oneTimePurchaseMode: 'oneTimePurchase.mode',
+  oneTimePurchasePaused: 'oneTimePurchase.paused',
+  // --- end one-time purchase
   // --- dev reports and purge
   devReport: 'devReport.enabled',
   devReportMode: 'devReport.mode',
@@ -601,6 +632,14 @@ export const SETTINGS_KEYS = Object.freeze({
   purgeJobsMode: 'purgeJobs.mode',
   purgeJobsPaused: 'purgeJobs.paused',
   // --- end dev reports and purge
+  // --- client approval
+  clientApproval: 'clientApproval.enabled',
+  clientApprovalMode: 'clientApproval.mode',
+  clientApprovalPaused: 'clientApproval.paused',
+  // --- end client approval
+  // --- inbox contract accept
+  inboxContractAccept: 'inbox.contractAccept',
+  // --- end inbox contract accept
 });
 
 export const EMAIL_SETTINGS_FIELDS = Object.freeze(['enabled', 'mode', 'paused']);

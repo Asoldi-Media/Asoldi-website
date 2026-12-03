@@ -11,6 +11,7 @@
 // Settings are edited from Superadmin and never live in Hostinger env.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { mailboxPolicy } from '../lib/inbox-bot/mailbox-config.js';
 import { getPersistentDataDir, writeDataJson } from './storage-path.js';
 import {
   BACKFILL_MODES,
@@ -75,6 +76,9 @@ const KIND_BASE_DEFAULTS = {
   nurture: { enabled: false, mode: 'shadow' },
   // A terms-update notice is only ever sent by a person; the kind stays off until it is turned on.
   termsUpdate: { enabled: false, mode: 'shadow' },
+  // Accepted and quote notices for a change request stay off until a person turns the kind on.
+  changeRequestAccepted: { enabled: false, mode: 'shadow' },
+  changeRequestNeedsQuote: { enabled: false, mode: 'shadow' },
 };
 
 export function defaultAutomationSettings() {
@@ -99,6 +103,9 @@ export function defaultAutomationSettings() {
       prefilter: 'known-contacts',
       internalDomains: ['asoldi.com'],
       internalSenders: ['ansatte@asoldi.com'],
+      // Staff accept of a signed contract mailed to the inbox. Off: the accept route answers
+      // 404 disabled and the button stays hidden. One click signs a live client, so it stays off.
+      contractAccept: false,
     },
     fireflies: {
       // Ranked client candidates for recordings no booked Meet room owns. It never links.
@@ -142,6 +149,14 @@ export function defaultAutomationSettings() {
     devReport: { enabled: false, mode: 'shadow', paused: null },
     purgeJobs: { enabled: false, mode: 'shadow', paused: null },
     // --- end dev reports and purge
+    // --- client approval
+    // The client's sign-off on the preview it saw: the client approve route, the developer routes for
+    // accepting a session, marking the preview ready and recording a spoken approval, the preview push
+    // record and the go-live hook. Off: those routes answer 404 disabled, nothing is written and the
+    // delivery state is derived as before. shadow: approvals are kept as evidence and the routes answer,
+    // but the delivery state does not move. auto: the delivery state follows. A paused switch counts as off.
+    clientApproval: { enabled: false, mode: 'shadow', paused: null },
+    // --- end client approval
     pricing: { oneTimeMultiplier: 9, oneTimeMinExMva: 0, oneTimeMonths: 6 },
     lifecycle: {
       paymentGraceDays: 14,
@@ -155,6 +170,13 @@ export function defaultAutomationSettings() {
       cancellation: { enabled: false, mode: 'shadow', paused: null },
       // --- end lifecycle
     },
+    // --- cancel export
+    // clientExport: the client portal route that builds the export zip of the site, the CMS data and the
+    // media, and the download link (valid once, for 7 days). Off: the export routes answer 404 disabled
+    // and nothing is written. A paused switch counts as off. The cancellation stops and the three
+    // notices run under lifecycle.cancellation, not here.
+    clientExport: { enabled: false, mode: 'shadow', paused: null },
+    // --- end cancel export
     promotion: { auto: true },
     guards: { errorRatePct: 20, bounceRatePct: 5, complaintsMax: 1, volumeSpikeFactor: 3, windowHours: 24, minSample: 5 },
     retention: {
@@ -254,13 +276,25 @@ export function defaultAutomationSettings() {
     // cmsFleet.autoApplyFlip: with the monitor in auto and safe mode off, a proposal nobody dismissed for
     // 3 days is applied (featureEnforcement 'on').
     // cmsFleet.wakePing: the hourly GET /api/cms/health on every CMS site (5 s timeout).
+    // cmsFleet.health: a short history of that ping for each live site. Off: the ping stores exactly
+    // what it stores today, and the health routes answer 404. On (enabled, and not paused — the same
+    // rule as the ping): each result is also kept for 30 days. The history runs only while the ping
+    // is on. mode is stored with the switch and does not change the job.
     // A paused switch ({reason}) counts as off.
     cmsFleet: {
       monitor: { enabled: false, mode: 'shadow', paused: null },
       autoApplyFlip: false,
       wakePing: { enabled: false, paused: null },
+      health: { enabled: false, mode: 'shadow', paused: null },
     },
     // --- end cms fleet monitor
+    // --- cms fleet rollout
+    // cmsFleetRollout: the staged rollout card (routes GET /api/admin/cms-fleet/rollout and POST .../record).
+    // Off: both answer 404 disabled and nothing is written. shadow: the card shows the Maker's rollout job,
+    // read only. auto: the card also shows the Start, Resume, Rollback and Stop controls (the Maker runs them).
+    // A paused switch ({reason}) counts as off.
+    cmsFleetRollout: { enabled: false, mode: 'shadow', paused: null },
+    // --- end cms fleet rollout
     // --- site rekey
     // siteRekey: the staff route POST /api/admin/sites/rekey (lib/routes/site-rekey-routes.js) that gives a
     // site the key its published site carries, keeping the old key as an alias for 90 days. Off: the route
@@ -287,6 +321,20 @@ export function defaultAutomationSettings() {
     // switch ({reason}) counts as off.
     legalClauses: { enabled: false, mode: 'shadow', paused: null },
     // --- end legal clauses
+    // --- regulated reviews
+    // claimsCheck: POST /api/hub/claims/check (lib/routes/claims-check-routes.js), the lexicon check a client CMS
+    // asks before it publishes a regulated product or post. googleReviews: GET /api/hub/google/reviews
+    // (lib/routes/google-reviews-routes.js), the live Google rating and reviews for the CMS Google tab; the review
+    // text is passed through and never stored. Off: the route answers 404 disabled before any credential check.
+    // A paused switch ({reason}) counts as off. In shadow mode the answer is marked shadow.
+    claimsCheck: { enabled: false, mode: 'shadow', paused: null },
+    googleReviews: { enabled: false, mode: 'shadow', paused: null },
+    // --- end regulated reviews
+    // --- one-time purchase
+    // oneTimePurchase: the price rule for paying once (the numbers stay under pricing).
+    // Off: every offer, contract and change request stays as it is today. A paused switch counts as off.
+    oneTimePurchase: { enabled: false, mode: 'shadow', paused: null },
+    // --- end one-time purchase
   };
 }
 
@@ -294,6 +342,11 @@ export function defaultAutomationSettings() {
 
 function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function atMostTwoDecimals(number) {
+  const scaled = number * 100;
+  return Math.abs(scaled - Math.round(scaled)) < 1e-6;
 }
 
 function clone(value) {
@@ -403,6 +456,9 @@ const ENUMS = {
   'devReport.mode': ['shadow', 'auto'],
   'purgeJobs.mode': ['shadow', 'auto'],
   // --- end dev reports and purge
+  // --- client approval
+  'clientApproval.mode': ['shadow', 'auto'],
+  // --- end client approval
   'development.makerEvents': [...MAKER_EVENT_MODES],
   'migrations.deliveryBackfill': [...BACKFILL_MODES],
   // seo
@@ -437,13 +493,27 @@ const ENUMS = {
   // --- end intake
   // --- cms fleet monitor
   'cmsFleet.monitor.mode': ['shadow', 'auto'],
+  'cmsFleet.health.mode': ['shadow', 'auto'],
   // --- end cms fleet monitor
+  // --- cms fleet rollout
+  'cmsFleetRollout.mode': ['shadow', 'auto'],
+  // --- end cms fleet rollout
   // --- legal clauses
   'legalClauses.mode': ['shadow', 'auto'],
   // --- end legal clauses
+  // --- regulated reviews
+  'claimsCheck.mode': ['shadow', 'auto'],
+  'googleReviews.mode': ['shadow', 'auto'],
+  // --- end regulated reviews
+  // --- one-time purchase
+  'oneTimePurchase.mode': ['shadow', 'auto'],
+  // --- end one-time purchase
   // --- visit statistics retention
   'retention.analyticsTraffic.mode': ['shadow', 'auto'],
   // --- end visit statistics retention
+  // --- cancel export
+  'clientExport.mode': ['shadow', 'auto'],
+  // --- end cancel export
 };
 
 const RANGES = {
@@ -528,10 +598,21 @@ const BOOLEANS = new Set([
   'cmsFleet.monitor.enabled',
   'cmsFleet.autoApplyFlip',
   'cmsFleet.wakePing.enabled',
+  'cmsFleet.health.enabled',
   // --- end cms fleet monitor
+  // --- cms fleet rollout
+  'cmsFleetRollout.enabled',
+  // --- end cms fleet rollout
   // --- legal clauses
   'legalClauses.enabled',
   // --- end legal clauses
+  // --- regulated reviews
+  'claimsCheck.enabled',
+  'googleReviews.enabled',
+  // --- end regulated reviews
+  // --- one-time purchase
+  'oneTimePurchase.enabled',
+  // --- end one-time purchase
   // --- site rekey
   'siteRekey.enabled',
   // --- end site rekey
@@ -542,9 +623,18 @@ const BOOLEANS = new Set([
   'devReport.enabled',
   'purgeJobs.enabled',
   // --- end dev reports and purge
+  // --- client approval
+  'clientApproval.enabled',
+  // --- end client approval
   // --- visit statistics retention
   'retention.analyticsTraffic.enabled',
   // --- end visit statistics retention
+  // --- cancel export
+  'clientExport.enabled',
+  // --- end cancel export
+  // --- inbox contract accept
+  'inbox.contractAccept',
+  // --- end inbox contract accept
 ]);
 
 function knownPaths() {
@@ -767,7 +857,7 @@ export function validateAutomationSettings(patch, { current = null, by = '', now
   }
   // --- end intake
   // --- cms fleet monitor
-  for (const name of ['monitor', 'wakePing']) {
+  for (const name of ['monitor', 'wakePing', 'health']) {
     const node = value.cmsFleet?.[name];
     if (!isPlainObject(node)) continue;
     const paused = normalizePaused(node.paused, { by, now });
@@ -775,6 +865,15 @@ export function validateAutomationSettings(patch, { current = null, by = '', now
     else node.paused = paused;
   }
   // --- end cms fleet monitor
+  // --- cms fleet rollout
+  if (isPlainObject(value.cmsFleetRollout)) {
+    const mode = normalizeAutomationMode(value.cmsFleetRollout.mode);
+    if (mode) value.cmsFleetRollout.mode = mode;
+    const paused = normalizePaused(value.cmsFleetRollout.paused, { by, now });
+    if (paused === undefined) fail('cmsFleetRollout.paused', 'Must be null or {reason}.');
+    else value.cmsFleetRollout.paused = paused;
+  }
+  // --- end cms fleet rollout
   // --- site rekey
   if (isPlainObject(value.siteRekey)) {
     const paused = normalizePaused(value.siteRekey.paused, { by, now });
@@ -791,6 +890,15 @@ export function validateAutomationSettings(patch, { current = null, by = '', now
     else value.changeRequests.paused = paused;
   }
   // --- end change requests
+  // --- cancel export
+  if (isPlainObject(value.clientExport)) {
+    const mode = normalizeAutomationMode(value.clientExport.mode);
+    if (mode) value.clientExport.mode = mode;
+    const paused = normalizePaused(value.clientExport.paused, { by, now });
+    if (paused === undefined) fail('clientExport.paused', 'Must be null or {reason}.');
+    else value.clientExport.paused = paused;
+  }
+  // --- end cancel export
   // --- dev reports and purge
   for (const key of ['devReport', 'purgeJobs']) {
     if (!isPlainObject(value[key])) continue;
@@ -801,6 +909,15 @@ export function validateAutomationSettings(patch, { current = null, by = '', now
     else value[key].paused = paused;
   }
   // --- end dev reports and purge
+  // --- client approval
+  if (isPlainObject(value.clientApproval)) {
+    const mode = normalizeAutomationMode(value.clientApproval.mode);
+    if (mode) value.clientApproval.mode = mode;
+    const paused = normalizePaused(value.clientApproval.paused, { by, now });
+    if (paused === undefined) fail('clientApproval.paused', 'Must be null or {reason}.');
+    else value.clientApproval.paused = paused;
+  }
+  // --- end client approval
   // --- legal clauses
   if (isPlainObject(value.legalClauses)) {
     const paused = normalizePaused(value.legalClauses.paused, { by, now });
@@ -808,6 +925,21 @@ export function validateAutomationSettings(patch, { current = null, by = '', now
     else value.legalClauses.paused = paused;
   }
   // --- end legal clauses
+  // --- regulated reviews
+  for (const key of ['claimsCheck', 'googleReviews']) {
+    if (!isPlainObject(value[key])) continue;
+    const paused = normalizePaused(value[key].paused, { by, now });
+    if (paused === undefined) fail(key + '.paused', 'Must be null or {reason}.');
+    else value[key].paused = paused;
+  }
+  // --- end regulated reviews
+  // --- one-time purchase
+  if (isPlainObject(value.oneTimePurchase)) {
+    const paused = normalizePaused(value.oneTimePurchase.paused, { by, now });
+    if (paused === undefined) fail('oneTimePurchase.paused', 'Must be null or {reason}.');
+    else value.oneTimePurchase.paused = paused;
+  }
+  // --- end one-time purchase
   // --- visit statistics retention
   if (isPlainObject(value.retention?.analyticsTraffic)) {
     const paused = normalizePaused(value.retention.analyticsTraffic.paused, { by, now });
@@ -837,6 +969,11 @@ export function validateAutomationSettings(patch, { current = null, by = '', now
     if (typeof number !== 'number' || !Number.isFinite(number) || number < min || number > max) {
       fail(path, `Must be a number from ${min} to ${max}.`);
     }
+  }
+  // An øre is one hundredth of a krone, so the one-time minimum can use two decimals and no more.
+  const minExMva = getPath(value, 'pricing.oneTimeMinExMva');
+  if (typeof minExMva === 'number' && Number.isFinite(minExMva) && !atMostTwoDecimals(minExMva)) {
+    fail('pricing.oneTimeMinExMva', 'At most 2 decimals.');
   }
   for (const path of BOOLEANS) {
     if (typeof getPath(value, path) !== 'boolean') fail(path, 'Must be true or false.');
@@ -885,6 +1022,9 @@ export function validateAutomationSettings(patch, { current = null, by = '', now
     for (const [mailbox, flag] of Object.entries(map)) {
       if (!(mailboxes || []).includes(mailbox)) fail(`inbox.${mapKey}`, `${mailbox} is not in inbox.mailboxes.`);
       if (typeof flag !== 'boolean') fail(`inbox.${mapKey}`, `${mailbox} must be true or false.`);
+      // The mailbox policy decides: damian@ files mail only, so it never replies and never writes the calendar.
+      const policy = mailboxPolicy(mailbox);
+      if (policy && flag === true && mapKey === 'autoReply' && !policy.autoReplyAllowed) fail(`inbox.${mapKey}`, `${mailbox} may not reply (classify and file only).`);
     }
   }
   if (!Array.isArray(inbox.internalDomains) || inbox.internalDomains.some((domain) => !DOMAIN_RE.test(String(domain)))) {

@@ -119,18 +119,22 @@ The codes in brackets are the `reasons` a site is not proposed, as `GET /api/adm
 
 **Health ping** (job `cmsWakePing`, hourly): `GET https://<domain>/api/cms/health` on every monitored site with a domain (5 s timeout, 4 at a time, `http` for loopback hosts, Unicode names as punycode). It wakes idle apps so their schedulers catch up and stores `{ at, ok, status, ms }` or `{ at, ok: false, error }` per site. In safe mode the job stays off unless `HUB_SAFE_MODE_ALLOW` lists `publicRead`, and a ping run there reaches loopback hosts only (others are stored as `skipped: 'safe-mode'`).
 
+**Site health** (`cmsFleet.health`, default off). On means enabled and not paused, the same rule as the ping, and the ping itself has to be on. Each ping that was not skipped is then also stored under `health.rows` as `{ at, ok, status, ms }` and, when the ping failed, `error` of `timeout`, `network`, `dns`, `tls`, `refused` or `other`. Any other field is dropped. Rows are kept 30 days and at most 800 per site, trimmed on every write. Three not-ok pings in a row set `down3` with `flaggedAt` (a gap of more than 2.5 hours starts that count again); the next ok ping sets `clearedAt`. Three ok pings slower than 3 seconds set `slow` the same way. The first time `down3` is set, one notice goes to `alerts.to`, and none while safe mode is on. With the switch off the ping writes no `health` field and `GET /api/admin/cms-fleet/health` answers 404 `{ code: 'disabled' }`.
+
 **Superadmin** (System safety, card "CMS-utrulling"; all routes need the Superadmin token and work whatever the switches say):
 
 | Route | Does |
 |---|---|
 | `GET /api/admin/cms-fleet` | The switches, every monitored site evaluated now (CMS version, last contact, block hits, conflicts, failed migrations, last ping, proposal and reasons), the proposals, the last review and digest, the last flips. Reads only. |
+| `GET /api/admin/cms-fleet/health` | While `cmsFleet.health` is on: every monitored site's latest ping, `down3` and `slow` flags, and the share of ok pings in the last 24 hours. 401 without the Superadmin token, 404 `{ code: 'disabled' }` while the switch is off. Reads only. |
+| `GET /api/admin/cms-fleet/health/:siteId` | That site's history rows, plus the same latest ping, flags and 24-hour ratio. 404 when the site is unknown. |
 | `POST /api/admin/cms-fleet/flip` | `{ siteIds }` or `{ all: true }`: `featureEnforcement` from `log` to `on` for the listed sites, or for every current proposal nobody dismissed. A site not in `log` gets a 409 row. |
 | `POST /api/admin/cms-fleet/revert` | `{ siteId }`: from `on` back to `log`; the site needs 7 new days before it is proposed again. |
 | `POST /api/admin/cms-fleet/dismiss` | `{ siteId }`: an objection; no bulk flip and no automatic apply for that proposal while the site keeps qualifying. |
 
 Every flip writes a `cmsSpecHistory` row (`featureEnforcement: { from, to }`, who and why) through `hub.updateSiteSpecs`, as `PUT /api/hub/sites/:id/cms-spec` does, and a row in the monitor's flip log. The next site-config for the site carries the new mode.
 
-**State:** `<data dir>/cms-fleet-monitor.json`: per site the watch start, the last revert, the proposal, the conflicts already reported and the last ping; the last review day, the last digest (text, counts, whether it was mailed) and the last 50 flips. Tests: `npm run test:cms-fleet-monitor`.
+**State:** `<data dir>/cms-fleet-monitor.json`: per site the watch start, the last revert, the proposal, the conflicts already reported, the last ping and (while `cmsFleet.health` is on) the health history; the last review day, the last digest (text, counts, whether it was mailed) and the last 50 flips. Tests: `npm run test:cms-fleet-monitor` and `npm run test:cms-fleet-health`.
 
 ## Settings validator owners
 

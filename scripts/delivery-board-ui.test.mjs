@@ -445,7 +445,13 @@ test('every job kind the board posts is one the admin jobs route accepts', () =>
   }
   for (const kind of posted) assert.ok(allowed.includes(kind), `kind ${kind} is not allowed by the route`);
   const jobPanel = boardSources().find((file) => file.path.endsWith('JobPanel.tsx'));
-  assert.doesNotMatch(jobPanel.source, /dev_accept|kind: 'continue'/);
+  // The accept and continue buttons post to the approval routes and show only while the host reports the handler.
+  assert.doesNotMatch(jobPanel.source, /kind: 'continue'/);
+  assert.match(jobPanel.source, /handlers\.includes\('dev_accept'\)/);
+  assert.match(jobPanel.source, /handlers\.includes\('continue'\)/);
+  const approval = readFileSync(join(root, 'lib/routes/approval-routes.js'), 'utf8');
+  assert.match(approval, /\/api\/admin\/sales\/:id\/dev-accept/);
+  assert.match(approval, /\/api\/admin\/sales\/:id\/continue/);
 });
 
 test('the board switch is seeded server side and round-trips through the settings', async () => {

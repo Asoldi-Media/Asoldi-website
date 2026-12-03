@@ -575,8 +575,14 @@ export function defaultEmailSettings() {
       imageHosts: [],
     },
     testRecipients: ['damian@asoldi.com', 'alexander@asoldi.com'],
+    // Platform send lock. Off by default; on, only the listed testRecipients (even the default pair) may receive sends.
+    testRecipientLock: false,
     alerts: { recipients: ['damian@asoldi.com'], dailyAt: '08:30', quotaWarnRatio: 0.7, webhookSilenceHours: 24, staleTickMinutes: 30 },
-    health: { maxBounceRate: 0.05, maxComplaintRate: 0.003, window: 100 },
+    // Rolling send health. A site is suspended at or above bounceRate once minSent sends
+    // have landed in the window. Read through emailHealthSettings, which drops values outside range.
+    health: { bounceRate: 0.05, complaintRate: 0.003, minSent: 50, windowHours: 24 },
+    // New newsletter addresses confirm before they count as subscribed.
+    doubleOptIn: true,
     // Owner routing default for form and order notices (lib/owner-recipients.js): when enabled,
     // listed sites with a verified owner address move to the owner, with Asoldi in BCC for 30 days.
     ownerRoutingDefault: { enabled: false, siteIds: [] },
@@ -595,6 +601,30 @@ function readStoredSettings() {
  * Defaults merged with the stored file. A corrupt file with no backup gives defaults (rollout off);
  * with `strict` it throws EMAIL_STORE_UNREADABLE instead (a missing file still gives defaults).
  */
+const HEALTH_RANGES = Object.freeze({
+  bounceRate: [0, 1],
+  complaintRate: [0, 1],
+  minSent: [1, 1_000_000],
+  windowHours: [1, 24 * 366],
+});
+
+/**
+ * Health thresholds with the defaults filled in. A stored number outside its range is rejected
+ * and the default is used, the same way a missing setting is filled in.
+ */
+export function emailHealthSettings(settings = readEmailSettings()) {
+  const defaults = defaultEmailSettings().health;
+  const raw = isPlainObject(settings?.health) ? settings.health : {};
+  const out = {};
+  for (const [key, fallback] of Object.entries(defaults)) {
+    const [min, max] = HEALTH_RANGES[key] || [0, Number.POSITIVE_INFINITY];
+    const value = Number(raw[key]);
+    out[key] = Number.isFinite(value) && value >= min && value <= max ? value : fallback;
+  }
+  out.minSent = Math.floor(out.minSent);
+  return out;
+}
+
 export function readEmailSettings({ strict = false } = {}) {
   let stored = {};
   try {
@@ -642,6 +672,8 @@ export function defaultEmailSite() {
     allowImageHosts: [],
     regulatedClaims: false,
     suspended: null,
+    // Set when an admin lifts a health suspension. Health counts only events after this.
+    suspendClearedAt: '',
     quotaOverride: null,
     dpa: { acceptedAt: '', version: '', attestedBy: '' },
     cmsHealth: null,

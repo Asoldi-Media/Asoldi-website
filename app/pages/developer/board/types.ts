@@ -84,7 +84,7 @@ export type BoardItem = {
     info?: string[];
     pendingIteration?: unknown;
   } | null;
-  hostStatus?: { hostId?: string; online?: boolean; lastHeartbeatAt?: string } | null;
+  hostStatus?: { hostId?: string; online?: boolean; lastHeartbeatAt?: string; handlers?: string[] } | null;
   aiSpendSummary?: { totalUsd?: number; calls?: number } | null;
   changeRequestSummary?: { open?: number; used?: number; quota?: number } | null;
   briefSummary?: { version?: number; hash?: string; status?: string; builtAt?: string } | null;

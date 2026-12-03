@@ -3,6 +3,7 @@ import { RefreshCw, ShieldCheck, ShieldOff } from 'lucide-react';
 import { API, authHeaders } from '../shared';
 import { FirefliesHealthCard } from './FirefliesHealthCard';
 import { MakerHostsCard } from './MakerHostsCard';
+import { EmailCard } from './EmailCard';
 import { AiStatusCard } from './AiStatusCard';
 import { CmsRolloutCard } from './CmsRolloutCard';
 
@@ -165,6 +166,7 @@ export function SystemSafetySection() {
 
       <div key="fireflies-health"><FirefliesHealthCard /></div>
       <MakerHostsCard />
+      <EmailCard />
       <AiStatusCard />
       <CmsRolloutCard />
 

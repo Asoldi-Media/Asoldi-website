@@ -1,0 +1,33 @@
+{
+  "organization_id": "0000",
+  "user_id": 0,
+  "email": "owner@example.invalid",
+  "firstName": "Example",
+  "lastName": "Owner",
+  "companyName": "Example Company",
+  "enterprise": false,
+  "address": {
+    "street": "1 Example Street",
+    "city": "Example City",
+    "zipCode": "0000",
+    "country": "NO"
+  },
+  "plan": [
+    {
+      "type": "starter",
+      "credits": 10000,
+      "creditsType": "sendLimit",
+      "startDate": "2026-01-01T00:00:00Z",
+      "endDate": "2026-02-01T00:00:00Z"
+    }
+  ],
+  "relay": {
+    "enabled": true,
+    "data": {
+      "userName": "relay@example.invalid",
+      "relay": "smtp-relay.example.invalid",
+      "port": 587
+    }
+  },
+  "planVerticals": []
+}

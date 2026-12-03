@@ -134,7 +134,7 @@ test('machine mail is iTIP / Auto-Submitted / DSN, never the subject', () => {
   assert.equal(isAutomatedMail({
     from: 'a@x.test',
     text: 'Kan vi ta tirsdag kl 14?',
-    listId: '<sales@firma.no>',
+    listId: '<sales@firma.test>',
     precedence: 'list',
   }), false);
   assert.equal(isAutomatedMail({ from: 'mailer-daemon@x.test', contentType: 'multipart/report' }), true);

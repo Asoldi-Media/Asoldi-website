@@ -212,6 +212,7 @@ export function InboxBotPanel({ client }: Props) {
   const [previewUrl, setPreviewUrl] = useState('');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
+  const [choiceFor, setChoiceFor] = useState('');
 
   if (!contracts.length && !elements.length && !staged && !activity.length) return null;
 
@@ -229,6 +230,31 @@ export function InboxBotPanel({ client }: Props) {
       setPreviewUrl(URL.createObjectURL(blob));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Kunne ikke åpne kontrakten.');
+    } finally {
+      setBusy('');
+    }
+  }
+
+  /** Godkjenn signert kontrakt: a dual offer asks for the alternative first, then the call is made again with it. */
+  async function acceptContract(id: string, alternativeIndex?: number) {
+    setBusy(`accept:${id}`);
+    setError('');
+    try {
+      const response = await fetch(`${API}/admin/inbox/contracts/${encodeURIComponent(id)}/accept`, {
+        method: 'POST',
+        headers: { ...salesAuthHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify(alternativeIndex === undefined ? {} : { alternativeIndex }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (response.status === 409 && body?.code === 'needs-choice') {
+        setChoiceFor(id);
+        return;
+      }
+      if (!response.ok) throw new Error('Kontrakten ble ikke godkjent.');
+      setChoiceFor('');
+      window.location.reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Kontrakten ble ikke godkjent.');
     } finally {
       setBusy('');
     }
@@ -267,6 +293,35 @@ export function InboxBotPanel({ client }: Props) {
               {busy === row.fileName ? <Loader2 size={12} className="animate-spin" /> : <FileText size={12} />}
               Vis PDF
             </button>
+          ) : null}
+          {row.id && row.status === 'pending' && client.inboxBot?.contractAccept === true ? (
+            <div className="flex shrink-0 items-center gap-1">
+              {choiceFor === row.id ? (
+                <>
+                  {[0, 1].map((index) => (
+                    <button
+                      key={index}
+                      type="button"
+                      disabled={Boolean(busy)}
+                      onClick={() => void acceptContract(row.id, index)}
+                      className="px-2 py-1 rounded-lg bg-emerald-500/20 text-emerald-100 text-[11px] hover:bg-emerald-500/30 disabled:opacity-50"
+                    >
+                      Alternativ {index + 1}
+                    </button>
+                  ))}
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={Boolean(busy)}
+                  onClick={() => void acceptContract(row.id)}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-500/20 text-emerald-100 text-[11px] hover:bg-emerald-500/30 disabled:opacity-50"
+                >
+                  {busy === `accept:${row.id}` ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />}
+                  Godkjenn signert kontrakt
+                </button>
+              )}
+            </div>
           ) : null}
         </div>
       ))}

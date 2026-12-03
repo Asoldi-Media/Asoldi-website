@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import type { BoardDetail, BoardGate, BoardItem, BoardJob, DevReportResponse } from './types';
 import { boardFetch, readBoardJson } from './useBoardPoll';
 import { DevReportPanel } from './DevReportPanel';
+import { clientIdOf } from './lanes';
 
 function currentJob(item: BoardItem, detail: BoardDetail | null): BoardJob | null {
   if (item.delivery?.job) return item.delivery.job;
@@ -25,6 +26,13 @@ export function JobPanel({
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const gate: BoardGate | null = detail?.gate || item.delivery?.gate || null;
+  // The buttons show only while the Maker host reports the handler (feature-detected), so a host without
+  // it never offers a job that would wait for ever.
+  const clientId = clientIdOf(item);
+  const handlers = Array.isArray(item.hostStatus?.handlers) ? item.hostStatus.handlers : [];
+  const devSessionId = typeof item.devSummary?.sessionId === 'string' ? item.devSummary.sessionId : '';
+  const canContinue = Boolean(clientId) && handlers.includes('continue');
+  const canAccept = Boolean(clientId) && handlers.includes('dev_accept') && item.devSummary?.status === 'review' && Boolean(devSessionId);
 
   async function act(path: string, body?: Record<string, unknown>) {
     setBusy(true);
@@ -59,7 +67,16 @@ export function JobPanel({
         <button type="button" data-testid="job-retry" disabled={busy || !job?.id} onClick={() => job?.id && void act(`/admin/delivery/jobs/${encodeURIComponent(job.id)}/retry`)} className="rounded-lg bg-white/10 px-2 py-1 disabled:opacity-50">Prøv igjen</button>
         <button type="button" data-testid="job-cancel" disabled={busy || !job?.id} onClick={() => job?.id && void act(`/admin/delivery/jobs/${encodeURIComponent(job.id)}/cancel`)} className="rounded-lg bg-white/10 px-2 py-1 disabled:opacity-50">Avbryt</button>
       </div>
-      <p className="text-[10px] text-gray-500">Kjør nå og godkjenn og send preview mangler jobbtype i backend (bare preview kan settes i kø av admin). Rapporten kan flytte kunden videre uten klikk når automatisk godkjenning er på.</p>
+      {canAccept || canContinue ? (
+        <div className="flex flex-wrap gap-2">
+          {canContinue ? (
+            <button type="button" data-testid="job-continue" disabled={busy || !clientId} onClick={() => void act(`/admin/sales/${encodeURIComponent(clientId)}/continue`)} className="rounded-lg bg-white/10 px-2 py-1 disabled:opacity-50">Kjør utvikling nå</button>
+          ) : null}
+          {canAccept ? (
+            <button type="button" data-testid="job-dev-accept" disabled={busy || !clientId} onClick={() => void act(`/admin/sales/${encodeURIComponent(clientId)}/dev-accept`, { sessionId: devSessionId })} className="rounded-lg bg-white/10 px-2 py-1 disabled:opacity-50">Godkjenn og send preview</button>
+          ) : null}
+        </div>
+      ) : null}
       {error ? <p className="text-red-300">{error}</p> : null}
       <DevReportPanel itemId={item.id} response={report} gate={gate} />
     </section>

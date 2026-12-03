@@ -274,6 +274,36 @@ test('"Avslo møtet" shows while a declined meeting has no new time; it goes onc
   assert.equal(render(MeetingDeclinedPill, { ...declined, salesPlaybook: { declinedMeetingAt: '', declinedAt: '' } }), '');
 });
 
+test('Godkjenn signert kontrakt shows only when contract accept is on', () => {
+  const pending = {
+    id: 'c-pending',
+    fileName: 'kontrakt.pdf',
+    receivedAt: '2026-10-28T09:00:00.000Z',
+    summary: 'Signert kontrakt',
+    from: 'kunde@example.no',
+    status: 'pending',
+    signedVerdict: 'likely',
+  };
+  const hidden = render(InboxBotPanel, card({ contracts: [pending] }));
+  assert.match(hidden, /Vis PDF/);
+  assert.doesNotMatch(hidden, /Godkjenn signert kontrakt/);
+  const shown = render(InboxBotPanel, card({ contractAccept: true, contracts: [pending] }));
+  assert.match(shown, /Godkjenn signert kontrakt/);
+  assert.match(shown, /Vis PDF/);
+});
+
+test('the client inbox payload carries contractAccept from the setting, off by default', async () => {
+  assert.equal(store.presentInboxForClient('nobody').contractAccept, false);
+  const settings = await import('../data/automation-settings.js');
+  const saved = settings.saveAutomationSettings({ inbox: { contractAccept: true } }, { dataDir: process.env.APP_DATA_DIR, by: 'test' });
+  assert.equal(saved.ok, true, JSON.stringify(saved.errors));
+  try {
+    assert.equal(store.presentInboxForClient('nobody').contractAccept, true);
+  } finally {
+    settings.saveAutomationSettings({ inbox: { contractAccept: false } }, { dataDir: process.env.APP_DATA_DIR, by: 'test' });
+  }
+});
+
 test('"E-post kom ikke fram" shows for a recent bounce and names the address', () => {
   const bounced = card({ bounce: { address: 'post@byggfirma.example', receivedAt: '2026-11-02T12:08:43.000Z' } });
   const html = render(EmailBouncedPill, bounced);
