@@ -1,7 +1,9 @@
-// Campaign sends refuse a regulated substance or, when the site asks for it, disease wording.
-// An authorised claim worded exactly is delivered. Marketing kinds share that check and the
-// per-site campaign cap. Welcome and double-opt-in do not. The 3-day gap still applies to a
-// campaign that the claims check lets through.
+// A campaign or win-back refuses a regulated substance or a disease name. Treat wording, and
+// disease names on cart recovery, back-in-stock and review request, count only when the site's
+// email row has regulatedClaims. An authorised claim worded exactly is delivered. Every marketing
+// kind counts toward the per-site daily cap; only campaign, win-back and review request are
+// refused when it is full. Welcome, double-opt-in and test are not claims-checked and do not use
+// that cap. The 3-day gap still applies to a campaign that the claims check lets through.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync } from 'node:fs';
@@ -204,17 +206,23 @@ test('marketing kinds are claims-checked; welcome and double-opt-in are not', as
   }
 });
 
-test('marketing kinds share the per-site campaign cap; a welcome does not', async () => {
+test('the daily marketing cap refuses campaign, win-back and review request; recovery is counted and still sent', async () => {
   const settings = paidSettings({ quota: { perSiteCampaignMax: 1 } });
-  const quota = quotaFor(settings);
+  const mem = memoryLedgerStore();
+  const quota = createEmailQuota({ store: mem, settings: () => settings });
   const win = await send(mail({ kind: 'winback' }), { settings, quota });
   assert.equal(win.result.status, 200, JSON.stringify(win.result.body));
   const campaign = await send(mail(), { settings, quota });
   assert.deepEqual([campaign.result.status, campaign.result.body.code], [429, 'quota']);
+  const review = await send(mail({ kind: 'review-request' }), { settings, quota });
+  assert.deepEqual([review.result.status, review.result.body.code], [429, 'quota']);
   const recovery = await send(mail({ kind: 'cart-recovery' }), { settings, quota });
-  assert.deepEqual([recovery.result.status, recovery.result.body.code], [429, 'quota']);
+  assert.equal(recovery.result.status, 200, JSON.stringify(recovery.result.body));
+  const stock = await send(mail({ kind: 'back-in-stock' }), { settings, quota });
+  assert.equal(stock.result.status, 200, JSON.stringify(stock.result.body));
   const welcome = await send(mail({ kind: 'welcome' }), { settings, quota });
   assert.equal(welcome.result.status, 200, JSON.stringify(welcome.result.body));
+  assert.equal(mem.peek().bySite[SITE.id].campaigns, 3);
 });
 
 test('lintEmailClaims reads the subject, the html and the text, and skips an exact authorised sentence', () => {
@@ -290,7 +298,7 @@ test('the admin card shows campaign sends today per site, and yesterday rolls of
   const card = readFileSync(new URL('../app/pages/Admin/sections/EmailCard.tsx', import.meta.url), 'utf8');
   assert.match(card, /Kampanjer i dag/);
   assert.match(card, /bySite/);
-  assert.match(card, /\.p3/);
+  assert.match(card, /\.campaigns/);
 
   const fileQuota = createEmailQuota({ settings: () => paidSettings() });
   const brevo = stubBrevo();
@@ -330,4 +338,22 @@ test('the admin card shows campaign sends today per site, and yesterday rolls of
   assert.equal(today.quota.bySite[SITE.id].p3, 1);
   const tomorrow = await statusAt(Date.parse('2026-11-03T23:30:00Z'));
   assert.equal(tomorrow.quota.bySite[SITE.id]?.p3 || 0, 0);
+  assert.equal(today.quota.bySite[SITE.id].campaigns, 1);
+});
+
+test('the footer the hub adds is claims-checked', async () => {
+  const html = '<html><body><p>Hei fra butikken</p><a href="https://nordlys.example.com/kasse">Til butikken</a></body></html>';
+  const text = 'Hei fra butikken. https://nordlys.example.com/kasse';
+  const brand = await send(mail({ html, text, brand: { name: 'Melatonin 5 mg gir bedre søvn' } }));
+  assert.equal(brand.result.status, 422, JSON.stringify(brand.result.body));
+  assert.equal(brand.result.body.code, 'regulated_claims');
+  assert.equal(brand.brevo.calls.length, 0);
+  const address = await send(mail({
+    html,
+    text,
+    sender: { ...SENDER, address: 'Hjelper mot høyt blodtrykk, Kai 1' },
+  }));
+  assert.equal(address.result.status, 422, JSON.stringify(address.result.body));
+  assert.equal(address.result.body.code, 'regulated_claims');
+  assert.equal(address.brevo.calls.length, 0);
 });

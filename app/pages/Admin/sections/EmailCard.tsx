@@ -6,7 +6,7 @@ type EmailSite = { siteId: string; name: string; domain: string; suspended: { re
 type EmailAlert = { kind: string; siteId: string; key: string; stopped?: boolean };
 type DnsCheck = { id: string; status: 'pass' | 'warn' | 'fail'; detail: string };
 type Warmup = { siteId: string; name: string; day: number | null; cap: number | null };
-type SiteQuota = { p3?: number };
+type SiteQuota = { campaigns?: number };
 type EmailStatus = {
   enabled: boolean;
   rollout?: { mode?: string };
@@ -33,18 +33,18 @@ function warmupText(row: Warmup) {
   return `dag ${row.day}, tak ${cap}`;
 }
 
-/** Campaign sends (class p3) admitted today, one line per site. The ledger day is Oslo. */
+/** Marketing sends counted toward the daily cap (`campaigns`), one line per site. The ledger day is Oslo. */
 function campaignSentToday(data: EmailStatus) {
   const bySite = data.quota?.bySite || {};
   const names = new Map((data.sites || []).map((site) => [site.siteId, site.name || site.domain || site.siteId]));
   const ids = [...names.keys()];
   for (const id of Object.keys(bySite)) {
-    if (!names.has(id) && Number(bySite[id]?.p3) > 0) ids.push(id);
+    if (!names.has(id) && Number(bySite[id]?.campaigns) > 0) ids.push(id);
   }
   return ids.map((siteId) => ({
     siteId,
     name: names.get(siteId) || siteId,
-    sent: Math.max(0, Math.floor(Number(bySite[siteId]?.p3) || 0)),
+    sent: Math.max(0, Math.floor(Number(bySite[siteId]?.campaigns) || 0)),
   }));
 }
 
