@@ -4,10 +4,12 @@
 // Run: node --test scripts/seo-link-network.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { domainToASCII } from 'node:url';
+import { safeFetch } from '../lib/seo-ops/safe-fetch.js';
 
 const dataDir = mkdtempSync(join(tmpdir(), 'asoldi-link-network-'));
 process.env.APP_DATA_DIR = dataDir;
@@ -229,9 +231,10 @@ test('two rebuilds of the same members do not race the file into a broken graph'
   const store = net.createNetworkStore();
   const members = grid().slice(0, 6);
   const now = atWeek(0);
+  const admit = async () => true;
   await Promise.all([
-    net.rebuildStored(members, { now, store }),
-    net.rebuildStored(members, { now, store }),
+    net.rebuildStored(members, { now, store, probe: admit }),
+    net.rebuildStored(members, { now, store, probe: admit }),
   ]);
   const graph = net.readNetwork(store);
   assertCaps(graph, members);
@@ -259,8 +262,17 @@ test('site-config stays unchanged while the switch is off, and is true only for 
     industry: 'bakeri',
     makerRun: { goLive: { target: 'production', liveVerifiedAt: '2026-01-01T00:00:00.000Z' } },
   };
-  const on = net.applyLinkNetworkSiteConfig(config, site, { settings, seoSettings, killed: false, client });
+  const graph = { members: [site.site_key], edges: [], killed: false };
+  const on = net.applyLinkNetworkSiteConfig(config, site, { settings, seoSettings, killed: false, client, graph });
   assert.equal(on.linkNetwork.enabled, true);
+  const absent = net.applyLinkNetworkSiteConfig(config, site, {
+    settings, seoSettings, killed: false, client, graph: { members: ['other-site'], edges: [], killed: false },
+  });
+  assert.equal(absent.linkNetwork.enabled, false);
+  const noIndustry = net.applyLinkNetworkSiteConfig(config, site, {
+    settings, seoSettings, killed: false, client: { ...client, industry: '' }, graph,
+  });
+  assert.equal(noIndustry.linkNetwork.enabled, false);
   const other = net.applyLinkNetworkSiteConfig(config, { ...site, site_key: 'someone-else' }, { settings, seoSettings, killed: false });
   assert.equal(other.linkNetwork.enabled, false);
   const killed = net.applyLinkNetworkSiteConfig(config, site, { settings, seoSettings, killed: true });
@@ -498,4 +510,228 @@ test('the admin card lists each site\'s links and shows a fetch error once', () 
   assert.match(source, /linksBySite/);
   assert.equal(source.split('text-red-400').length - 1, 1);
   assert.equal(source.split('catch {').length - 1, 2);
+  assert.match(source, /Showing the first 50/);
+  assert.match(source, /pending/);
+});
+
+const admit = async () => true;
+
+test('probes run a few at a time and one throw does not skip the rest', async () => {
+  assert.equal(net.PROBE_CONCURRENCY, 4);
+  const rows = Array.from({ length: 8 }, (_, i) => member({
+    siteKey: `member-${i}`,
+    salesClientId: `c-member-${i}`,
+    businessName: `Wave ${i} AS`,
+    industry: ['bakeri', 'rorlegger', 'elektriker', 'maler'][i % 4],
+    town: 'Nordvik',
+    domain: `wave${i}.example`,
+  }));
+  let active = 0;
+  let max = 0;
+  const seen = [];
+  await net.excludeUnprobed(rows, {
+    probe: async (row) => {
+      seen.push(row.siteKey);
+      active += 1;
+      max = Math.max(max, active);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      active -= 1;
+      if (row.siteKey === 'member-3') throw new Error('down');
+      return true;
+    },
+  });
+  assert.equal(max, 4);
+  assert.equal(seen.length, 8);
+  assert.ok(seen.includes('member-3'));
+});
+
+test('a pass where most probes fail keeps the previous graph and stays due for the next tick', async () => {
+  const store = net.createNetworkStore();
+  const rows = Array.from({ length: 6 }, (_, i) => member({
+    siteKey: `out-${i}`,
+    salesClientId: `c-out-${i}`,
+    businessName: `Out ${i} AS`,
+    industry: ['bakeri', 'rorlegger', 'elektriker'][i % 3],
+    town: i < 3 ? 'Nordvik' : 'Sorhavn',
+    domain: `out${i}.example`,
+  }));
+  const first = await net.rebuildStored(rows, { store, now: atWeek(0), probe: admit });
+  assert.ok(first.edges.length > 0);
+  const outage = await net.rebuildStored(rows, { store, now: atWeek(1), probe: async () => false });
+  assert.equal(outage.builtAt, first.builtAt);
+  assert.deepEqual(pairs(outage), pairs(first));
+  const sixHoursLater = new Date(atWeek(1).getTime() + 6 * 60 * 60 * 1000);
+  assert.equal(net.linkNetworkDue(outage, sixHoursLater), true);
+  const half = await net.rebuildStored(rows, {
+    store,
+    now: atWeek(2),
+    probe: async (row) => row.siteKey !== 'out-0' && row.siteKey !== 'out-1',
+  });
+  assert.equal(half.members.includes('out-0'), false);
+  assert.notEqual(half.builtAt, first.builtAt);
+});
+
+test('a rebuild past about 20 seconds is the one that runs in the background', () => {
+  const twenty = Array.from({ length: 20 }, (_, i) => member({
+    siteKey: `cap-${i}`, businessName: `Cap ${i} AS`, industry: 'bakeri', town: 'Nordvik', domain: `cap${i}.example`,
+  }));
+  assert.equal(net.rebuildMayBlock(twenty), false);
+  assert.equal(net.rebuildMayBlock([...twenty, member({
+    siteKey: 'cap-extra', businessName: 'Cap Extra AS', industry: 'rorlegger', town: 'Nordvik', domain: 'cap-extra.example',
+  })]), true);
+});
+
+test('href keeps www when the live domain has it', () => {
+  const from = member({ siteKey: 'from-www', salesClientId: 'c-from-www', businessName: 'Fra AS', industry: 'elektriker', town: 'Nordvik', domain: 'fra.example' });
+  const live = member({ siteKey: 'live-www', salesClientId: 'c-live-www', businessName: 'Live AS', industry: 'bakeri', town: 'Nordvik', domain: 'www.livebakeri.example' });
+  const page = net.pageLinksFor('from-www', {
+    members: [from, live],
+    graph: { edges: [{ from: 'from-www', to: 'live-www', anchor: 'Live AS' }] },
+    now: atWeek(0),
+  });
+  assert.deepEqual(page.links.map((link) => link.href), ['https://www.livebakeri.example/']);
+});
+
+test('the probe refuses an off-host redirect before following it', async () => {
+  const target = member({ siteKey: 'probe', salesClientId: 'c-probe', businessName: 'Probe AS', industry: 'bakeri', town: 'Nordvik', domain: 'probe.example' });
+  let options;
+  await net.probeMemberTarget(target, {
+    fetchImpl: async (_url, opts) => {
+      options = opts;
+      return { ok: true, url: 'https://probe.example/', redirects: [] };
+    },
+  });
+  assert.equal(options.acceptRedirect({ hostname: 'tracker.example' }), false);
+  assert.equal(options.acceptRedirect({ hostname: 'www.probe.example' }), true);
+  const seen = [];
+  const server = http.createServer((req, res) => {
+    seen.push(req.url);
+    if (req.url === '/off-host') {
+      res.writeHead(302, { location: `http://tracker.test:${server.address().port}/landed-off` });
+      res.end();
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end('ok');
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  try {
+    const refused = await safeFetch(`http://public.test:${port}/off-host`, {
+      lookup: async (host) => {
+        if (host === 'public.test' || host === 'tracker.test') return [{ address: '127.0.0.1', family: 4 }];
+        throw Object.assign(new Error('ENOTFOUND'), { code: 'ENOTFOUND' });
+      },
+      allowAddresses: ['127.0.0.1'],
+      timeoutMs: 2000,
+      maxRedirects: 2,
+      acceptRedirect: (next) => next.hostname === 'public.test',
+    });
+    assert.equal(refused.ok, false);
+    assert.equal(seen.includes('/landed-off'), false);
+    assert.equal(seen.filter((url) => url === '/off-host').length, 1);
+  } finally {
+    server.closeAllConnections?.();
+    server.close();
+  }
+});
+
+test('a test site or test client is not a member unless that client is a pilot', async () => {
+  const settings = await import('../data/automation-settings.js');
+  const site = { site_key: 'pilot-test', name: 'Pilot Test AS', domain: 'pilot-test.example', websitePlan: 'tier-2-seo', deliveryPhase: 'client', isTest: true };
+  const client = { id: 'c-pilot-test', businessName: 'Pilot Test AS', industry: 'frisor', isTest: true, makerRun: liveGo };
+  assert.equal(net.isMemberEligible(net.memberFromSite(site, client)), false);
+  assert.equal(net.isMemberEligible(net.memberFromSite({ ...site, isTest: false }, client)), false);
+  const current = settings.getAutomationSettings({ fresh: true });
+  settings.saveAutomationSettings({ ...current, pilotClientIds: ['c-pilot-test'] }, { by: 'test' });
+  settings.invalidateAutomationSettingsCache();
+  try {
+    assert.equal(net.isMemberEligible(net.memberFromSite(site, client)), true);
+  } finally {
+    const again = settings.getAutomationSettings({ fresh: true });
+    settings.saveAutomationSettings({ ...again, pilotClientIds: [] }, { by: 'test' });
+    settings.invalidateAutomationSettingsCache();
+  }
+});
+
+test('an export leaves out the other client id', async () => {
+  const store = net.createNetworkStore();
+  await store.updateGlobal('linkNetwork', () => ({
+    version: 1,
+    killed: false,
+    members: ['ex-a', 'ex-b'],
+    edges: [{ from: 'ex-a', to: 'ex-b', anchor: 'B AS', assignedAt: '2026-01-05T00:00:00.000Z', fromClientId: 'c-ex-a', toClientId: 'c-ex-b' }],
+    history: [],
+  }));
+  const personal = await import('../lib/personal-data.js');
+  const out = personal.getStore('link-network').export('c-ex-a', {});
+  assert.equal(out.records.length, 1);
+  assert.equal(out.records[0].fromClientId, 'c-ex-a');
+  assert.equal(Object.hasOwn(out.records[0], 'toClientId'), false);
+  assert.equal(JSON.stringify(out.records).includes('c-ex-b'), false);
+});
+
+test('a privacy erase does not put back a kill switch that landed while it waited', async () => {
+  const store = net.createNetworkStore();
+  await store.updateGlobal('linkNetwork', () => ({
+    version: 1,
+    killed: false,
+    builtAt: '2026-01-05T00:00:00.000Z',
+    members: ['pd2-x', 'pd2-gone'],
+    edges: [{ from: 'pd2-x', to: 'pd2-gone', anchor: 'Gone AS', assignedAt: '2026-01-05T00:00:00.000Z', fromClientId: 'c-pd2-x', toClientId: 'c-pd2-gone' }],
+    history: [],
+    killLog: [],
+  }));
+  const personal = await import('../lib/personal-data.js');
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let entered;
+  const inLock = new Promise((resolve) => { entered = resolve; });
+  const killing = store.updateGlobal('linkNetwork', async (draft) => {
+    entered();
+    await gate;
+    draft.killed = true;
+    draft.killLog = [...(draft.killLog || []), { killed: true, by: 'ada', at: '2026-01-06T00:00:00.000Z' }];
+    return draft;
+  });
+  await inLock;
+  const erasing = personal.getStore('link-network').erase('c-pd2-gone', { dryRun: false, site: null, client: null });
+  release();
+  await Promise.all([killing, erasing]);
+  const after = net.readNetwork(store);
+  assert.equal(after.edges.some((edge) => edge.to === 'pd2-gone'), false);
+  assert.equal(after.killed, true);
+});
+
+test('the admin list says when it is cut at 50', async () => {
+  const { defaultAutomationSettings } = await import('../data/automation-settings.js');
+  const settings = defaultAutomationSettings();
+  settings.seo.linkNetwork = { enabled: true, mode: 'auto', paused: null };
+  const hub = member({ siteKey: 'cut-hub', salesClientId: 'c-cut', businessName: 'Hub AS', industry: 'bakeri', town: 'Nordvik', domain: 'cuthub.example' });
+  const targets = Array.from({ length: 51 }, (_, i) => member({
+    siteKey: `cut-${i}`,
+    salesClientId: `c-cut-${i}`,
+    businessName: `Cut ${i} AS`,
+    industry: 'rorlegger',
+    town: 'Nordvik',
+    domain: `cut${i}.example`,
+  }));
+  const graph = {
+    killed: false,
+    builtAt: '2026-01-05T00:00:00.000Z',
+    members: [hub.siteKey, ...targets.map((row) => row.siteKey)],
+    edges: targets.map((row) => ({ from: hub.siteKey, to: row.siteKey, anchor: row.businessName })),
+    history: [],
+  };
+  const view = net.linkNetworkOverview({ settings, graph, members: [hub, ...targets] });
+  assert.equal(view.links.length, 50);
+  assert.equal(view.edges, 51);
+  assert.equal(view.linksLimited, true);
+});
+
+test('region pairing stays in the code until a county is stored', () => {
+  const source = readFileSync(new URL('../lib/seo-ops/link-network.js', import.meta.url), 'utf8');
+  assert.match(source, /Region pairing is inactive until the SEO record carries a county/);
+  assert.match(source, /regionsDiffer/);
+  assert.match(source, /Nothing writes site\.ext\.linkNetwork, site\.unreachable or site\.cms\.unreachable/);
 });

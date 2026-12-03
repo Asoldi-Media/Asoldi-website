@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link2, RefreshCw } from 'lucide-react';
 import { API, authHeaders } from '../shared';
 
@@ -12,6 +12,8 @@ type LinkNetworkStatus = {
   members: number;
   edges: number;
   links: NetworkLink[];
+  linksLimited?: boolean;
+  pending?: boolean;
   lastKill?: KillLog | null;
   code?: string;
 };
@@ -41,6 +43,12 @@ export function LinkNetworkCard() {
   const [off, setOff] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const poll = useRef(0);
+
+  function watch(body: LinkNetworkStatus | null) {
+    window.clearTimeout(poll.current);
+    if (body?.pending) poll.current = window.setTimeout(() => { void load(); }, 2000);
+  }
 
   const load = useCallback(async () => {
     setError('');
@@ -60,6 +68,7 @@ export function LinkNetworkCard() {
       }
       setOff(false);
       setStatus(body);
+      watch(body);
     } catch {
       setOff(false);
       setStatus(null);
@@ -69,6 +78,7 @@ export function LinkNetworkCard() {
 
   useEffect(() => {
     void load();
+    return () => window.clearTimeout(poll.current);
   }, [load]);
 
   async function act(path: string, body?: object) {
@@ -92,6 +102,7 @@ export function LinkNetworkCard() {
       }
       setStatus(next);
       setOff(false);
+      watch(next);
     } catch {
       setError('Could not update the link network.');
     } finally {
@@ -127,6 +138,9 @@ export function LinkNetworkCard() {
         </button>
       </div>
       {error && <p className="text-red-400 text-sm mt-2">{error}</p>}
+      {status?.linksLimited && (
+        <p className="text-gray-500 text-xs mt-2">Showing the first 50 of {status.edges}.</p>
+      )}
       {groups.length > 0 && (
         <ul className="mt-3 space-y-2 text-sm">
           {groups.map(([site, rows]) => (

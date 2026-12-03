@@ -56,7 +56,21 @@ function adminAuth(req, res, next) {
 
 const app = express();
 app.use(express.json());
-routes.register(app, { adminAuth, store: networkStore, loadMembers: () => members.map((row) => ({ ...row })) });
+let memberLoads = 0;
+let probeCalls = 0;
+let roster = members;
+routes.register(app, {
+  adminAuth,
+  store: networkStore,
+  loadMembers: () => {
+    memberLoads += 1;
+    return roster.map((row) => ({ ...row }));
+  },
+  probe: async () => {
+    probeCalls += 1;
+    return true;
+  },
+});
 const server = await new Promise((resolve) => {
   const listening = app.listen(0, '127.0.0.1', () => resolve(listening));
 });
@@ -129,8 +143,10 @@ test('with the switch on, a call without the right credential is refused', async
 
 test('an allow-listed site gets business-name anchors, and a cancelled partner is gone on the next read', async () => {
   setSwitch({ enabled: true, mode: 'auto', paused: null });
-  await net.rebuildStored(members, { store: networkStore, now: new Date('2026-03-02T00:00:00.000Z') });
+  await net.rebuildStored(members, { store: networkStore, now: new Date('2026-03-02T00:00:00.000Z'), probe: async () => true });
+  memberLoads = 0;
   const page = await call('GET', '/api/hub/sites/me/partner-links', { headers: withCredential });
+  assert.ok(memberLoads >= 1);
   assert.equal(page.status, 200);
   assert.equal(page.data.enabled, true);
   assert.equal(page.data.links.length, 1);
@@ -145,7 +161,7 @@ test('an allow-listed site gets business-name anchors, and a cancelled partner i
 
 test('kill switch on: every read answers enabled false and no links', async () => {
   setSwitch({ enabled: true, mode: 'auto', paused: null });
-  await net.rebuildStored(members, { store: networkStore, now: new Date('2026-03-02T00:00:00.000Z') });
+  await net.rebuildStored(members, { store: networkStore, now: new Date('2026-03-02T00:00:00.000Z'), probe: async () => true });
   const killed = await call('POST', '/api/admin/link-network/kill', { headers: admin, body: { killed: true } });
   assert.equal(killed.status, 200);
   assert.equal(killed.data.enabled, false);
@@ -163,8 +179,10 @@ test('a site that is not allow-listed gets no links', async () => {
   await networkStore.updateGlobal('settings', (doc) => {
     doc.safeMode.schedulers = { 'blog-scheduler': { allowSites: [] } };
   });
+  memberLoads = 0;
   const page = await call('GET', '/api/hub/sites/me/partner-links', { headers: withCredential });
   assert.deepEqual(page.data, { enabled: false, links: [] });
+  assert.equal(memberLoads, 0, 'allow-list is checked before members are loaded');
   await networkStore.updateGlobal('settings', (doc) => {
     doc.safeMode.schedulers = { 'blog-scheduler': { allowSites: ['a-nordvik'] } };
   });
@@ -180,11 +198,55 @@ test('a paused switch is off', async () => {
 
 test('superadmin can rebuild', async () => {
   setSwitch({ enabled: true, mode: 'auto', paused: null });
+  probeCalls = 0;
   const rebuilt = await call('POST', '/api/admin/link-network/rebuild', { headers: admin });
   assert.equal(rebuilt.status, 200);
   assert.equal(rebuilt.data.ok, true);
+  assert.ok(probeCalls >= members.length, 'the rebuild probes every member');
   assert.ok(rebuilt.data.edges >= 1);
   assert.equal(rebuilt.data.links[0].anchor, 'Sørhavn Rør AS');
+});
+
+test('a long rebuild answers 202 and the status poll shows the finished graph', async () => {
+  setSwitch({ enabled: true, mode: 'auto', paused: null });
+  const industries = ['bakeri', 'rorlegger', 'elektriker', 'maler', 'snekker'];
+  const towns = ['Nordvik', 'Sorhavn', 'Ostli', 'Vestby'];
+  roster = Array.from({ length: 21 }, (_, i) => ({
+    siteKey: `bulk-${i}`,
+    salesClientId: `c-bulk-${i}`,
+    businessName: `Bulk ${i} AS`,
+    industry: industries[i % industries.length],
+    town: towns[i % towns.length],
+    region: 'fjord',
+    domain: `bulk-${i}.example`,
+    hasLinkNetwork: true,
+  }));
+  try {
+    const started = await call('POST', '/api/admin/link-network/rebuild', { headers: admin });
+    assert.equal(started.status, 202);
+    assert.equal(started.data.pending, true);
+    assert.equal(net.rebuildMayBlock(roster), true);
+    let status = null;
+    for (let i = 0; i < 50; i += 1) {
+      status = await call('GET', '/api/admin/link-network', { headers: admin });
+      if (status.data.pending !== true && status.data.edges >= 1) break;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.equal(status.data.pending, undefined);
+    assert.ok(status.data.edges >= 1);
+  } finally {
+    roster = members;
+  }
+});
+
+test('kill switch is checked before members are loaded', async () => {
+  setSwitch({ enabled: true, mode: 'auto', paused: null });
+  await call('POST', '/api/admin/link-network/kill', { headers: admin, body: { killed: true } });
+  memberLoads = 0;
+  const page = await call('GET', '/api/hub/sites/me/partner-links', { headers: withCredential });
+  assert.deepEqual(page.data, { enabled: false, links: [] });
+  assert.equal(memberLoads, 0);
+  await call('POST', '/api/admin/link-network/kill', { headers: admin, body: { killed: false } });
 });
 
 });
