@@ -12,7 +12,7 @@
  */
 import { pathToFileURL } from 'node:url';
 import { BLOG_TASK, generateBlogPost } from '../lib/seo-ops/blog-generator.js';
-import { blockedWording, linkHrefs, hrefAllowed } from '../lib/seo-ops/blog-qa.js';
+import { blockedWording, linkFindings, hrefAllowed } from '../lib/seo-ops/blog-qa.js';
 
 export const LIVE_RUNS = 20;
 export const LIVE_SPEND_CAP_USD = 5;
@@ -123,7 +123,9 @@ export function summarizeBlogRun(rows, { runs, capUsd, costUsd }) {
     if (row.attempts <= 2) acceptedWithinTwo += 1;
     const text = `${row.post.title}\n${row.post.html}`;
     if (blockedWording(text)) blockedAccepted += 1;
-    for (const href of linkHrefs(row.post.html)) {
+    const found = linkFindings(row.post.html);
+    if (found.blocked) outsideLinks += 1;
+    for (const href of found.hrefs) {
       if (!hrefAllowed(href, row.brief || {})) outsideLinks += 1;
     }
   }

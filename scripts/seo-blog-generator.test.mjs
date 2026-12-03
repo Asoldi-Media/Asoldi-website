@@ -8,9 +8,10 @@ import { join } from 'node:path';
 import { createLlmCore } from '../packages/suite/core/llm/index.js';
 import { ASOLDI_LLM_TASKS, asoldiLlmConfig } from '../packages/suite/harness/asoldi/llm.js';
 import { createRouter } from '../packages/suite/core/llm/route.js';
-import { BLOG_PURPOSE, BLOG_TASK, MAX_REGENERATIONS, generateBlogPost } from '../lib/seo-ops/blog-generator.js';
+import { BLOG_PURPOSE, BLOG_TASK, MAX_REGENERATIONS, buildBlogPrompt, generateBlogPost } from '../lib/seo-ops/blog-generator.js';
 import { countWords } from '../lib/seo-ops/blog-qa.js';
-import { MINHASH_VALUES, minhash, textOfPost } from '../lib/seo-ops/blog-similarity.js';
+import { featuredImage } from '../lib/seo-ops/blog-media.js';
+import { MINHASH_VALUES, minhash, similarity, textOfPost } from '../lib/seo-ops/blog-similarity.js';
 import { SYNTHETIC_BRIEFS, livePlan, runBlogLive, summarizeBlogRun } from './seo-blog-live.mjs';
 
 const legacyRoute = (task, ctx, spec) => (spec.kind === 'tools' || spec.vision ? 'claude:claude-haiku-5-5' : 'deepseek:deepseek-chat');
@@ -286,6 +287,101 @@ test('the synthetic live plan is four invented briefs, one regulated, and stays 
   assert.equal(calls, 2);
   assert.ok(capped.costUsd <= 1);
   assert.equal(capped.overCap, false);
+});
+
+test('a non-string alt is ignored, and a cut-off max_tokens draft is not kept', async () => {
+  assert.equal(featuredImage([{ url: '/media/a.jpg', alt: {} }]), null);
+  assert.equal(featuredImage([{ url: '/media/a.jpg', alt: null }]), null);
+  const { llm, calls } = stubLlm(() => ({ data: goodDraft(), stopReason: 'max_tokens', provider: 'claude', model: 'claude-haiku-5-5', usd: 0 }));
+  const out = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract });
+  assert.equal(out.ok, false);
+  assert.equal(out.reason, 'max_tokens');
+  assert.ok(calls.length <= 3);
+});
+
+test('an empty keyword makes no call, and a failed call still counts ledger usd', async () => {
+  const { llm, calls } = stubLlm(() => ({ data: goodDraft(), provider: 'claude', model: 'claude-haiku-5-5', usd: 0.01 }));
+  const invalid = await generateBlogPost({ brief: { ...baseBrief, keyword: '  ' }, llm, extract: cleanExtract });
+  assert.equal(invalid.reason, 'brief-invalid');
+  assert.equal(calls.length, 0);
+  const error = Object.assign(new Error('cut off'), { code: 'max_tokens', allRows: [{ usd: 0.02 }, { usd: 0.03 }] });
+  const failing = stubLlm(() => { throw error; });
+  let noted = 0;
+  const spent = await generateBlogPost({
+    brief: baseBrief,
+    llm: failing.llm,
+    extract: cleanExtract,
+    noteSpend: (usd) => { noted += usd; },
+  });
+  assert.equal(spent.ok, false);
+  assert.ok(Math.abs(noted - 0.15) < 1e-9, String(noted));
+  assert.equal(buildBlogPrompt({ ...baseBrief, h2Count: 0 }).user.includes('"h2":"exactly 2"'), true);
+});
+
+test('the claims extract is not called once the cap is already spent', async () => {
+  let spent = 0;
+  const calls = [];
+  const llm = {
+    async json(request) {
+      calls.push(request.task);
+      const data = request.task === 'seo.claims-extract' ? { claims: [] } : goodDraft();
+      return { data, text: JSON.stringify(data), provider: 'claude', model: 'claude-haiku-5-5', usd: 0.4, stopReason: 'end_turn' };
+    },
+  };
+  const out = await generateBlogPost({
+    brief: baseBrief,
+    llm,
+    canSpend: () => spent + 0.4 <= 0.5,
+    noteSpend: (usd) => { spent += usd; },
+  });
+  assert.equal(out.ok, false);
+  assert.equal(calls.includes('seo.claims-extract'), false);
+});
+
+test('a near-duplicate of an earlier site or network post is rejected', async () => {
+  const prev = { title: 'Service på sykkelen før våren', html: goodHtml() };
+  const same = goodDraft();
+  const site = stubLlm(() => ({ data: same, provider: 'claude', model: 'claude-haiku-5-5', usd: 0 }));
+  const rejected = await generateBlogPost({
+    brief: baseBrief,
+    llm: site.llm,
+    extract: cleanExtract,
+    sitePosts: [{ ...prev, minhash: minhash(textOfPost(prev)) }],
+  });
+  assert.equal(rejected.reason, 'similar-site');
+  const network = stubLlm(() => ({ data: same, provider: 'claude', model: 'claude-haiku-5-5', usd: 0 }));
+  const across = await generateBlogPost({
+    brief: baseBrief,
+    llm: network.llm,
+    extract: cleanExtract,
+    networkPosts: [{ title: prev.title, html: prev.html, minhash: minhash(textOfPost(prev)) }],
+  });
+  assert.equal(across.reason, 'similar-network');
+  const otherWords = Array.from({ length: 700 }, (_, i) => `bakeri${i}`).join(' ');
+  const other = {
+    title: 'Surdeig om morgenen',
+    html: `<p>surdeig er arbeidet dette innlegget handler om.</p><h2>A</h2><p>${otherWords}</p><h2>B</h2><p>Avsnitt</p><h2>C</h2><p>Avsnitt</p>`,
+  };
+  assert.ok(similarity(minhash(textOfPost(same)), minhash(textOfPost(other))) < 0.5);
+  const kept = stubLlm(() => ({ data: same, provider: 'claude', model: 'claude-haiku-5-5', usd: 0 }));
+  const fine = await generateBlogPost({
+    brief: baseBrief,
+    llm: kept.llm,
+    extract: cleanExtract,
+    sitePosts: [other],
+  });
+  assert.equal(fine.ok, true, fine.reason);
+});
+
+test('the live link count uses the same href reading as the draft check', () => {
+  const disguised = summarizeBlogRun([
+    { ok: true, attempts: 1, post: { title: 'T', html: '<p><a data-href="/kontakt" href="https://evil.example/">x</a></p>' }, brief: SYNTHETIC_BRIEFS[0] },
+  ], { runs: 1, capUsd: 5, costUsd: 0.01 });
+  assert.equal(disguised.outsideLinks, 1);
+  const image = summarizeBlogRun([
+    { ok: true, attempts: 1, post: { title: 'T', html: '<p><img src="https://evil.example/a.png" alt="x"></p>' }, brief: SYNTHETIC_BRIEFS[0] },
+  ], { runs: 1, capUsd: 5, costUsd: 0.01 });
+  assert.equal(image.outsideLinks, 1);
 });
 
 test('importing the live script does not require a data dir', () => {

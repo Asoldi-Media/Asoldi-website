@@ -147,3 +147,69 @@ test('an empty draft is rejected', async () => {
   const result = await acceptDraft({ title: '  ', html: '' }, { brief: brief(), extract: cleanExtract });
   assert.equal(result.reason, 'empty');
 });
+
+test('an h2Count outside 2..3 is clamped, so a one-heading post still fails', async () => {
+  for (const h2 of [0, 1]) {
+    const result = await verdict({ h2 }, { h2Count: h2 });
+    assert.equal(result.ok, false, `h2Count ${h2}`);
+  }
+  const asked = await verdict({ h2: 2 }, { h2Count: 0 });
+  assert.equal(asked.ok, true, asked.reason);
+});
+
+test('only an attribute named href counts, and markup outside the allow-list is rejected', async () => {
+  const disguised = await verdict({ tail: '<p><a data-href="/kontakt" href="https://evil.example/">Les</a></p>' });
+  assert.equal(disguised.reason, 'link');
+  const titleAttr = await verdict({ tail: `<p><a title='se href="/kontakt"' href="https://evil.example/">Les</a></p>` });
+  assert.equal(titleAttr.reason, 'link');
+  const image = await verdict({ tail: '<p><img src="https://evil.example/pixel.png" alt="x"></p>' });
+  assert.equal(image.reason, 'link');
+  const click = await verdict({ tail: '<p><a href="/kontakt" onclick="location=\'https://evil.example/\'">Les</a></p>' });
+  assert.equal(click.reason, 'link');
+});
+
+test('disease and substance wording is caught after HTML entities are decoded', async () => {
+  const disease = await verdict({ tail: '<p>Mange sliter med s&oslash;vnl&oslash;shet.</p>' });
+  assert.equal(disease.ok, false);
+  const numeric = await verdict({ tail: '<p>Mange sliter med s&#248;vnl&#248;shet.</p>' });
+  assert.equal(numeric.ok, false);
+  const substance = await verdict({ tail: '<p>Noen spør om mel&#97;tonin.</p>' });
+  assert.equal(substance.reason, 'regulated-substance');
+  const lead = await verdict(
+    { keyword: 'årskontroll', lead: '&Aring;rskontroll er det dette innlegget handler om.' },
+    { keyword: 'årskontroll' },
+  );
+  assert.equal(lead.ok, true, lead.reason);
+});
+
+test('a place in the genitive counts, and a regulated brief rejects any claims failure', async () => {
+  const genitive = await verdict({ place: 'Solvik', placeTimes: 1, tail: '<p>Solviks.</p><p>Solviks.</p>' });
+  assert.equal(genitive.reason, 'place');
+  const statement = 'Vitamin C bidrar til sterk funksjon av immunsystemet.';
+  const off = await verdict(
+    { tail: `<p>${statement}</p>`, extract: async () => ({ claims: [{ text: statement }] }) },
+    { industry: 'kosttilskudd', regulated: true },
+  );
+  assert.equal(off.ok, false);
+  const exact = 'Vitamin C bidrar til normal funksjon av immunsystemet.';
+  const unmet = await verdict(
+    { tail: `<p>${exact}</p>`, extract: async () => ({ claims: [{ text: exact }] }) },
+    { industry: 'kosttilskudd', regulated: true },
+  );
+  assert.equal(unmet.ok, false);
+  const met = await verdict(
+    { tail: `<p>${exact}</p>`, extract: async () => ({ claims: [{ text: exact }] }) },
+    { industry: 'kosttilskudd', regulated: true, productFacts: { dailyDoseMg: 12 } },
+  );
+  assert.equal(met.ok, true, met.reason);
+});
+
+test('a claims check sees the decoded text, so inline markup is not an extractor error', async () => {
+  const sentence = 'En godt justert sykkel gir en tryggere tur.';
+  const result = await verdict({
+    tail: '<p>En godt justert sykkel gir en <strong>tryggere</strong> tur.</p>',
+    extract: async () => ({ claims: [{ text: sentence }] }),
+  });
+  assert.notEqual(result.reason, 'extractor-error');
+  assert.equal(result.ok, true, result.reason);
+});
