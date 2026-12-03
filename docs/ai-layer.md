@@ -91,6 +91,7 @@ can only make them stricter. They apply in every profile, `legacy` included.
 | `infokort.agent` | `lib/infokort-agent.js` (tool loop) | Claude Haiku 5.5 |
 | `brief.map`, `brief.reduce`, `brief.iteration`, `change.classify`, `followups.extract` | Delivery (no call site yet) | Claude Haiku 5.5 |
 | `seo.agreed-extract` | `lib/seo-ops/transcript-keywords.js` (SEO keyword proposals from meetings, a second pass on transcript chunks; budget scope `meetingKeywords`) | Claude Haiku 5.5 |
+| `seo.blog-generate` | `lib/seo-ops/blog-generator.js` (one draft from a site brief; ledger purpose `blog`) | Claude Haiku 5.5 |
 
 - `lib/deepseek.js` (`deepseekChatJson`) and `lib/claude-messages.js` (`claudeMessages`,
   `claudeToolLoop`) are wrappers over the facade. Call sites pass `task` (and `ctx.salesClientId`
@@ -115,8 +116,9 @@ profile uses DeepSeek only where the data policy allows it.
 | `step2.cta-classify` | Maker | business | Haiku 5.5 low | DeepSeek for synthetic data or a clean redaction, else Haiku 5.5 low | Haiku 5.5 medium |
 | `cms.shell-arbiter`, `cms.cta-arbiter` | Maker | business | Haiku 5.5 low | DeepSeek for synthetic data or a clean redaction, else Haiku 5.5 low | Haiku 5.5 medium |
 | `cms.spec-writer`, `cms-spec.email` | Maker | transcript (brief directives quote meetings) | Haiku 5.5 medium | DeepSeek only for a synthetic brief, else Haiku 5.5 medium | Sonnet 5.5 medium |
-| `seo.claims-extract` | Maker | business | Haiku 5.5 medium | DeepSeek for synthetic data or a clean redaction, else Haiku 5.5 medium | Sonnet 5.5 medium |
+| `seo.claims-extract` | Maker, hub | business | Haiku 5.5 medium | DeepSeek for synthetic data or a clean redaction, else Haiku 5.5 medium | Sonnet 5.5 medium |
 | `seo.agreed-extract` | hub | transcript | Haiku 5.5 medium | DeepSeek only for synthetic transcripts, else Haiku 5.5 medium | Sonnet 5.5 medium |
+| `seo.blog-generate` | hub | business | Haiku 5.5 medium | DeepSeek for synthetic data or a clean redaction, else Haiku 5.5 medium | Sonnet 5.5 medium |
 | `seo.scope`, `seo.facts-nouns` | Maker | business | Haiku 5.5 low | DeepSeek for synthetic data or a clean redaction, else Haiku 5.5 low | Sonnet 5.5 medium |
 | `seo.page-map` | Maker | business | Haiku 5.5 medium | DeepSeek for synthetic data or a clean redaction, else Haiku 5.5 medium | Sonnet 5.5 medium |
 | `change.classify` | hub | personal | Haiku 5.5 low | DeepSeek for synthetic data or a clean redaction, else Haiku 5.5 low | Haiku 5.5 medium |

@@ -446,8 +446,8 @@ test('the ledger records 100% of calls in a scripted run of every hub task (lega
   });
   // Delivery tasks and the meeting keyword pass have no call site yet; they run through the facade directly
   // (legacy profile -> core).
-  for (const task of ['brief.map', 'brief.reduce', 'brief.iteration', 'change.classify', 'followups.extract', 'seo.agreed-extract']) {
-    await facade.json({ task, system: 'Extract the facts.', user: 'Synthetic note without client data.', ctx: { salesClientId: CLIENT.id } });
+  for (const task of ['brief.map', 'brief.reduce', 'brief.iteration', 'change.classify', 'followups.extract', 'seo.agreed-extract', 'seo.claims-extract', 'seo.blog-generate']) {
+    await facade.json({ task, system: 'Extract the facts.', user: 'Synthetic note without client data.', ctx: { salesClientId: CLIENT.id, ...(task === 'seo.blog-generate' ? { step: 'blog' } : {}) } });
   }
   registerHubLlm(null);
 
@@ -478,6 +478,8 @@ test('the ledger records 100% of calls in a scripted run of every hub task (lega
   assert.equal(providersByTask['infokort.agent'], 'claude');
   assert.equal(providersByTask['brief.map'], 'claude');
   assert.equal(providersByTask['seo.agreed-extract'], 'claude', 'meeting transcripts stay on Claude');
+  assert.equal(providersByTask['seo.blog-generate'], 'claude', 'a blog draft stays on Claude');
+  assert.equal(rows.find((row) => row.task === 'seo.blog-generate').purpose, 'blog');
   // Per-client spend: every row names the sales client, so the hub part of a client's spend is complete.
   const unnamed = rows.filter((row) => row.salesClientId !== salesClientId).map((row) => row.task);
   assert.deepEqual(unnamed, [], 'rows without the sales client');
