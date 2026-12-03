@@ -71,6 +71,7 @@ export const FUTURE_SITE_KEYS = Object.freeze([
   'contactEmail', // Email
   'blogQueue', // Blog queue
   'shopConnectionRev', // Staging publish
+  'postsPerWeek', // Blog posts per week
   EXT_KEY,
 ]);
 

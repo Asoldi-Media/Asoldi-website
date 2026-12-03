@@ -575,7 +575,7 @@ import {
 } from './lib/client-google-auth.js';
 import { mountClientAnalyticsRoutes } from './lib/client-analytics-http.js';
 import { startMapsRankingLoop } from './lib/maps-ranking-scheduler.js';
-import { startBlogQueueLoop } from './lib/seo-ops/blog-scheduler.js';
+import { blogQueuePublicConfig, startBlogQueueLoop } from './lib/seo-ops/blog-scheduler.js';
 import {
   analyticsAccessFor,
   buildAnalyticsDashboard,
@@ -13439,13 +13439,13 @@ app.get('/api/hub/site-config', (req, res) => {
     const config = hub.getSiteConfig(siteKey, false, { includeAdmin: credential === 'valid', withFeatures: cmsFeatures.siteConfigFeatures });
     if (!config) return res.status(404).json({ message: 'Site not found' });
     res.set('Cache-Control', 'no-store');
-    return res.json(withGoals(config, siteKey));
+    return res.json({ ...withGoals(config, siteKey), blogQueue: blogQueuePublicConfig(site) });
   }
   if (domain) {
     const config = hub.getSiteConfig(domain, true, { withFeatures: cmsFeatures.siteConfigFeatures });
     if (!config) return res.status(404).json({ message: 'Site not found' });
     const site = hub.getSiteByDomain(domain);
-    return res.json(withGoals(config, site?.site_key));
+    return res.json({ ...withGoals(config, site?.site_key), blogQueue: blogQueuePublicConfig(site) });
   }
   return res.status(400).json({ message: 'Provide site_key or domain' });
 });

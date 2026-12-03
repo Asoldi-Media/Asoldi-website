@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Loader2, RefreshCw, Search } from 'lucide-react';
+import { API } from '../Admin/shared';
 import { AgreedKeywordsPicker } from './AgreedKeywordsPicker';
 import {
   approveSeoKeyword,
@@ -17,6 +18,15 @@ type Props = {
   canEdit?: boolean;
 };
 
+type PendingPost = {
+  id: string;
+  salesClientId?: string;
+  title?: string;
+  html?: string;
+  excerpt?: string;
+  keyword?: string;
+};
+
 function formatDate(value?: string | null) {
   if (!value) return '';
   const date = new Date(value);
@@ -32,6 +42,9 @@ export function DeveloperSeoPanel({ salesClientId, authHeaders, canEdit = false 
   const [loading, setLoading] = useState(true);
   const [busyPhrase, setBusyPhrase] = useState('');
   const [error, setError] = useState('');
+  const [pending, setPending] = useState<PendingPost[] | null>(null);
+  const [pendingError, setPendingError] = useState('');
+  const [signing, setSigning] = useState('');
   const headersKey = JSON.stringify(authHeaders);
 
   const load = useCallback(async () => {
@@ -50,6 +63,53 @@ export function DeveloperSeoPanel({ salesClientId, authHeaders, canEdit = false 
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const response = await fetch(`${API}/admin/seo/blog/pending`, { headers: authHeaders });
+        if (response.status === 404) {
+          if (!cancelled) setPending(null);
+          return;
+        }
+        if (!response.ok) throw new Error('pending');
+        const data = await response.json();
+        const items = (Array.isArray(data?.items) ? data.items : []).filter((item: PendingPost) => item?.salesClientId === salesClientId);
+        if (!cancelled) setPending(items);
+      } catch {
+        if (!cancelled) setPending(null);
+      }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [salesClientId, headersKey]);
+
+  async function approvePost(id: string) {
+    setSigning(id);
+    setPendingError('');
+    try {
+      const response = await fetch(`${API}/admin/seo/blog/${encodeURIComponent(id)}/sign`, {
+        method: 'POST',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      const data = await response.json().catch(() => ({}));
+      if (response.status === 409 && data?.code === 'claims') {
+        setPendingError('Innlegget ble ikke godkjent. Påstandene må rettes før det kan publiseres.');
+        return;
+      }
+      if (!response.ok) {
+        setPendingError('Innlegget kunne ikke godkjennes.');
+        return;
+      }
+      setPending((rows) => (rows || []).filter((row) => row.id !== id));
+    } catch {
+      setPendingError('Innlegget kunne ikke godkjennes.');
+    } finally {
+      setSigning('');
+    }
+  }
 
   async function act(phrase: string, run: () => Promise<{ record: SeoRecordView | null }>) {
     setBusyPhrase(phrase);
@@ -94,6 +154,33 @@ export function DeveloperSeoPanel({ salesClientId, authHeaders, canEdit = false 
         </button>
       </div>
       {error ? <p className="text-[11px] text-red-300">{error}</p> : null}
+      {pending ? (
+        <div className="space-y-2">
+          <h3 className="text-[12px] font-medium text-white">Innlegg som venter på Asoldi-godkjenning</h3>
+          {pendingError ? <p className="text-[11px] text-red-300">{pendingError}</p> : null}
+          {pending.length === 0 ? <p className="text-[11px] text-gray-500">Ingen innlegg venter.</p> : null}
+          <ul className="space-y-2">
+            {pending.map((item) => (
+              <li key={item.id} className="space-y-1 rounded-lg border border-white/10 bg-black/20 p-2">
+                <div className="text-[12px] text-white">{item.title || 'Uten tittel'}</div>
+                {item.keyword ? <div className="text-[10px] text-gray-500">{item.keyword}</div> : null}
+                {item.excerpt ? <p className="text-[11px] text-gray-300">{item.excerpt}</p> : null}
+                {item.html ? <pre className="max-h-40 overflow-auto whitespace-pre-wrap text-[11px] text-gray-400">{item.html}</pre> : null}
+                {canEdit ? (
+                  <button
+                    type="button"
+                    disabled={signing === item.id}
+                    onClick={() => void approvePost(item.id)}
+                    className="rounded-md bg-[#FF5B00] px-2 py-1 text-[11px] text-white disabled:opacity-50"
+                  >
+                    {signing === item.id ? 'Godkjenner…' : 'Godkjenn'}
+                  </button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       {!loading && !record && !error ? (
         <p className="text-[11px] text-gray-500">Ingen søkeordsplan fra Website Maker ennå. Avtalte søkeord kan likevel legges inn.</p>
       ) : null}

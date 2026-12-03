@@ -189,6 +189,12 @@ export function resolveCatalogTypeForSite({ features, ecommerceCatalogType }) {
   return normalizeCatalogType(ecommerceCatalogType) || 'normal';
 }
 
+/** An integer 0..3, or null. 0 is kept: it means the next blog tick generates nothing. */
+function blogCadenceOrNull(value) {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 3) return null;
+  return value;
+}
+
 export function normalizeSite(site) {
   if (!site || typeof site !== 'object') return null;
   const websitePlan = normalizeWebsitePlan(site.websitePlan);
@@ -215,6 +221,9 @@ export function normalizeSite(site) {
   };
   // Test-client flag: stored only when true, so existing sites keep their shape.
   if (site.isTest === true) out.isTest = true;
+  // Posts per week for the blog queue (0 stops the next tick). Absent until a site sets it.
+  const cadence = blogCadenceOrNull(site.postsPerWeek);
+  if (cadence !== null) out.postsPerWeek = cadence;
   // Feature tree / cms-spec: the feature spec, the settings spec and its history, and the enforcement mode,
   // each stored only when the site has one (lib/cms-entitlements.js fills in the rest on read).
   const featureSpec = normalizeFeatureSpec(site.featureSpec);
@@ -227,6 +236,7 @@ export function normalizeSite(site) {
   // Forward compatibility: keys a later batch writes survive this code (see data/normalize-ext.js).
   carryFutureKeys(out, site, FUTURE_SITE_KEYS);
   if (out.isTest !== true) delete out.isTest;
+  if (blogCadenceOrNull(out.postsPerWeek) === null) delete out.postsPerWeek;
   // Owned now: a value that did not normalize is dropped, never carried through as it was.
   if (!featureSpec) delete out.featureSpec;
   if (!cmsSpec) delete out.cmsSpec;
