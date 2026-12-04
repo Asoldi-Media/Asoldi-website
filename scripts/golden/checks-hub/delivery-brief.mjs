@@ -1,12 +1,14 @@
 // Delivery check: the brief. With brief in auto every client has a stored brief (version 1 or later)
 // with at least one directive; every directive carries a quote and a meeting, and the quote is found
-// again in that meeting's transcript by the brief's own verifier (lib/delivery-brief/verify-quotes.js).
+// again in that meeting's transcript by the brief's own verifier (lib/delivery-brief/verify-quotes.js;
+// a quote with role words or "[nummer]" from the name and number pass through verifyRedacted).
 // The brief holds no run of 20 or more words from a transcript (only short quotes).
 // ctx.transcripts: { clientId: [{ meetingId, text }] } (the transcripts the run seeded).
 import { createQuoteVerifier } from '../../../lib/delivery-brief/verify-quotes.js';
 import { latestBrief, result } from './lib.mjs';
 
 export const id = 'delivery.brief';
+const SPEAKER_ROLES = new Set(['client', 'sales', 'developer', 'unknown', '']);
 const RUN_WORDS = 20;
 
 function words(value) {
@@ -49,7 +51,14 @@ export async function check(ctx) {
         findings.push(`${spec.id}: directive ${directive.id} names a meeting the run did not seed`);
         continue;
       }
-      const verdict = createQuoteVerifier(text).verify(directive.quote, { speaker: String(directive.speaker || '') });
+      // The brief's quotes went through the name and number pass (role words, "[nummer]") and its speaker
+      // is a role, so a quote that is not verbatim is checked with role words as name or number slots,
+      // and the speaker is checked only when it is a name.
+      const verifier = createQuoteVerifier(text);
+      const speaker = String(directive.speaker || '');
+      const options = SPEAKER_ROLES.has(speaker) ? {} : { speaker };
+      let verdict = verifier.verify(directive.quote, options);
+      if (!verdict.ok) verdict = verifier.verifyRedacted(directive.quote, options);
       if (verdict.ok && verdict.quote) row.verified += 1;
       else findings.push(`${spec.id}: the quote of directive ${directive.id} is not in its transcript`);
     }

@@ -849,3 +849,44 @@ test('recall script: records cassettes, replays them without a provider, scores 
     rmSync(work, { recursive: true, force: true });
   }
 });
+
+test('verifyRedacted: role words and [nummer] stand for a name or number span; everything else stays strict', async () => {
+  const { buildRedactor } = await import('../lib/delivery-brief/redact.js');
+  const transcript = [
+    'Selger: Hei Kari, takk for sist.',
+    'Kunde: Kari Marie Fiktivsen her. Ring meg på +47 000 00 123 om logoen til salongen.',
+    'Kunde: Vi skal ikke ha nettbutikk på siden.',
+    'Kunde: Kari Fiktivsens bil står ute.',
+  ].join('\n');
+  const verifier = createQuoteVerifier(transcript);
+  const redactor = buildRedactor({ names: [{ name: 'Kari Marie Fiktivsen', role: 'client' }], phoneBlockKeys: ['00000123'] });
+  for (const raw of ['Kari Marie Fiktivsen her. Ring meg på +47 000 00 123 om logoen', 'Hei Kari, takk for sist', 'Kari Fiktivsens bil står ute']) {
+    const quote = redactor.text(raw);
+    assert.notEqual(quote, raw, 'the pass changed the quote');
+    assert.equal(verifier.verify(quote).ok, false, `not verbatim: ${quote}`);
+    const verdict = verifier.verifyRedacted(quote);
+    assert.equal(verdict.ok, true, quote);
+    assert.equal(verdict.how, 'redacted');
+  }
+  assert.equal(verifier.verifyRedacted('kunden her. Ring meg på [nummer] om logoen', { speaker: 'Kunde' }).ok, true);
+  assert.equal(verifier.verifyRedacted('kunden her. Ring meg på [nummer] om logoen', { speaker: 'Selger' }).how, 'speaker-mismatch');
+  // Strict otherwise.
+  assert.equal(verifier.verifyRedacted('Ring meg på [nummer] om bildene').ok, false, 'a changed word');
+  assert.equal(verifier.verifyRedacted('kunden').ok, false, 'a role word alone');
+  assert.equal(verifier.verifyRedacted('kunden her. Ring meg på kunden om logoen').ok, false, 'a name slot never stands for digits');
+  assert.equal(verifier.verifyRedacted('[nummer] her. Ring meg').ok, false, 'a number slot never stands for a name');
+  assert.equal(verifier.verifyRedacted('kunden kunden kunden her takk').ok, false, 'words in another order or turn');
+  assert.equal(verifier.verifyRedacted('Vi skal ha nettbutikk på siden').ok, false, 'no role word: the plain verifier, a left-out "ikke" fails');
+  assert.equal(verifier.verifyRedacted('ha nettbutikk på kunden').ok, false);
+  // A quote with no role word gives the plain verifier's verdict.
+  assert.equal(verifier.verifyRedacted('Vi skal ikke ha nettbutikk på siden').how, 'substring');
+});
+
+test('a quote from the name pass fails the plain verifier with a role as speaker and passes verifyRedacted', async () => {
+  const { buildRedactor } = await import('../lib/delivery-brief/redact.js');
+  const transcript = 'Kunde: Kari Fiktivsen vil ha et stort bilde av salongen øverst på forsiden.';
+  const quote = buildRedactor({ names: [{ name: 'Kari Fiktivsen', role: 'client' }] }).text('Kari Fiktivsen vil ha et stort bilde av salongen');
+  const verifier = createQuoteVerifier(transcript);
+  assert.equal(verifier.verify(quote, { speaker: 'client' }).ok, false);
+  assert.equal(verifier.verifyRedacted(quote).ok, true);
+});
