@@ -104,6 +104,14 @@
       "scopes": ["asoldi"],
       "role": "Transkribering av lydopptak fra salgssamtaler"
     },
+    "soniox": {
+      "name": "Soniox",
+      "entity": "Soniox, Inc.",
+      "region": "EØS",
+      "transfer": "EUs standardkontraktsvilkår",
+      "scopes": ["asoldi"],
+      "role": "Tale-til-tekst av innspilte salgssamtaler. Lyd og transkripsjon behandles og lagres i EU-regionen og slettes hos leverandøren når jobben er ferdig. Selskapet holder til i USA, og eventuell tilgang derfra er dekket av EUs standardkontraktsvilkår"
+    },
     "myphoner": {
       "name": "Myphoner",
       "entity": "Myphoner",
@@ -284,6 +292,8 @@
     "app.fireflies.ai": { "processor": "fireflies", "purpose": "Lenker til møter i Fireflies", "dataCategories": ["møtetranskripsjoner"], "region": "USA" },
 
     "api.deepgram.com": { "processor": "deepgram", "purpose": "Transkribering av lydopptak fra salgssamtaler", "dataCategories": ["lydopptak", "transkripsjoner"], "region": "USA" },
+    "api.eu.soniox.com": { "processor": "soniox", "purpose": "Tale-til-tekst av innspilte salgssamtaler (lyd og transkripsjon slettes hos leverandøren når jobben er ferdig)", "dataCategories": ["stemme og lydopptak", "transkripsjoner", "navn", "kontaktopplysninger", "bedriftsopplysninger"], "region": "EØS" },
+    "api.envato.com": { "noPersonalData": true, "reason": "Søk i malkatalogen. Sender bare generelle søkeord på engelsk og mal-id-er, aldri kunde-, bedrifts- eller stedsnavn" },
 
     "myphoner.com": { "processor": "myphoner", "purpose": "Leadlister for salgssamtaler", "dataCategories": ["bedriftsnavn", "kontaktperson", "telefonnummer", "notater fra samtaler"], "region": "EØS" },
     "*.myphoner.com": { "processor": "myphoner", "purpose": "Leadlister for salgssamtaler", "dataCategories": ["bedriftsnavn", "kontaktperson", "telefonnummer", "notater fra samtaler"], "region": "EØS" },

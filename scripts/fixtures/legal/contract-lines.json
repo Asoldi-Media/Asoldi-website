@@ -1,5 +1,5 @@
 {
-  "catalogVersion": 1,
+  "catalogVersion": 2,
   "dpaVersion": "dpa-1",
   "plans": {
     "tier-1-standard": {

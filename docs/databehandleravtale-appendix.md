@@ -1,6 +1,6 @@
 # Databehandleravtale: vedlegg om underleverandører og AI-behandling
 
-Versjon dpa-1 (vilkårskatalog versjon 1, 2026-11-01).
+Versjon dpa-1 (vilkårskatalog versjon 2, 2026-12-04).
 
 Generert av `node scripts/legal-render.mjs --write` fra `lib/legal/hosts-register.json` og AI-reglene i
 `packages/suite/harness/asoldi/llm.js`. Ikke rediger for hånd; `--check` feiler når filen er utdatert.

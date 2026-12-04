@@ -71,7 +71,7 @@ function seedClientWithSentOffer(dataDir, { id, name, stamp = false }) {
   const now = new Date().toISOString();
   writeFileSync(clientsFile, JSON.stringify([...readList(clientsFile), { id, businessName: name, contactEmail: `${id}@example.com`, product: 'asoldi', createdAt: now, updatedAt: now }], null, 2));
   const offer = { id: `offer-${id}`, salesClientId: id, ownerId: 'rep', status: 'sent', tierId: 'tier-2-seo', products: [], sentAt: now, createdAt: now, updatedAt: now };
-  if (stamp) Object.assign(offer, { dpaVersion: 'dpa-1', ext: { legal: { catalogVersion: 1, stampedAt: now } } });
+  if (stamp) Object.assign(offer, { dpaVersion: 'dpa-1', ext: { legal: { catalogVersion: 2, stampedAt: now } } });
   writeFileSync(offersFile, JSON.stringify([...readList(offersFile), offer], null, 2));
 }
 
@@ -167,7 +167,7 @@ test('local hub in safe mode: legal routes are 404 while dark and serve the cata
     await new Promise((resolve) => setTimeout(resolve, 50));
     const terms = await json('/api/legal/texts/vilkar');
     assert.equal(terms.status, 200);
-    assert.equal(terms.body.catalogVersion, 1);
+    assert.equal(terms.body.catalogVersion, 2);
     assert.match(JSON.stringify(terms.body.sections), /Alle nivåer har blogg/);
     const privacy = await json('/api/legal/texts/personvern');
     assert.match(JSON.stringify(privacy.body.sections), /Anthropic/);
@@ -181,7 +181,7 @@ test('local hub in safe mode: legal routes are 404 while dark and serve the cata
     assert.equal(win.status, 200, JSON.stringify(win.body).slice(0, 300));
     const bound = storedClient(dataDir, 'boot-on');
     assert.equal(bound.progression.contractSigned, true);
-    assert.equal(bound.ext.legal.catalogVersion, 1);
+    assert.equal(bound.ext.legal.catalogVersion, 2);
     assert.equal(bound.ext.legal.dpaVersion, 'dpa-1');
     assert.equal(bound.ext.legal.offerId, 'offer-boot-on');
 

@@ -66,7 +66,7 @@ test('a host without a row is reported (negative control)', () => {
 test('the register is well formed and names every required provider', () => {
   assert.deepEqual(subprocessors.validateRegister(), []);
   const names = Object.values(subprocessors.HOSTS_REGISTER.processors).map((processor) => processor.name);
-  for (const name of ['Anthropic', 'DeepSeek', 'OpenAI', 'Google', 'Brevo', 'Resend', 'Stripe', 'PayPal', 'Hostinger', 'Fireflies.ai', 'Deepgram', 'Myphoner', 'Luca Regnskap', 'DataForSEO', 'SerpApi', 'Brave Search']) {
+  for (const name of ['Anthropic', 'DeepSeek', 'OpenAI', 'Google', 'Brevo', 'Resend', 'Stripe', 'PayPal', 'Hostinger', 'Fireflies.ai', 'Deepgram', 'Soniox', 'Myphoner', 'Luca Regnskap', 'DataForSEO', 'SerpApi', 'Brave Search']) {
     assert.ok(names.includes(name), name);
   }
   const deepseek = subprocessors.HOSTS_REGISTER.processors.deepseek;
