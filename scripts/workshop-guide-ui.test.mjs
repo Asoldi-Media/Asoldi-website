@@ -210,6 +210,27 @@ const SCRIPT_TEXT = [
   'Før workshopen kan dere tenke gjennom hva dere ellers ønsker på nettsiden, utover det vi allerede har snakket om. Så tar [kollega] workshop med dere.',
 ];
 
+test('filled details do not repeat the summary, and staff notes keep their follow-ups', () => {
+  const html = renderToStaticMarkup(createElement(MeetingScriptAside, {
+    title: 'Spørsmål',
+    sections: [{
+      title: 'Bedrift',
+      lines: [
+        {
+          status: 'filled', value: 'post@fiktiv.example', source: 'Kundedata', text: 'post@fiktiv.example (fra Kundedata)',
+          quote: 'Vi har e-postadressen post@fiktiv.example. Er det den dere vil bruke?',
+        },
+        { status: 'filled', source: 'admin', text: 'Ingen (bekreftet av admin)', quote: 'Vi har notert at dere ikke ønsker noe her. Stemmer det?' },
+        { status: 'open', spoken: false, dataSet: 'internal', text: 'Hvilket nummer ringer vi?', items: [{ text: 'Når på dagen svarer de best?' }] },
+      ],
+    }],
+  }));
+  assert.equal(html.split('post@fiktiv.example (fra Kundedata)').length, 2);
+  assert.equal(html.split('Bekreft: post@fiktiv.example (fra Kundedata)').length, 2);
+  assert.match(html, /Ingen \(bekreftet av admin\)/);
+  assert.match(html, /Hvilket nummer ringer vi\?[\s\S]*Når på dagen svarer de best\?/);
+});
+
 test('MeetingScriptAside renders open, filled and conflict lines', () => {
   const html = renderToStaticMarkup(createElement(MeetingScriptAside, {
     title: 'Spørsmål',

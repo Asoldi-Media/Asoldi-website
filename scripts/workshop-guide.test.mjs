@@ -89,7 +89,10 @@ test('builder covers every bank entry once, in stage order, with fieldStatus cou
       const row = lineAt(guide, entry.fieldPath);
       const declared = expectedStatus(fixture, entry);
       const unresolvedBusiness = entry.dataSet === 'business' && declared === 'filled';
-      assert.equal(row.status, unresolvedBusiness ? 'open' : declared, `${fixture.name} ${entry.fieldPath}`);
+      const stored = entry.dataSet === 'website' ? entry.fieldPath.split('.').slice(1).reduce((cursor, key) => cursor?.[key], fixture.profile.website) : undefined;
+      const unconfirmedEmpty = Array.isArray(stored) && stored.length === 0
+        && !fixture.profile.setBy?.[entry.fieldPath] && !fixture.profile.factSources?.[entry.fieldPath];
+      assert.equal(row.status, unresolvedBusiness || unconfirmedEmpty ? 'open' : declared, `${fixture.name} ${entry.fieldPath}`);
       assert.equal(row.dataSet, entry.dataSet);
     }
     assert.equal(guide.counts.total, lines.length);
@@ -121,7 +124,7 @@ test('conflict lines keep the given candidate order, and filled lines carry sour
   assert.equal(goal.text, 'Brukes nå: å be om tilbud (workshopen)');
   assert.equal(goal.items.length, 2);
   assert.equal(goal.items[0].lead, 'workshopen');
-  assert.equal(goal.items[0].quote, 'Workshopen sa å be om tilbud');
+  assert.equal(goal.items[0].quote, 'Workshopen sa å be om tilbud.');
   const phone = lineAt(guide, 'business.phone');
   assert.equal(phone.status, 'conflict');
   assert.deepEqual(phone.candidates.map((candidate) => candidate.value), ['+4700000006', '+4700000007']);
@@ -380,21 +383,214 @@ test('empty scalars stay open, an empty filled list reads ingen, and a missing s
   assert.equal(onlineLine.quote, 'Vi har notert at dere er bare på nett. Stemmer det?');
   assert.doesNotMatch(onlineLine.quote, /fra\s+\.|står i\s+\.|\{source\}|  /);
 
-  const edits = buildWorkshopGuide({
+  const emptyProfile = (extra) => ({
     questionBank,
-    profile: {
-      website: { edits: [] },
-      fieldStatus: { 'website.edits': 'filled' },
-    },
+    profile: { website: { edits: [] }, fieldStatus: { 'website.edits': 'filled' }, ...extra },
   });
+  // A filled empty list with no setBy and no source is asked, never confirmed.
+  const unconfirmed = lineAt(buildWorkshopGuide(emptyProfile({})), 'website.edits');
+  assert.equal(unconfirmed.status, 'open');
+  assert.equal(unconfirmed.quote, questionBank.entries.find((entry) => entry.fieldPath === 'website.edits').question);
+  // An admin "none" review confirms with a short sentence, never a template with "ingen".
+  const edits = buildWorkshopGuide(emptyProfile({ setBy: { 'website.edits': 'admin:fiktiv' } }));
   const editsLine = lineAt(edits, 'website.edits');
   assert.equal(editsLine.status, 'filled');
-  assert.equal(editsLine.value, 'ingen');
-  assert.match(editsLine.quote, /ingen/);
-  assert.doesNotMatch(editsLine.quote, /fra\s+\.|står i\s+\.|  /);
+  assert.equal(editsLine.text, 'Ingen (bekreftet av admin)');
+  assert.equal(editsLine.quote, 'Vi har notert at dere ikke ønsker noe her. Stemmer det?');
+  assert.doesNotMatch(editsLine.quote, /ingen|admin|fra\s+\.|står i\s+\.|  /);
+  // With a spoken source the confirm names it.
+  const sourced = lineAt(buildWorkshopGuide(emptyProfile({ factSources: { 'website.edits': { kind: 'transcript', purpose: 'sales' } } })), 'website.edits');
+  assert.equal(sourced.status, 'filled');
+  assert.equal(sourced.quote, 'Fra salgsmøtet har vi notert at dere ikke ønsker noe her. Stemmer det?');
   assertCleanSpokenQuotes(email);
   assertCleanSpokenQuotes(online);
   assertCleanSpokenQuotes(edits);
+});
+
+const MATRIX_SAMPLES = {
+  'website.goal.category': 'call',
+  'website.domain.ownership': 'owned',
+  'website.domain.setup': 'help-requested',
+  'website.sections': [
+    { route: '/', sectionKind: 'chrome.header', action: 'keep', note: '' },
+    { route: '/', sectionKind: 'footer', action: 'drop', note: 'Fjern bunnteksten.' },
+    { route: '/om-oss', sectionKind: 'hero', action: 'custom', note: 'Nytt bilde' },
+  ],
+  'website.pages.important': ['/', '/kontakt'],
+  'website.pages.new': [{ title: 'Priser', route: '/priser', cloneFrom: '' }],
+  'website.routing.nav': [{ label: 'Hjem', route: '/' }, { label: 'Kontakt', route: '/kontakt' }],
+  'website.edits': [
+    { kind: 'text', target: '/ site', ask: 'Bytt telefonnummer.' },
+    { kind: 'media', target: '/kontakt chrome.header', ask: 'Ny logo' },
+    { kind: 'text', target: 'site', ask: 'Kortere tekst' },
+  ],
+  'website.outOfScope': ['nettbutikk', 'booking.'],
+  'business.language': 'no',
+  'business.onlineOnly': true,
+  'business.email': 'post@fiktiv.example',
+  'business.phone': '+4700000001.',
+};
+const MATRIX_LISTS = ['website.sections', 'website.pages.important', 'website.pages.new', 'website.routing.nav', 'website.edits', 'website.outOfScope'];
+const MATRIX_SOURCE = { kind: 'transcript', purpose: 'workshop' };
+const RAW_CODES = /^\/|\bsite\b|chrome\.|\bhero\b|\bno\b|town-only|hidden|\bnb\b|\bkeep\b|\bdrop\b|\bcustom\b|sectionKind/;
+
+function matrixProfile(entry, mode) {
+  const path = entry.fieldPath;
+  const [scope, ...rest] = path.split('.');
+  const value = MATRIX_SAMPLES[path] ?? 'eksempelverdi';
+  const profile = { fieldStatus: { [path]: 'filled' }, factSources: {}, setBy: {} };
+  const put = (v) => {
+    let cursor = (profile[scope] = {});
+    rest.forEach((key, index) => {
+      if (index === rest.length - 1) cursor[key] = v;
+      else cursor = (cursor[key] = {});
+    });
+  };
+  if (mode === 'source') { put(value); profile.factSources[path] = MATRIX_SOURCE; }
+  else if (mode === 'nosource') put(value);
+  else if (mode === 'empty-admin') { put([]); profile.setBy[path] = 'admin:fiktiv'; }
+  else if (mode === 'empty-source') { put([]); profile.factSources[path] = MATRIX_SOURCE; }
+  else if (mode === 'empty-bare') put([]);
+  return profile;
+}
+
+function matrixConflict(entry, kind) {
+  const path = entry.fieldPath;
+  const a = MATRIX_SAMPLES[path] ?? 'Verdi A';
+  const b = path === 'website.goal.category' ? 'book' : path === 'website.domain.ownership' ? 'buy' : path === 'business.onlineOnly' ? false : path === 'business.language' ? 'en' : (typeof a === 'string' ? `${a} to` : a);
+  const candidates = kind === 'none' ? undefined
+    : kind === 'one' ? [{ value: a, kind: 'client' }]
+      : kind === 'same' ? [{ value: a, kind: 'client' }, { value: b, kind: 'client' }]
+        : [{ value: a, kind: 'client' }, { value: b, kind: 'transcript', purpose: 'workshop' }];
+  return { fieldStatus: { [path]: 'conflict' }, openQuestions: [{ path, winner: 'client', ...(candidates ? { candidates } : {}) }] };
+}
+
+test('every bank entry speaks clean quotes in every state', () => {
+  let rendered = 0;
+  let confirms = 0;
+  const check = (guide, label, confirmOnly) => {
+    for (const line of linesOf(guide)) {
+      if (line.spoken === false) continue;
+      const quotes = [line.quote, ...(line.items || []).map((item) => item.quote)].filter(Boolean);
+      for (const quote of quotes) {
+        const where = `${label} ${line.fieldPath} [${line.status}]: ${quote}`;
+        assert.doesNotMatch(quote, RAW_CODES, where);
+        assert.doesNotMatch(quote, /\.\.(?!\.)|  |\{|\}/, where);
+        assert.match(quote, /[?.]$/, where);
+        assert.doesNotMatch(quote, /\bstår hos oss\b|salgskortet|malanalysen/, where);
+        if (line.status !== 'open' && quote === line.quote) {
+          confirms += 1;
+          assert.doesNotMatch(quote, /\bingen\b/i, where);
+        }
+        rendered += 1;
+      }
+    }
+  };
+  for (const entry of questionBank.entries) {
+    const path = entry.fieldPath;
+    const modes = ['source', 'nosource', ...(MATRIX_LISTS.includes(path) ? ['empty-admin', 'empty-source', 'empty-bare'] : [])];
+    check(buildWorkshopGuide({ questionBank }), 'open');
+    for (const mode of modes) {
+      if (entry.dataSet === 'internal') continue;
+      const guide = buildWorkshopGuide({ questionBank, profile: matrixProfile(entry, mode) });
+      const line = lineAt(guide, path);
+      if (mode === 'empty-bare') assert.equal(line.status, 'open', `${path} bare empty list`);
+      if (mode.startsWith('empty') && mode !== 'empty-bare') {
+        assert.equal(line.status, 'filled', `${path} ${mode}`);
+        assert.match(line.text, /^Ingen \((bekreftet av admin|fra salgsmøtet|fra workshopen)\)$/);
+      }
+      check(guide, mode);
+    }
+    for (const kind of ['none', 'one', 'two', 'same']) {
+      const guide = buildWorkshopGuide({ questionBank, profile: matrixConflict(entry, kind) });
+      const line = lineAt(guide, path);
+      assert.equal(line.status, 'conflict', `${path} ${kind}`);
+      if (entry.dataSet !== 'internal' && line.spoken !== false) {
+        if (kind === 'none') assert.equal(line.quote, entry.question, path);
+        if (kind === 'one') assert.match(line.quote, /^Kundedata sa .+\. Stemmer det\?$/, path);
+        if (kind === 'same') assert.match(line.quote, /^Kundedata har både .+ og .+\. Hvilken er riktig\?$/, path);
+        if (kind === 'two') assert.match(line.quote, / sa .+, .* sa .+\. Hva er riktig\?$/, path);
+      }
+      check(guide, `conflict-${kind}`);
+    }
+  }
+  assert.ok(rendered > 150, `rendered ${rendered}`);
+  assert.ok(confirms > 40, `confirms ${confirms}`);
+});
+
+test('spoken words: edits, sections, menu, pages, address, language, wording', () => {
+  const guide = buildWorkshopGuide({
+    questionBank,
+    profile: {
+      website: {
+        edits: [{ kind: 'text', target: '/ site', ask: 'Bytt telefonnummer.' }, { kind: 'media', target: '/kontakt chrome.header', ask: 'Ny logo' }],
+        sections: [{ route: '/', sectionKind: 'footer', action: 'drop', note: 'Fjern bunnteksten' }, { route: '/kontakt', sectionKind: 'gallery', action: 'custom' }],
+        routing: { nav: [{ label: 'Hjem', route: '/' }, { label: 'Kontakt', route: '/kontakt' }] },
+        pages: { important: ['/', '/kontakt'] },
+      },
+      fieldStatus: { 'website.edits': 'filled', 'website.sections': 'filled', 'website.routing.nav': 'filled', 'website.pages.important': 'filled' },
+      factSources: {
+        'website.edits': MATRIX_SOURCE, 'website.sections': MATRIX_SOURCE, 'website.routing.nav': MATRIX_SOURCE, 'website.pages.important': MATRIX_SOURCE,
+      },
+    },
+  });
+  assert.equal(lineAt(guide, 'website.edits').quote, 'Vi har skrevet ned disse endringene fra workshopen: på forsiden «Bytt telefonnummer»; på kontaktsiden «Ny logo». Mangler det noe?');
+  assert.match(lineAt(guide, 'website.edits').text, /\/ site: Bytt telefonnummer/);
+  assert.equal(lineAt(guide, 'website.sections').quote, 'Fra workshopen har vi disse seksjonene: en seksjon på forsiden fjernes (Fjern bunnteksten); galleri på kontaktsiden legges til. Er det fortsatt slik dere vil ha det?');
+  assert.match(lineAt(guide, 'website.routing.nav').quote, /Menyen ble Hjem, Kontakt i workshopen/);
+  assert.match(lineAt(guide, 'website.pages.important').quote, /de viktigste sidene forsiden, kontaktsiden\./);
+
+  const address = (ref, extra = {}) => lineAt(buildWorkshopGuide({
+    questionBank,
+    bank: extra.bank,
+    facts: { contact: { addressVisibility: 'hidden', serviceArea: 'hele Østlandet' } },
+    profile: { business: { address: { ref } }, fieldStatus: { 'business.address': 'filled' }, setBy: { 'business.address': 'ai:brief-sales@abcd1234' } },
+  }), 'business.address');
+  for (const ref of ['facts.contact.addressVisibility', 'facts.contact.serviceArea']) {
+    const open = address(ref);
+    assert.equal(open.status, 'open', ref);
+    assert.doesNotMatch(JSON.stringify(open), /hidden|Østlandet/);
+    const viaBank = address(ref, { bank: { generalInfo: { companyAddress: 'Eksempelgata 1' }, websiteCreatorQuestions: { town: 'Eksempelby' } } });
+    assert.equal(viaBank.status, 'filled');
+    assert.equal(viaBank.value, 'Eksempelgata 1, Eksempelby');
+    assert.equal(viaBank.source, 'Kundedata');
+    assert.doesNotMatch(JSON.stringify(viaBank), /hidden|Østlandet|salgsmøtet/);
+  }
+
+  const language = (value, extra = {}) => lineAt(buildWorkshopGuide({
+    questionBank,
+    facts: { language: value },
+    profile: { business: { language: { ref: 'facts.language' } }, fieldStatus: { 'business.language': 'filled' }, ...extra },
+  }), 'business.language');
+  const sourced = { factSources: { 'business.language': { kind: 'client' } } };
+  const words = { no: 'norsk (bokmål)', nb: 'norsk (bokmål)', nob: 'norsk (bokmål)', nn: 'nynorsk', nno: 'nynorsk', en: 'engelsk', sv: 'svensk', da: 'dansk', de: 'tysk' };
+  for (const [code, word] of Object.entries(words)) {
+    const line = language(code, sourced);
+    assert.equal(line.status, 'filled', code);
+    assert.equal(line.quote, `Språket er ${word} ifølge Kundedata. Riktig?`);
+  }
+  const unknown = language('fi', sourced);
+  assert.equal(unknown.status, 'open');
+  assert.match(unknown.text, /fi/);
+  assert.equal(unknown.quote, 'Hvilke språk skal nettsiden ha?');
+  assert.equal(language('no').status, 'open');
+  assert.equal(language('no', { setBy: { 'business.language': 'admin:fiktiv' } }).status, 'filled');
+
+  const sentence = (path, value) => {
+    const [scope, ...rest] = path.split('.');
+    const profile = { fieldStatus: { [path]: 'filled' } };
+    let cursor = (profile[scope] = {});
+    rest.forEach((key, index) => { if (index === rest.length - 1) cursor[key] = value; else cursor = (cursor[key] = {}); });
+    return lineAt(buildWorkshopGuide({ questionBank, profile }), path).quote;
+  };
+  assert.equal(sentence('business.email', 'post@fiktiv.example'), 'Vi har e-postadressen post@fiktiv.example. Er det den dere vil bruke?');
+  assert.equal(sentence('business.phone', '+4700000001'), 'Vi har telefonnummeret +4700000001. Skal det være det som vises?');
+  assert.equal(sentence('business.companyName', 'Fiktiv AS.'), 'Firmanavnet deres er Fiktiv AS. Er det riktig?');
+  const kundedata = lineAt(buildWorkshopGuide({
+    questionBank,
+    profile: { website: { outOfScope: ['nettbutikk'] }, fieldStatus: { 'website.outOfScope': 'filled' }, factSources: { 'website.outOfScope': { kind: 'client' } } },
+  }), 'website.outOfScope');
+  assert.equal(kundedata.quote, 'I Kundedata står det at nettbutikk ikke er med nå, stemmer det?');
 });
 
 test('address and socials objects of refs join the present parts', () => {
@@ -446,7 +642,7 @@ test('portal fills an empty website field and is not asked again', () => {
   assert.equal(lineAt(guide, 'website.goal.text').source, 'Kundedata');
   assert.match(lineAt(guide, 'website.goal.text').quote, /Ring oss/);
   assert.equal(lineAt(guide, 'website.goal.url').value, 'tel:+4700000099');
-  assert.equal(lineAt(guide, 'website.pages.important').value, '/priser');
+  assert.equal(lineAt(guide, 'website.pages.important').value, 'prissiden');
   assert.equal(lineAt(guide, 'website.sections').value, 'Anmeldelser');
   assert.equal(lineAt(guide, 'website.domain.name').value, 'primary.example');
   assert.equal(lineAt(guide, 'website.goal.category').status, 'open');
@@ -657,6 +853,7 @@ test('every bank entry renders a full sentence without a source', () => {
   let checked = 0;
   for (const entry of questionBank.entries) {
     if (entry.dataSet === 'internal' || !entry.confirm) continue;
+    if (entry.fieldPath === 'business.language') continue; // an unsourced language is asked, see the matrix test
     const sample = samples[entry.fieldPath] || 'eksempelverdi';
     const [scope, ...rest] = entry.fieldPath.split('.');
     const profile = { fieldStatus: { [entry.fieldPath]: 'filled' } };
@@ -701,13 +898,13 @@ test('website.edits speak target and ask, sections speak a Norwegian kind', () =
     },
   });
   const edits = lineAt(guide, 'website.edits');
-  assert.equal(edits.value, '/ hero: Ny overskrift, /om: Nytt bilde');
+  assert.equal(edits.value, 'på forsiden «Ny overskrift»; på siden om oss «Nytt bilde»');
+  assert.doesNotMatch(edits.quote, /hero|\/om/);
   assert.doesNotMatch(edits.quote, /\btext\b|\bimage\b/);
   const sections = lineAt(guide, 'website.sections');
-  assert.match(sections.quote, /anmeldelser beholdes/);
+  assert.match(sections.quote, /anmeldelser på forsiden beholdes; en seksjon på forsiden fjernes/);
   assert.doesNotMatch(sections.quote, /reviews|zzz-custom/);
   assert.match(sections.text, /zzz-custom/);
-  assert.doesNotMatch(sections.text, /reviews/);
 });
 
 test('a card candidate with a purpose is the card, and unspoken conflicts carry no item quotes', () => {

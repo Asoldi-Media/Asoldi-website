@@ -37,6 +37,16 @@ function bekreftSummary(line: ScriptLine) {
   return 'Bekreft';
 }
 
+// The summary already says "Bekreft: value (fra source)", so the details do not repeat it.
+function detailText(line: ScriptLine) {
+  const text = String(line.text || '').trim();
+  const value = String(line.value || '').trim();
+  const source = String(line.source || '').trim();
+  if (!text) return '';
+  if (value && (text === value || (source && text === `${value} (fra ${source})`))) return '';
+  return text;
+}
+
 function ItemList({ items, keyPrefix }: { items: ScriptItem[]; keyPrefix: string }) {
   return (
     <ul className="mt-1 list-disc space-y-1 pl-4">
@@ -132,6 +142,7 @@ function renderLine(
       <li key={`${stageTitle}-${lineIndex}`} data-spoken="false" className="text-[#6B7280]">
         {labelled ? null : <span className="font-medium">Internt</span>}
         {note ? <span>{labelled ? '' : ' '}{note}</span> : null}
+        {line.items?.length ? <ItemList items={line.items} keyPrefix={`${stageTitle}-${lineIndex}-s`} /> : null}
       </li>
     );
   }
@@ -143,9 +154,9 @@ function renderLine(
             <ChevronRight size={14} className="mr-1 inline text-[#FF5B00]" />
             {bekreftSummary(line)}
           </summary>
-          {line.text || line.quote || line.items?.length ? (
+          {detailText(line) || line.quote || line.items?.length ? (
             <div className="mt-1 pl-4 text-[#374151]">
-              {line.text ? <span>{line.text}</span> : null}
+              {detailText(line) ? <span>{detailText(line)}</span> : null}
               {line.quote ? <span className="text-[#111827]"> «{line.quote}»</span> : null}
               {line.items?.length ? <ItemList items={line.items} keyPrefix={`${stageTitle}-${lineIndex}-f`} /> : null}
             </div>
