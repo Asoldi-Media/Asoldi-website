@@ -943,3 +943,23 @@ test('an admin review value drops the meeting quote, speaker and meeting from it
   for (const key of ['quote', 'speaker', 'meetingId', 'quoteVerified', 'purpose', 'confidence']) assert.equal(key in source, false, key);
   assert.equal(validateDeliveryBrief(brief).valid, true, JSON.stringify(validateDeliveryBrief(brief).errors));
 });
+
+// Round 10: the admin logo source and the "domain" key.
+test('an admin review of the logo text leaves no meeting quote in the logo source', () => {
+  const brief = r8Brief({
+    items: [fact('logo.wordmarkSpec.text', 'Salong Eksempel', 'workshop')],
+    reviews: { facts: { 'logo.wordmarkSpec.text': { status: 'accepted', value: 'Eksempel', by: 'anna', at: '2026-12-01T10:00:00.000Z' } } },
+  });
+  assert.equal(brief.facts.logo.wordmarkSpec.text, 'Eksempel');
+  assert.deepEqual(brief.facts.logo.wordmarkSpec.source, { kind: 'admin' });
+  assert.equal(validateDeliveryBrief(brief).valid, true, JSON.stringify(validateDeliveryBrief(brief).errors));
+});
+
+test('a plain "domain" key skips the name pass only for a contact or identity domain', () => {
+  const opts = { names: [{ name: 'Kari Fiktivsen', role: 'client' }], phoneBlockKeys: ['40000123'] };
+  const brief = { facts: { claims: { regulated: { domain: 'Kari-Fiktivsen' } }, contact: { domain: 'Kari-Fiktivsen' } }, cmsSetup: { productionDomain: 'Kari-Fiktivsen' } };
+  backstopBrief(brief, opts);
+  assert.equal(brief.facts.claims.regulated.domain, 'kunden');
+  assert.equal(brief.facts.contact.domain, 'Kari-Fiktivsen');
+  assert.equal(brief.cmsSetup.productionDomain, 'Kari-Fiktivsen');
+});
