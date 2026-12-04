@@ -1,0 +1,134 @@
+{
+  "schema": "asoldi.brief.profile/1",
+  "fictional": true,
+  "name": "Advokat Eksempel og Co (fiktiv)",
+  "website": {
+    "goal": {
+      "category": "quote",
+      "text": "Be om en vurdering",
+      "url": "/kontakt"
+    },
+    "domain": {
+      "name": "eksempel-advokat.example",
+      "status": "transfer"
+    },
+    "sections": [
+      {
+        "route": "/",
+        "sectionKind": "team",
+        "action": "keep",
+        "note": ""
+      }
+    ],
+    "pages": {
+      "important": [
+        "/",
+        "/rettsomrader"
+      ],
+      "new": [
+        {
+          "title": "Priser",
+          "route": "/priser",
+          "cloneFrom": "/rettsomrader"
+        }
+      ]
+    },
+    "routing": {
+      "nav": [
+        {
+          "label": "Rettsområder",
+          "route": "/rettsomrader"
+        },
+        {
+          "label": "Kontakt",
+          "route": "/kontakt"
+        }
+      ]
+    },
+    "edits": [],
+    "outOfScope": [
+      "Klientportal"
+    ]
+  },
+  "business": {
+    "companyName": {
+      "ref": "facts.identity.brandName"
+    },
+    "industry": {
+      "ref": "facts.identity.industry"
+    },
+    "orgNumber": {
+      "ref": "facts.identity.orgNumber"
+    },
+    "email": {
+      "ref": "facts.contact.email"
+    },
+    "phone": {
+      "ref": "facts.contact.phone"
+    },
+    "address": {
+      "ref": "facts.contact.address"
+    },
+    "openingHours": {
+      "ref": "facts.contact.openingHours"
+    },
+    "socials": {
+      "ref": "facts.socials.instagram"
+    },
+    "businessWhat": {
+      "ref": "facts.positioning.businessWhat"
+    },
+    "audience": {
+      "ref": "facts.positioning.audience"
+    },
+    "tone": {
+      "ref": "facts.positioning.toneOfVoice"
+    },
+    "language": {
+      "kundedata": "language"
+    }
+  },
+  "internal": {
+    "callNumber": "+4700000005",
+    "ownerName": "Eva Eksempel",
+    "contactPersons": [
+      {
+        "name": "Per Eksempel",
+        "role": "Partner"
+      }
+    ],
+    "salesRead": "Forsiktig, vil ha juridisk presist språk. Eva bestemmer."
+  },
+  "fieldStatus": {
+    "website.goal.category": "conflict",
+    "website.goal.text": "filled",
+    "website.goal.url": "filled",
+    "website.domain.name": "filled",
+    "website.domain.status": "filled",
+    "website.sections": "filled",
+    "website.pages.important": "filled",
+    "website.pages.new": "filled",
+    "website.routing.nav": "filled",
+    "website.edits": "filled",
+    "website.outOfScope": "filled",
+    "business.companyName": "filled",
+    "business.industry": "filled",
+    "business.orgNumber": "filled",
+    "business.email": "filled",
+    "business.phone": "filled",
+    "business.address": "filled",
+    "business.openingHours": "filled",
+    "business.socials": "filled",
+    "business.businessWhat": "filled",
+    "business.audience": "filled",
+    "business.tone": "filled",
+    "business.language": "filled",
+    "internal.callNumber": "filled",
+    "internal.ownerName": "filled",
+    "internal.contactPersons": "filled",
+    "internal.salesRead": "filled"
+  },
+  "setBy": {
+    "website.goal.category": "client"
+  }
+}

@@ -1,0 +1,147 @@
+{
+  "schema": "asoldi.brief.profile/1",
+  "fictional": true,
+  "name": "Rørlegger Testesen AS (fiktiv)",
+  "website": {
+    "goal": {
+      "category": "call",
+      "text": "Ring oss nå",
+      "url": "tel:+4700000001"
+    },
+    "domain": {
+      "name": "testesen-ror.example",
+      "status": "own"
+    },
+    "sections": [
+      {
+        "route": "/",
+        "sectionKind": "reviews",
+        "action": "keep",
+        "note": ""
+      },
+      {
+        "route": "/",
+        "sectionKind": "gallery",
+        "action": "drop",
+        "note": "Ingen bilder ennå"
+      }
+    ],
+    "pages": {
+      "important": [
+        "/",
+        "/tjenester"
+      ],
+      "new": [
+        {
+          "title": "Akutt vakt",
+          "route": "/akutt",
+          "cloneFrom": "/tjenester"
+        }
+      ]
+    },
+    "routing": {
+      "nav": [
+        {
+          "label": "Tjenester",
+          "route": "/tjenester"
+        },
+        {
+          "label": "Akutt vakt",
+          "route": "/akutt"
+        }
+      ]
+    },
+    "edits": [
+      {
+        "kind": "text",
+        "target": "/ hero",
+        "ask": "Overskrift: Rørlegger i hele regionen"
+      }
+    ],
+    "outOfScope": [
+      "Nettbutikk"
+    ]
+  },
+  "business": {
+    "companyName": {
+      "ref": "facts.identity.brandName"
+    },
+    "industry": {
+      "ref": "facts.identity.industry"
+    },
+    "orgNumber": {
+      "ref": "facts.identity.orgNumber"
+    },
+    "email": {
+      "ref": "facts.contact.email"
+    },
+    "phone": {
+      "ref": "facts.contact.phone"
+    },
+    "address": {
+      "ref": "facts.contact.address"
+    },
+    "openingHours": {
+      "ref": "facts.contact.openingHours"
+    },
+    "socials": {
+      "ref": "facts.socials.instagram"
+    },
+    "businessWhat": {
+      "ref": "facts.positioning.businessWhat"
+    },
+    "audience": {
+      "ref": "facts.positioning.audience"
+    },
+    "tone": {
+      "ref": "facts.positioning.toneOfVoice"
+    },
+    "language": {
+      "kundedata": "language"
+    }
+  },
+  "internal": {
+    "callNumber": "+4700000002",
+    "ownerName": "Ola Testesen",
+    "contactPersons": [
+      {
+        "name": "Kari Testesen",
+        "role": "Kontor",
+        "phone": "+4700000003"
+      }
+    ],
+    "salesRead": "Praktisk, vil ha det enkelt. Redd for lange møter."
+  },
+  "fieldStatus": {
+    "website.goal.category": "filled",
+    "website.goal.text": "filled",
+    "website.goal.url": "filled",
+    "website.domain.name": "filled",
+    "website.domain.status": "filled",
+    "website.sections": "filled",
+    "website.pages.important": "filled",
+    "website.pages.new": "filled",
+    "website.routing.nav": "filled",
+    "website.edits": "filled",
+    "website.outOfScope": "filled",
+    "business.companyName": "filled",
+    "business.industry": "filled",
+    "business.orgNumber": "filled",
+    "business.email": "filled",
+    "business.phone": "filled",
+    "business.address": "filled",
+    "business.openingHours": "filled",
+    "business.socials": "filled",
+    "business.businessWhat": "filled",
+    "business.audience": "filled",
+    "business.tone": "filled",
+    "business.language": "filled",
+    "internal.callNumber": "filled",
+    "internal.ownerName": "filled",
+    "internal.contactPersons": "filled",
+    "internal.salesRead": "filled"
+  },
+  "setBy": {
+    "website.goal.category": "admin:fiktiv-anna"
+  }
+}

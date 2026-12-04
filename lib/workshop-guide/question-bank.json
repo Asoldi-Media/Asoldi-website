@@ -1,0 +1,331 @@
+{
+  "schema": "asoldi.workshop-question-bank/1",
+  "note": "One entry per profile field. Norwegian, short and spoken. confirm is used when a value exists; {value} and {source} are filled by the guide. dataSet internal is shown to staff only.",
+  "stages": [
+    "Mål og CTA",
+    "Sider og ruting",
+    "Seksjoner",
+    "Endringsliste",
+    "Domene og tilgang",
+    "Bedrift og kontakt",
+    "Internt",
+    "Utenfor scope"
+  ],
+  "entries": [
+    {
+      "id": "website-goal-category",
+      "fieldPath": "website.goal.category",
+      "dataSet": "website",
+      "stage": "Mål og CTA",
+      "question": "Hva er det viktigste dere vil at besøkende skal gjøre på nettsiden? Ringe, booke, be om tilbud, kjøpe?",
+      "confirm": "Vi har {value} som hovedmål fra {source}, stemmer det?",
+      "followUps": [
+        "Hvis flere: hvilken kommer først?",
+        "Er det noe dere vil at de skal gjøre i stedet?"
+      ]
+    },
+    {
+      "id": "website-goal-text",
+      "fieldPath": "website.goal.text",
+      "dataSet": "website",
+      "stage": "Mål og CTA",
+      "question": "Hva skal det stå på hovedknappen?",
+      "confirm": "Vi har knappeteksten «{value}» fra {source}, stemmer det?",
+      "followUps": [
+        "Skal den samme knappen stå øverst og nederst på forsiden?"
+      ]
+    },
+    {
+      "id": "website-goal-url",
+      "fieldPath": "website.goal.url",
+      "dataSet": "website",
+      "stage": "Mål og CTA",
+      "question": "Hvor skal knappen sende folk? Telefon, skjema, bookingside?",
+      "confirm": "Vi har lenken {value} for knappen fra {source}, stemmer det?",
+      "followUps": [
+        "Finnes bookingsystemet allerede, og hva heter det?",
+        "Hvilket telefonnummer skal knappen ringe?"
+      ]
+    },
+    {
+      "id": "website-domain-name",
+      "fieldPath": "website.domain.name",
+      "dataSet": "website",
+      "stage": "Domene og tilgang",
+      "question": "Hvilket domene skal nettsiden ligge på?",
+      "confirm": "Vi har domenet {value} fra {source}, stemmer det?",
+      "followUps": [
+        "Skal vi bruke et domene dere har, eller kjøpe et nytt?",
+        "Hvem eier domenet i dag?"
+      ]
+    },
+    {
+      "id": "website-domain-status",
+      "fieldPath": "website.domain.status",
+      "dataSet": "website",
+      "stage": "Domene og tilgang",
+      "question": "Har dere tilgang til domenet, og hvem kan flytte eller peke det for oss?",
+      "confirm": "Vi har domenestatusen «{value}» fra {source}, stemmer det?",
+      "followUps": [
+        "Hvem har innloggingen hos domeneleverandøren?",
+        "Kan dere gi oss tilgang i dag, eller skal noen andre gjøre det?"
+      ]
+    },
+    {
+      "id": "website-sections",
+      "fieldPath": "website.sections",
+      "dataSet": "website",
+      "stage": "Seksjoner",
+      "question": "Vi går gjennom forsiden: hvilke seksjoner vil dere beholde, fjerne eller ha nye av?",
+      "confirm": "Vi har seksjonene {value} fra {source}, stemmer det?",
+      "followUps": [
+        "Er det noe dere vil ha med som vi ikke har snakket om?",
+        "Er det en seksjon dere ikke liker?",
+        "Skal noe flyttes høyere opp?"
+      ]
+    },
+    {
+      "id": "website-pages-important",
+      "fieldPath": "website.pages.important",
+      "dataSet": "website",
+      "stage": "Sider og ruting",
+      "question": "Hvilke sider er viktigst for dere?",
+      "confirm": "Vi har de viktigste sidene {value} fra {source}, stemmer det?",
+      "followUps": [
+        "Hvilken side får flest besøk i dag?",
+        "Er det noen sider som må være klare ved lansering?"
+      ]
+    },
+    {
+      "id": "website-pages-new",
+      "fieldPath": "website.pages.new",
+      "dataSet": "website",
+      "stage": "Sider og ruting",
+      "question": "Trenger dere nye sider vi ikke har laget ennå?",
+      "confirm": "Vi har ønsket om nye sider: {value} fra {source}, stemmer det?",
+      "followUps": [
+        "Skal den bygges som en av de eksisterende sidene?",
+        "Hva skal siden hete i menyen?"
+      ]
+    },
+    {
+      "id": "website-routing-nav",
+      "fieldPath": "website.routing.nav",
+      "dataSet": "website",
+      "stage": "Sider og ruting",
+      "question": "Hva skal stå i menyen, og i hvilken rekkefølge?",
+      "confirm": "Vi har menyen {value} fra {source}, stemmer det?",
+      "followUps": [
+        "Skal noe ligge under en undermeny?",
+        "Skal det være en egen knapp helt til høyre?"
+      ]
+    },
+    {
+      "id": "website-edits",
+      "fieldPath": "website.edits",
+      "dataSet": "website",
+      "stage": "Endringsliste",
+      "question": "Er det noe konkret dere vil endre: tekst, bilder, lenker eller produkter?",
+      "confirm": "Vi har endringene {value} fra {source}, stemmer det?",
+      "followUps": [
+        "Har dere bildet eller teksten klar, eller skal vi skrive den?",
+        "Hvor på siden gjelder det?",
+        "Er dette viktig for lansering, eller kan det vente?"
+      ]
+    },
+    {
+      "id": "website-outOfScope",
+      "fieldPath": "website.outOfScope",
+      "dataSet": "website",
+      "stage": "Utenfor scope",
+      "question": "Er det noe dere har nevnt som vi ikke skal gjøre nå?",
+      "confirm": "Vi har at {value} ikke skal være med fra {source}, stemmer det?",
+      "followUps": [
+        "Skal det tas senere, eller aldri?",
+        "Vet dere hva det vil koste å ta det med?"
+      ]
+    },
+    {
+      "id": "business-companyName",
+      "fieldPath": "business.companyName",
+      "dataSet": "business",
+      "stage": "Bedrift og kontakt",
+      "question": "Hva heter bedriften offisielt?",
+      "confirm": "Vi har firmanavnet {value} fra {source}, stemmer det?",
+      "followUps": [
+        "Bruker dere et annet navn utad enn i registeret?"
+      ]
+    },
+    {
+      "id": "business-industry",
+      "fieldPath": "business.industry",
+      "dataSet": "business",
+      "stage": "Bedrift og kontakt",
+      "question": "Hva slags virksomhet er dere, med egne ord?",
+      "confirm": "Vi har bransjen {value} fra {source}, stemmer det?",
+      "followUps": [
+        "Hvilken tjeneste lever dere mest på?"
+      ]
+    },
+    {
+      "id": "business-orgNumber",
+      "fieldPath": "business.orgNumber",
+      "dataSet": "business",
+      "stage": "Bedrift og kontakt",
+      "question": "Hva er organisasjonsnummeret?",
+      "confirm": "Vi har organisasjonsnummeret {value} fra {source}, stemmer det?",
+      "followUps": [
+        "Er det samme firma som skal stå som avsender på nettsiden?"
+      ]
+    },
+    {
+      "id": "business-email",
+      "fieldPath": "business.email",
+      "dataSet": "business",
+      "stage": "Bedrift og kontakt",
+      "question": "Hvilken e-postadresse skal kundene bruke?",
+      "confirm": "Vi har e-posten {value} fra {source}, stemmer det?",
+      "followUps": [
+        "Skal skjemaet sende til samme adresse?"
+      ]
+    },
+    {
+      "id": "business-phone",
+      "fieldPath": "business.phone",
+      "dataSet": "business",
+      "stage": "Bedrift og kontakt",
+      "question": "Hvilket telefonnummer skal stå på nettsiden?",
+      "confirm": "Vi har telefonnummeret {value} fra {source}, stemmer det?",
+      "followUps": [
+        "Er det samme nummer dere svarer på i åpningstiden?"
+      ]
+    },
+    {
+      "id": "business-address",
+      "fieldPath": "business.address",
+      "dataSet": "business",
+      "stage": "Bedrift og kontakt",
+      "question": "Hvilken adresse skal stå på nettsiden, eller jobber dere bare ute hos kunder?",
+      "confirm": "Vi har adressen {value} fra {source}, stemmer det?",
+      "followUps": [
+        "Skal hele adressen vises, eller bare stedet?",
+        "Hvilket område dekker dere?"
+      ]
+    },
+    {
+      "id": "business-openingHours",
+      "fieldPath": "business.openingHours",
+      "dataSet": "business",
+      "stage": "Bedrift og kontakt",
+      "question": "Hva er åpningstidene?",
+      "confirm": "Vi har åpningstidene {value} fra {source}, stemmer det?",
+      "followUps": [
+        "Er det avvik i ferier?",
+        "Er det åpent etter avtale?"
+      ]
+    },
+    {
+      "id": "business-socials",
+      "fieldPath": "business.socials",
+      "dataSet": "business",
+      "stage": "Bedrift og kontakt",
+      "question": "Hvilke sosiale medier bruker dere?",
+      "confirm": "Vi har kanalene {value} fra {source}, stemmer det?",
+      "followUps": [
+        "Skal de vises på nettsiden?",
+        "Er kontoene aktive?"
+      ]
+    },
+    {
+      "id": "business-businessWhat",
+      "fieldPath": "business.businessWhat",
+      "dataSet": "business",
+      "stage": "Bedrift og kontakt",
+      "question": "Hva gjør dere, i to setninger, slik dere ville sagt det til en ny kunde?",
+      "confirm": "Vi har beskrivelsen «{value}» fra {source}, stemmer det?",
+      "followUps": [
+        "Hva er hovedproduktet eller hovedtjenesten?"
+      ]
+    },
+    {
+      "id": "business-audience",
+      "fieldPath": "business.audience",
+      "dataSet": "business",
+      "stage": "Bedrift og kontakt",
+      "question": "Hvem er kundene deres?",
+      "confirm": "Vi har målgruppen {value} fra {source}, stemmer det?",
+      "followUps": [
+        "Privat eller bedrift?",
+        "Lokalt eller over hele landet?"
+      ]
+    },
+    {
+      "id": "business-tone",
+      "fieldPath": "business.tone",
+      "dataSet": "business",
+      "stage": "Bedrift og kontakt",
+      "question": "Hvordan skal nettsiden høres ut? Mer formell eller mer uformell?",
+      "confirm": "Vi har tonen {value} fra {source}, stemmer det?",
+      "followUps": [
+        "Skal vi du-e eller være mer formelle?"
+      ]
+    },
+    {
+      "id": "business-language",
+      "fieldPath": "business.language",
+      "dataSet": "business",
+      "stage": "Bedrift og kontakt",
+      "question": "Hvilke språk skal nettsiden ha?",
+      "confirm": "Vi har språket {value} fra {source}, stemmer det?",
+      "followUps": [
+        "Trenger dere engelsk i tillegg?"
+      ]
+    },
+    {
+      "id": "internal-callNumber",
+      "fieldPath": "internal.callNumber",
+      "dataSet": "internal",
+      "stage": "Internt",
+      "question": "Hvilket nummer ringer vi for å nå kunden?",
+      "confirm": "Vi har nummeret {value} fra {source}, stemmer det?",
+      "followUps": [
+        "Når på dagen svarer de best?"
+      ]
+    },
+    {
+      "id": "internal-ownerName",
+      "fieldPath": "internal.ownerName",
+      "dataSet": "internal",
+      "stage": "Internt",
+      "question": "Hva heter eieren eller den som bestemmer?",
+      "confirm": "Vi har eieren {value} fra {source}, stemmer det?",
+      "followUps": [
+        "Skal vi snakke med eieren eller noen andre om nettsiden?"
+      ]
+    },
+    {
+      "id": "internal-contactPersons",
+      "fieldPath": "internal.contactPersons",
+      "dataSet": "internal",
+      "stage": "Internt",
+      "question": "Hvem andre hos dere skal vi snakke med om innhold og godkjenning?",
+      "confirm": "Vi har kontaktpersonene {value} fra {source}, stemmer det?",
+      "followUps": [
+        "Hvem godkjenner til slutt?",
+        "Hva er rollen deres?"
+      ]
+    },
+    {
+      "id": "internal-salesRead",
+      "fieldPath": "internal.salesRead",
+      "dataSet": "internal",
+      "stage": "Internt",
+      "question": "Intern: hva vet vi om kunden fra salget som hjelper i workshopen?",
+      "confirm": "Vi har notatet fra salg «{value}» fra {source}, stemmer det?",
+      "followUps": [
+        "Er det noe de er sensitive for?",
+        "Hva motiverte dem til å si ja?"
+      ]
+    }
+  ]
+}
