@@ -108,6 +108,44 @@ test('the spend cap refuses the next call before it can pass the cap', async () 
   assert.equal(budget.stopped, true);
 });
 
+test('billed failures count toward the cap and stop the run once it is reached', async () => {
+  let calls = 0;
+  const inner = { async json() { calls += 1; throw Object.assign(new Error('provider-error'), { allRows: [{ usd: 0.6 }] }); } };
+  const budget = { max: 1, spent: 0, stopped: false };
+  const llm = budgetLlm(inner, budget);
+  for (let i = 0; i < 5; i += 1) {
+    await assert.rejects(llm.json({}));
+  }
+  assert.equal(calls, 1);
+  assert.equal(budget.spent, 0.6);
+  assert.equal(budget.stopped, true);
+});
+
+test('a failure with ledgerRows only, or with no rows, is counted', async () => {
+  const budget = { max: 5, spent: 0, stopped: false };
+  let n = 0;
+  const llm = budgetLlm({ async json() { n += 1; throw Object.assign(new Error('x'), n === 1 ? { ledgerRows: [{ usd: 0.1 }, { usd: 0.2 }] } : {}); } }, budget);
+  await assert.rejects(llm.json({}));
+  assert.ok(Math.abs(budget.spent - 0.3) < 1e-9);
+  await assert.rejects(llm.json({}));
+  assert.ok(Math.abs(budget.spent - 0.6) < 1e-9);
+});
+
+test('--max-usd above $10 or not a finite number is refused', () => {
+  const out = mkdtempSync(join(tmpdir(), 'intake-replay-cap-'));
+  try {
+    for (const value of ['Infinity', '1e9', '10.01', 'abc', '0', '-1']) {
+      const run = spawnSync(process.execPath, [script, '--fixtures', fixtures, '--out', out, '--live', '--max-usd', value], { encoding: 'utf8' });
+      assert.equal(run.status, 1, value);
+      assert.match(run.stderr, /--max-usd must be a number above 0 and at most 10/, value);
+    }
+    const ok = spawnSync(process.execPath, [script, '--fixtures', fixtures, '--out', out, '--max-usd', '10'], { encoding: 'utf8' });
+    assert.equal(ok.status, 0, ok.stderr);
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
 test('a call without a reported cost counts as the reserve', async () => {
   const budget = { max: 0.4, spent: 0, stopped: false };
   const llm = budgetLlm({ async json() { return { data: {} }; } }, budget);

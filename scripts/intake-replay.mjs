@@ -13,10 +13,12 @@
 // --live uses the hub LLM facade the way a brief rebuild does: the same feature keys and the
 // same merge step. --record needs --live and writes answers under --out/answers/<client>/,
 // never into the fixtures folder. The report goes under --out. Transcript text and quotes are
-// not printed. --live needs --max-usd: a call is refused once the spend so far plus a reserve (the
-// costliest call so far, at least $0.25) would pass the cap; a call without a reported cost counts
-// as the reserve. The run then
-// stops with exit code 1 and no report. Stdout masks contact.*, identity.orgNumber and any email or phone-looking value.
+// not printed. --live needs --max-usd (at most $10, the owner's limit for a spend without its own
+// card): a call is refused once the spend so far plus a reserve (the costliest call so far, at
+// least $0.25) would pass the cap. Billed failures count too (their ledger rows), and a call or
+// failure without a reported cost counts as the reserve. The cap is checked before each call, so
+// the one call that crosses it can go over by its own cost beyond the reserve; the next is refused.
+// The run then stops with exit code 1 and no report. Stdout masks contact.*, identity.orgNumber and any email or phone-looking value.
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -34,6 +36,9 @@ function fail(message) {
   process.exit(1);
 }
 
+// A spend above $10 needs its own owner card with the cost, so the harness never accepts more.
+const MAX_USD_LIMIT = 10;
+
 function parseArgs(argv) {
   const args = { live: false, record: false };
   for (let i = 0; i < argv.length; i += 1) {
@@ -47,7 +52,10 @@ function parseArgs(argv) {
   }
   if (!args.fixtures) fail('--fixtures <dir> is required');
   if (!args.out) fail('--out <dir> is required');
-  if (args.live && !(args.maxUsd > 0)) fail('--live needs --max-usd <dollars>');
+  if (args.live && args.maxUsd === undefined) fail('--live needs --max-usd <dollars>');
+  if (args.maxUsd !== undefined && !(Number.isFinite(args.maxUsd) && args.maxUsd > 0 && args.maxUsd <= MAX_USD_LIMIT)) {
+    fail(`--max-usd must be a number above 0 and at most ${MAX_USD_LIMIT} (dollars)`);
+  }
   return args;
 }
 
@@ -379,11 +387,20 @@ export function budgetLlm(inner, budget) {
         budget.stopped = true;
         throw Object.assign(new Error('replay-budget'), { code: 'replay-budget' });
       }
-      const result = await inner.json(request);
+      const count = (cost) => {
+        budget.spent += cost;
+        budget.largest = Math.max(budget.largest || 0, cost);
+      };
+      let result;
+      try {
+        result = await inner.json(request);
+      } catch (error) {
+        const rows = Array.isArray(error?.allRows) ? error.allRows : Array.isArray(error?.ledgerRows) ? error.ledgerRows : null;
+        count(rows ? rows.reduce((sum, row) => sum + (Number(row?.usd) || 0), 0) : reserve);
+        throw error;
+      }
       const usd = Number(result?.usd);
-      const cost = Number.isFinite(usd) && usd >= 0 ? usd : reserve;
-      budget.spent += cost;
-      budget.largest = Math.max(budget.largest || 0, cost);
+      count(Number.isFinite(usd) && usd >= 0 ? usd : reserve);
       return result;
     },
   };
