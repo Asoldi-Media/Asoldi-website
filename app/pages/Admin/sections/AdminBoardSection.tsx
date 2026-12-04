@@ -34,6 +34,7 @@ import { useLiveRecordingRefresh } from './useLiveRecordingRefresh';
 import { WorkshopAdminActionRow } from './WorkshopAdminActionRow';
 import { WebsiteDueField } from './WebsiteDueField';
 import { WorkshopNeedsPanel } from './WorkshopNeedsPanel';
+import { WorkshopGuidePanel } from './WorkshopGuidePanel';
 import { InboxBotPanel, InboxPills, SignedContractPill } from './InboxBotPanel';
 import { SalesCalendarWeek } from './SalesCalendarWeek';
 import {
@@ -223,6 +224,7 @@ function AdminCardDetails({
       />
       <InboxBotPanel client={client} />
       <WorkshopNeedsPanel clientId={client.id} />
+      <WorkshopGuidePanel clientId={client.id} />
       <ClientRecordingsPanel client={client} onClient={onClient} isAdmin />
       <div className="flex flex-wrap items-center gap-2">
         <button

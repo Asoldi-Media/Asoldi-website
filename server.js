@@ -454,6 +454,7 @@ import {
 } from './lib/google-calendar.js';
 import { loadWorkshopNeedsDocument, patchWorkshopNeedLine, openNeedLines } from './lib/workshop-needs.js';
 import { registerInternalProfileRoutes } from './lib/internal-profile/routes.js';
+import { handleWorkshopGuideRequest } from './lib/workshop-guide/http.js';
 import {
   backfillInboxReplies,
   fingerprintPdfBuffer,
@@ -15055,6 +15056,9 @@ app.patch('/api/admin/sales/:id/workshop-needs', salesAuth, async (req, res) => 
 });
 
 registerInternalProfileRoutes(app, { salesAuth, sales, getDataDir: getPersistentDataDir });
+app.get('/api/admin/sales/:id/workshop-guide', salesAuth, (req, res) => {
+  handleWorkshopGuideRequest(req, res);
+});
 
 function recordingContentTypeForPath(filePath = '') {
   const ext = String(path.extname(filePath || '')).toLowerCase();

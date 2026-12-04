@@ -6,6 +6,7 @@ import {
 } from '../../../lib/sales-next-actions.js';
 import { ActionDateTimeInput } from '../Admin/sections/ActionDateTimeInput';
 import { WORKSHOP_FORMATS, offerStartDateFromWorkshopDueAt } from '../../../lib/workshop-action-shared.js';
+import { MeetingScriptAside } from '../../components/MeetingScriptAside';
 import { SalesProjectsPopup } from './SalesProjectsPopup';
 import {
   PRICING,
@@ -499,50 +500,13 @@ export function MeetingNotesModal({
           </div>
 
           <aside className="border-t lg:border-t-0 lg:border-l border-[#E6E9EF] bg-[#F8F9FB] flex flex-col min-h-0">
-            <div className="px-4 py-3 border-b border-[#E6E9EF]">
-              <h4 className="font-medium text-[#111827]">Spørsmål til møte</h4>
-            </div>
-            <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-4">
-              <ol className="space-y-4">
-                {SALES_MEETING_SCRIPT.map((stage, index) => (
-                  <li key={stage.title}>
-                    <h5 className="text-sm font-semibold text-[#111827]">
-                      {index + 1}. {stage.title}
-                      {stage.goal ? (
-                        <span className="font-normal text-[#6B7280]"> ({stage.goal})</span>
-                      ) : null}
-                    </h5>
-                    <ul className="mt-1.5 list-disc space-y-1.5 pl-4 text-[13px] leading-snug text-[#374151]">
-                      {stage.lines.map((line, lineIndex) => (
-                        <li key={`${stage.title}-${lineIndex}`}>
-                          {line.text ? <span>{line.text}{line.quote || line.action ? ' ' : ''}</span> : null}
-                          {line.action === 'projects' ? (
-                            <button
-                              type="button"
-                              onClick={() => setProjectsOpen(true)}
-                              className="text-[#FF5B00] font-medium underline underline-offset-2 hover:text-[#e55200]"
-                            >
-                              tidligere prosjekter
-                            </button>
-                          ) : null}
-                          {line.quote ? <span className="text-[#111827]">«{line.quote}»</span> : null}
-                          {line.items?.length ? (
-                            <ul className="mt-1 list-disc space-y-1 pl-4">
-                              {line.items.map((item, itemIndex) => (
-                                <li key={`${stage.title}-${lineIndex}-${itemIndex}`}>
-                                  {item.lead ? <span className="font-medium text-[#111827]">{item.lead}: </span> : null}
-                                  {item.text ? <span>{item.text}</span> : null}
-                                  {item.quote ? <span className="text-[#111827]">«{item.quote}»</span> : null}
-                                </li>
-                              ))}
-                            </ul>
-                          ) : null}
-                        </li>
-                      ))}
-                    </ul>
-                  </li>
-                ))}
-              </ol>
+            <MeetingScriptAside
+              title="Spørsmål til møte"
+              sections={SALES_MEETING_SCRIPT}
+              onLineAction={(action) => {
+                if (action === 'projects') setProjectsOpen(true);
+              }}
+            >
               <div className="rounded-xl border border-[#E6E9EF] bg-white p-3 space-y-3">
                 <div className="text-xs font-medium text-[#111827]">Prosjekt oppstarts tid</div>
                 <label className="block">
@@ -664,7 +628,7 @@ export function MeetingNotesModal({
                   placeholder="Notater om produktet, hvis du trenger dem…"
                 />
               </label>
-            </div>
+            </MeetingScriptAside>
             {!embedded && (
             <div className="p-4 border-t border-[#E6E9EF] bg-white">
               <button
