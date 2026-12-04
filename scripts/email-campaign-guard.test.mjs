@@ -173,6 +173,13 @@ test('a campaign that names melatonin or a disease is refused with the terms, an
   assert.equal(brevo.calls.length, 2, 'only the two authorised claims were sent');
 });
 
+test('a plain-text part over 200 KB is refused before a send', async () => {
+  const sent = await send(mail({ text: 'x'.repeat(200 * 1024 + 1) }));
+  assert.equal(sent.result.status, 413);
+  assert.equal(sent.result.body.code, 'too_large');
+  assert.equal(sent.brevo.calls.length, 0);
+});
+
 test('a refused campaign does not take a quota slot, and a later clean send of the same ref still works', async () => {
   const settings = paidSettings();
   const mem = memoryLedgerStore();

@@ -90,6 +90,26 @@ test('POST /api/hub/email/lint returns 422 for a hit and 200 when the text is cl
     });
     assert.equal(huge.status, 413);
     assert.equal((await huge.json()).code, 'too_large');
+    const hugeText = await fetch(`${base}/api/hub/email/lint`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-site-key': site.site_key, 'x-email-key': key },
+      body: JSON.stringify({ subject: 'A note', html: '<p>Hei</p>', text: 'x'.repeat(200 * 1024 + 1) }),
+    });
+    assert.equal(hugeText.status, 413);
+    assert.equal((await hugeText.json()).code, 'too_large');
+    const longSubject = await fetch(`${base}/api/hub/email/lint`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-site-key': site.site_key, 'x-email-key': key },
+      body: JSON.stringify({ subject: 'S'.repeat(201), html: '<p>Hei</p>', text: 'Hei' }),
+    });
+    assert.equal(longSubject.status, 400);
+    assert.equal((await longSubject.json()).code, 'bad_subject');
+    const maxSubject = await fetch(`${base}/api/hub/email/lint`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-site-key': site.site_key, 'x-email-key': key },
+      body: JSON.stringify({ subject: 'S'.repeat(200), html: '<p>Hei</p>', text: 'Hei' }),
+    });
+    assert.equal(maxSubject.status, 200);
   } finally {
     server.closeAllConnections?.();
     server.close();
@@ -315,6 +335,75 @@ test('a 200 KB body with one hit at the end is checked in under 500 ms', () => {
   assert.ok(ms < 500, `took ${ms.toFixed(0)} ms`);
 });
 
+test('ordinary Norwegian marketing mail still passes, and a combining dot does not split a word', () => {
+  const shop = { regulatedClaims: false };
+  const html = '<html><body><p>Hei fra butikken</p><p>Se ukens tilbud på kaffe og blåbær.</p><a href="https://shop.example.com/kasse">Til butikken</a></body></html>';
+  assert.equal(lintEmailClaims({
+    kind: 'campaign',
+    subject: 'Nytt fra butikken',
+    html,
+    text: 'Hei fra butikken. Se ukens tilbud på kaffe og blåbær. En kafé på hjørnet.',
+  }, shop).ok, true);
+  assert.equal(lintEmailClaims({ text: 'blåbær og kafé' }, { regulatedClaims: true }).ok, true);
+  assert.equal(lintEmailClaims({ text: 'melatoni\u0307n' }, { regulatedClaims: true }).ok, false);
+  assert.equal(lintEmailClaims({ html: '<p>melatoni\u0307n</p>' }, { regulatedClaims: true }).ok, false);
+});
+
+test('a NUL does not split a word', () => {
+  const site = { regulatedClaims: true };
+  assert.equal(lintEmailClaims({ text: 'mela\u0000tonin' }, site).ok, false);
+  assert.equal(lintEmailClaims({ html: '<p>mela\u0000tonin</p>' }, site).ok, false);
+});
+
+test('hidden filler inside a word is still one word', () => {
+  const site = { regulatedClaims: true };
+  const cases = [
+    'mela<span style="display:none">zz</span>tonin',
+    'mela<span style="font-size:0">zz</span>tonin',
+    'mela<span hidden>zz</span>tonin',
+    '<style>.h{display:none}</style>mela<span class="h">zz</span>tonin',
+    'mela<span style="mso-hide:all">zz</span>tonin',
+  ];
+  for (const html of cases) assert.equal(lintEmailClaims({ html: `<p>${html}</p>` }, site).ok, false, html);
+});
+
+test('an inline element inside a word is dropped, and so is alt text when images are off', () => {
+  const site = { regulatedClaims: true };
+  assert.equal(lintEmailClaims({ html: '<p>mela<span>zz</span>tonin</p>' }, site).ok, false);
+  assert.equal(lintEmailClaims({ html: '<p>mela<img alt="tonin"></p>' }, site).ok, false);
+});
+
+test('Outlook hides the downlevel-revealed conditional, and block tags can join with nothing', () => {
+  const site = { regulatedClaims: true };
+  assert.equal(lintEmailClaims({ html: '<p>Prøv mela<!--[if !mso]><!-->zz<!--<![endif]-->tonin i kveld</p>' }, site).ok, false);
+  assert.equal(lintEmailClaims({ html: '<style>p{display:inline}</style><p>mela</p><p>tonin</p>' }, site).ok, false);
+  assert.equal(lintEmailClaims({ html: '<style>br{display:none}</style><p>mela<br>tonin</p>' }, site).ok, false);
+});
+
+test('CSS content, quotes and list-style strings with letters are refused, including a split and a line continuation', () => {
+  const site = { regulatedClaims: true };
+  const cases = [
+    '<style>b::before{content:"mela"}b::after{content:"tonin"}</style><b>i kveld</b>',
+    '<style>q{quotes:"mela" "tonin"}</style><q>x</q>',
+    '<p style="list-style-type:\'mela\'">tonin</p>',
+    '<style>.x::after{content:"mela\\\ntonin"}</style><p class="x">x</p>',
+    '<style>.x::after{content:"mela" attr(t) "tonin"}</style><b t="ZZ">x</b>',
+  ];
+  for (const html of cases) assert.equal(lintEmailClaims({ kind: 'campaign', html }, site).ok, false, html);
+  assert.equal(lintEmailClaims({ kind: 'welcome', html: '<style>.x::before{content:"mela"}</style><p>Hei</p>' }, site).ok, true);
+});
+
+test('repeated content:attr and thousands of values finish quickly and are not accepted', () => {
+  let html = `<style>${'a::after{content:attr(t)}'.repeat(2000)}</style>`;
+  for (let i = 0; i < 5000; i += 1) html += `<b t="k${i}"></b>`;
+  lintEmailClaims({ subject: 'warm' }, {});
+  const t0 = performance.now();
+  const result = lintEmailClaims({ kind: 'campaign', subject: 'Hei', html, text: '' }, {});
+  const ms = performance.now() - t0;
+  assert.equal(result.ok, false);
+  assert.ok(ms < 500, `took ${ms.toFixed(0)} ms`);
+});
+
 test('a 200 KB body with no hit is checked in under 50 ms', () => {
   const html = 'Ok. '.repeat(51_000);
   lintEmailClaims({ subject: 'warm' }, { regulatedClaims: true });
@@ -323,4 +412,224 @@ test('a 200 KB body with no hit is checked in under 50 ms', () => {
   const ms = performance.now() - t0;
   assert.equal(result.ok, true);
   assert.ok(ms < 50, `took ${ms.toFixed(0)} ms`);
+});
+
+// ---- round 5: linear scans, more hidden-content and Outlook forms, CSS strings, controls
+
+const relay = await import('../lib/email-relay.js');
+const LIMIT = 200 * 1024;
+const fillTo = (unit, bytes) => unit.repeat(Math.floor(bytes / unit.length));
+
+function lintMs(full, site = {}) {
+  const html = Buffer.byteLength(full) > LIMIT ? Buffer.from(full).subarray(0, LIMIT).toString() : full;
+  const t0 = performance.now();
+  lintEmailClaims({ kind: 'campaign', subject: 'Hei', html, text: '' }, site);
+  const lint = performance.now() - t0;
+  const t1 = performance.now();
+  relay.checkLinks(html, { domain: 'shop.example.com' });
+  const links = performance.now() - t1;
+  const t2 = performance.now();
+  relay.unsubscribeLinkVisible(html);
+  const unsub = performance.now() - t2;
+  return Math.max(lint, links, unsub);
+}
+
+test('every scan is linear: nested braces, edge windows, unmatched end tags, nested ranges (200 KB, under 500 ms)', () => {
+  lintEmailClaims({ subject: 'warm' }, {});
+  const cases = {
+    'unclosed a{ blocks': `<style>${fillTo('a{', LIMIT - 20)}</style>`,
+    'unclosed .h{ blocks': `<style>${fillTo('.h{', LIMIT - 20)}</style>`,
+    'bare { run': `<style>${'{'.repeat(100 * 1024)}</style>`,
+    'balanced nested braces': `<style>${'{'.repeat(50000)}${'}'.repeat(50000)}</style>`,
+    'nested braces with hiding declaration': `<style>${fillTo('a{display:none;', LIMIT - 20)}</style>`,
+    'letters then unclosed <i>': `${'a'.repeat(100 * 1024)}${fillTo('<i>', 99 * 1024)}`,
+    'letters, unclosed <i> and soft hyphens': `${'a'.repeat(50 * 1024)}${fillTo('&shy;<i>', 149 * 1024)}`,
+    'letters then <i></i>': `${'a'.repeat(100 * 1024)}${fillTo('<i></i>', 99 * 1024)}`,
+    'unmatched end tags': `${fillTo('<b>', 100 * 1024)}${fillTo('</i>', 99 * 1024)}`,
+    'unmatched end tags, reversed': `${fillTo('<b>', 100 * 1024)}${fillTo('</b>', 99 * 1024)}`,
+    'nested inline range marking': `a${'<b>'.repeat(12000)}${'a<br>'.repeat(14000)}${'</b>a'.repeat(12000)}`,
+    'unclosed head, many start tags': `<head>${fillTo('<p>', 100 * 1024)}${fillTo('<head>', 90 * 1024)}`,
+    'many hiding selectors': `<style>${Array.from({ length: 6000 }, (_, k) => `.c${k}{display:none}`).join('')}</style>${fillTo('<p class="c1 c2 c3">a</p>', 100 * 1024)}`,
+    'many attribute selectors': `<style>${Array.from({ length: 6000 }, (_, k) => `[d${k}]{display:none}`).join('')}</style>${fillTo('<p d1 d2 d3>a</p>', 100 * 1024)}`,
+    'many conditional comments with inline filler': fillTo('<!--[if mso]>mela<span style="font-size:1px">z</span>tonin<![endif]-->', LIMIT - 20),
+    'many armed Outlook hides': fillTo('<!--[if !mso]><!-- -->a', LIMIT - 20),
+  };
+  for (const [label, html] of Object.entries(cases)) {
+    const ms = lintMs(html, { regulatedClaims: true });
+    assert.ok(ms < 500, `${label}: ${ms.toFixed(0)} ms`);
+  }
+});
+
+test('Outlook hides every downlevel-revealed form up to the next endif', () => {
+  const site = { regulatedClaims: true };
+  const forms = [
+    '<!--[if !mso]><!-->zz<!--<![endif]-->',
+    '<!--[if !mso]><!-- -->zz<!--<![endif]-->',
+    '<!--[if !mso]><!---->zz<!--<![endif]-->',
+    '<!--[if !mso]><!-->zz<![endif]-->',
+    '<!--[if !mso]><!-->zz<!-- <![endif]-->',
+    '<!--[IF !MSO]><!-->zz<!--<![ENDIF]-->',
+  ];
+  for (const form of forms) {
+    assert.equal(lintEmailClaims({ html: `<p>Prøv mela${form}tonin i kveld</p>` }, site).ok, false, form);
+  }
+  // Both patterns of a normal template stay accepted.
+  const ok = '<!--[if mso]><table><tr><td><![endif]--><div>Hei</div><!--[if mso]></td></tr></table><![endif]-->'
+    + '<!--[if !mso]><!--><div>Kaffe</div><!--<![endif]-->';
+  assert.equal(lintEmailClaims({ html: ok }, site).ok, true);
+});
+
+test('views also run inside conditional comments', () => {
+  const site = { regulatedClaims: true };
+  const cases = [
+    '<p>Prøv <!--[if mso]>mela<span style="mso-hide:all">zz</span>tonin<![endif]--> i kveld</p>',
+    '<p>Prøv <!--[if mso]>mela<span style="font-size:1px">zz</span>tonin<![endif]--> i kveld</p>',
+    '<p>Prøv <!--[if mso]>mela<img alt="tonin"><![endif]--> i kveld</p>',
+    '<p>Prøv <!--[if mso]>mela<span hidden>zz</span>tonin<![endif]--> i kveld</p>',
+  ];
+  for (const html of cases) assert.equal(lintEmailClaims({ html }, site).ok, false, html);
+});
+
+test('an omitted </head> does not hide the body', () => {
+  const site = { regulatedClaims: true };
+  const body = '<table><tr><td>Prøv mela<div style="display:none">zz</div>tonin i kveld</td></tr></table>';
+  assert.equal(lintEmailClaims({ html: `<html><head><meta charset="utf-8"><title>Hei</title><body>${body}</body></html>` }, site).ok, false);
+  assert.equal(lintEmailClaims({ html: `<html><head><title>Hei</title>${body}` }, site).ok, false);
+  assert.equal(relay.unsubscribeLinkVisible('<html><head><title>x</title><body><a href="{{unsubscribeUrl}}">Meld av</a></body>'), true);
+  assert.equal(relay.unsubscribeLinkVisible('<head><title>x</title><p><a href="{{unsubscribeUrl}}">Meld av</a></p>'), true);
+});
+
+test('invisible characters and combining marks at the edge of a filler element do not stop the squeeze', () => {
+  const site = { regulatedClaims: true };
+  const cases = [
+    '<p>Prøv mela&zwj;<span style="font-size:1px">zz</span>tonin i kveld</p>',
+    '<p>Prøv mela<span style="font-size:1px">zz</span>​tonin i kveld</p>',
+    '<p>Prøv mela&shy;<span style="font-size:1px">zz</span>tonin i kveld</p>',
+    '<p>Prøv mela<span style="font-size:1px">zz</span>&shy;&zwj;<b></b>tonin i kveld</p>',
+    '<p>Prøv melatoni̇<span style="font-size:1px">zz</span>n i kveld</p>',
+    '<p>Prøv mela<span style="font-size:1px">zz</span><b></b>tonin i kveld</p>',
+    `<p>Prøv mela${'&shy;'.repeat(40)}<span style="font-size:1px">zz</span>tonin i kveld</p>`,
+  ];
+  for (const html of cases) assert.equal(lintEmailClaims({ html }, site).ok, false, html);
+});
+
+test('a hidden or squeezed block tag between two halves of a word is dropped', () => {
+  const site = { regulatedClaims: true };
+  const td = (inner) => `<table><tr><td>Prøv mela${inner}tonin i kveld</td></tr></table>`;
+  const cases = [
+    td('<div style="display:inline;font-size:0.0px">zz</div>'),
+    td('<div style="display:inline;font-size:0vw">zz</div>'),
+    td('<div style="display:inline;font-size:0em">zz</div>'),
+    td('<div style="display:inline;font-size:0%">zz</div>'),
+    td('<div style="display:inline;font-size:.0px">zz</div>'),
+    td('<div style="display:inline;opacity:0.0">zz</div>'),
+    td('<div style="display:inline;font-size:1px;color:#ffffff">zz</div>'),
+    `<style>h6{display:none}</style>${td('<h6>zz</h6>')}`,
+    `<style>#f{display:none}</style>${td('<div id="f">zz</div>')}`,
+    `<style>[data-h]{display:none}</style>${td('<div data-h>zz</div>')}`,
+    `<style>div[data-h="x"]{display:none}</style>${td('<div data-h="x">zz</div>')}`,
+    `<style>td div:first-child{display:none}</style>${td('<div>zz</div>')}`,
+    `<style>:not(.keep){display:none}</style>${td('<div>zz</div>')}`,
+    `<style>*{display:none}</style>${td('<div>zz</div>')}`,
+    `<style>.h{display:none;color:red}</style>${td('<div class="h">zz</div>')}`,
+    `<style>@media screen{#f{display:none!important}}</style>${td('<div id="f">zz</div>')}`,
+    `<style>.a{display:none;.b{color:red}}</style>${td('<div class="a">zz</div>')}`,
+  ];
+  for (const html of cases) assert.equal(lintEmailClaims({ html }, site).ok, false, html);
+  // An ordinary block layout is not a squeeze.
+  assert.equal(lintEmailClaims({ html: '<table><tr><td>Sov</td><td>godt</td></tr></table><p>Prøv</p><p>kaffe</p>' }, site).ok, true);
+});
+
+test('CSS attr() with letters in any value is refused, and the reason says so', () => {
+  const site = { regulatedClaims: true };
+  const cases = [
+    '<style>.x::after{content:attr(data-a) attr(data-b)}</style><p class="x" data-a="mela" data-b="tonin"></p>',
+    '<style>.x::before{content:attr(data-a)}</style><p class="x" data-a="Mela">tonin hjelper deg</p>',
+  ];
+  for (const html of cases) {
+    const result = lintEmailClaims({ kind: 'campaign', html }, site);
+    assert.equal(result.ok, false, html);
+    assert.equal(result.reason, 'css_text');
+  }
+  const numeric = '<style>.x::after{content:attr(data-n)}</style><p class="x" data-n="49"></p>';
+  assert.equal(lintEmailClaims({ kind: 'campaign', html: numeric }, site).ok, true);
+});
+
+test('letters in any quoted CSS string are refused except font names, url(), image-set(), format() and local()', () => {
+  const site = { regulatedClaims: true };
+  const refused = [
+    '<style>@counter-style m{system:cyclic;symbols:"Melatonin";suffix:" "}</style><ul style="list-style:m"><li>Sov</li></ul>',
+    '<style>@counter-style m{system:cyclic;symbols:"\\2022";prefix:"Mela";suffix:"tonin "}</style><ul style="list-style-type:m"><li>Sov</li></ul>',
+    '<p style="text-overflow:\'mela\'">tonin</p>',
+    '<style>@media (max-width:600px){q{quotes:"mela" "tonin"}}</style><q>x</q>',
+    '<p style="list-style:symbols(cyclic \'Melatonin\')">x</p>',
+  ];
+  for (const html of refused) {
+    const result = lintEmailClaims({ kind: 'campaign', html }, site);
+    assert.equal(result.ok, false, html);
+    assert.equal(result.reason, 'css_text');
+  }
+  const accepted = [
+    '<ul style="list-style:square url(\'https://shop.example.com/b.png\')"><li>Kaffe</li></ul>',
+    '<style>.logo::before{content:url("https://shop.example.com/i.png")}</style><p class="logo">Kaffe</p>',
+    '<style>.bg{background-image:image-set("https://shop.example.com/a.png" 1x, "https://shop.example.com/b.png" 2x)}</style><p class="bg">Kaffe</p>',
+    '<style>@font-face{font-family:"Brand Sans";src:url("https://shop.example.com/f.woff2") format("woff2"),local("Brand Sans")}p{font-family:"Brand Sans",Arial,sans-serif}</style><p>Kaffe</p>',
+    '<style>a[x-apple-data-detectors="true"]{color:inherit}a[href^="https"]:hover{color:red}@media (max-width:600px){li:not([type="a"]){color:red}}</style><p>Kaffe</p>',
+    '<p style="font:12px \'Helvetica Neue\',Arial">Kaffe</p>',
+    '<style>q{quotes:"«" "»"}li::before{content:"\\2022  "}</style><q>Kaffe</q>',
+  ];
+  for (const html of accepted) {
+    assert.equal(lintEmailClaims({ kind: 'campaign', html }, site).ok, true, html);
+    assert.equal(lintEmailClaims({ kind: 'campaign', html }, {}).ok, true, html);
+  }
+});
+
+test('an attr() overflow is refused with its own reason', () => {
+  let html = `<style>${'a::after{content:attr(t)}'}</style>`;
+  for (let i = 0; i < 400; i += 1) html += `<b t="${i}"></b>`;
+  const result = lintEmailClaims({ kind: 'campaign', subject: 'Hei', html }, {});
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'css_attr_overflow');
+});
+
+test('control characters do not split a word, raw or as a numeric reference', () => {
+  const site = { regulatedClaims: true };
+  const cases = [
+    '<p>Prøv mela\u0001tonin i kveld</p>',
+    '<p>Prøv mela&#1;tonin i kveld</p>',
+    '<p>Prøv mela\u007ftonin i kveld</p>',
+    '<p>Prøv mela\u0081tonin i kveld</p>',
+    '<p>Prøv mela&#129;tonin i kveld</p>',
+    '<p>Prøv mela&#x8d;tonin i kveld</p>',
+  ];
+  for (const html of cases) assert.equal(lintEmailClaims({ html }, site).ok, false, html);
+  assert.equal(lintEmailClaims({ text: 'Prøv mela\u0001tonin i kveld' }, site).ok, false);
+  assert.equal(lintEmailClaims({ subject: 'Prøv mela\u009ftonin' }, site).ok, false);
+  assert.equal(lintEmailClaims({ html: '<p>Prøv\tkaffe\nog\r\nte</p>' }, site).ok, true);
+});
+
+const NEWSLETTER = `<!DOCTYPE html><html lang="nb"><head><meta charset="utf-8"><title>Ukens tilbud</title>
+<style>body{font-family:'Helvetica Neue',Arial,sans-serif}.preheader{display:none!important}@media (max-width:600px){.mobile-hide{display:none!important}.col{width:100%!important}}
+a[x-apple-data-detectors]{color:inherit!important}q{quotes:"«" "»"}li::before{content:"\\2022  "}</style>
+<!--[if mso]><style>table{border-collapse:collapse}</style><![endif]--></head>
+<body><div class="preheader" style="display:none;max-height:0;overflow:hidden">Ukens tilbud på kaffe&zwnj;&nbsp;&zwnj;&nbsp;</div>
+<!--[if mso]><table role="presentation" width="600"><tr><td><![endif]-->
+<!--[if !mso]><!-- --><div class="col" style="max-width:600px"><!--<![endif]-->
+<table role="presentation"><tr><td><h1>Hei, Kari!</h1><p>Denne uken har vi <b>blåbær</b>, <i>bringebær</i> og kaffe fra Brasil. Kafé&shy;en vår på hjørnet er åpen.</p>
+<p>Prisen er kr&nbsp;49,-. <a href="https://shop.example.com/tilbud">Se alle tilbud</a></p><ul><li>Økologisk</li><li>Fair&nbsp;trade</li></ul>
+<img src="https://shop.example.com/logo.png" alt="Butikken" width="120"><p><q>Beste kaffen i byen</q></p>
+<p class="mobile-hide">Gjelder så lenge lageret rekker.</p><p>Hilsen<br>Butikken</p></td></tr></table>
+<!--[if !mso]><!-- --></div><!--<![endif]--><!--[if mso]></td></tr></table><![endif]-->
+<p><a href="{{unsubscribeUrl}}">Meld deg av</a></p></body></html>`;
+
+test('a realistic Norwegian newsletter is accepted on a health site and on an ordinary shop', () => {
+  const text = 'Hei Kari! Ukens tilbud på blåbær og kaffe.';
+  for (const site of [{ regulatedClaims: true }, {}]) {
+    const result = lintEmailClaims({ kind: 'campaign', subject: 'Ukens tilbud: blåbær og kaffe', html: NEWSLETTER, text }, site);
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(result.reason, undefined);
+  }
+  assert.equal(relay.unsubscribeLinkVisible(NEWSLETTER), true);
+  const ms = lintMs(NEWSLETTER.repeat(100).slice(0, LIMIT), { regulatedClaims: true });
+  assert.ok(ms < 500, `${ms.toFixed(0)} ms`);
 });
