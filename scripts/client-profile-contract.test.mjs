@@ -31,7 +31,7 @@ function sources(bank = {}) {
   return { meetings: [], parts: { meetings: [] }, bank, media: [], seo: {}, cmsSetup: null, changeRequests: [], projectDocument: null };
 }
 function client(extra = {}) {
-  return { id: 'syn-p1-hidden', businessName: 'Rørlegger Fiktiv AS', contactPhone: CALL_NUMBER, contactName: OWNER, contactEmail: CONTACT_EMAIL, clientEmail: CONTACT_EMAIL, notes: SALES_READ, ...extra };
+  return { id: 'syn-p1-hidden', businessName: 'Rørlegger Fiktiv AS', contactPhone: CALL_NUMBER, contactPerson: OWNER, contactEmail: CONTACT_EMAIL, clientEmail: CONTACT_EMAIL, notes: SALES_READ, ...extra };
 }
 function build({ items = [], bank = {}, cl = client(), reviews = {} } = {}) {
   return assembleBrief({ client: cl, sources: sources(bank), extraction: { items }, reviews, now: new Date('2026-12-04T03:00:00Z') });
@@ -76,7 +76,7 @@ test('card-only call number, owner name and sales read never reach the brief (M3
   const items = [fact('identity.brandName', 'Rørlegger Fiktiv', 'sales'), directive('add', 'page', 'page:priser', 'Lag en egen side med priser', 'workshop')];
   const brief = build({ items });
   const all = strings(brief);
-  for (const secret of [CALL_NUMBER, '00000099', OWNER, SALES_READ, CONTACT_EMAIL]) {
+  for (const secret of [CALL_NUMBER, '00000099', OWNER, client().contactPerson, SALES_READ, CONTACT_EMAIL]) {
     assert.ok(!all.some((s) => s.includes(secret)), `brief must not contain ${secret}`);
   }
   for (const value of speakers(brief)) assert.ok(ROLES.has(value), `speaker/who is a role, got ${JSON.stringify(value)}`);
@@ -172,10 +172,19 @@ test('directives map to sections, pages and edits; superseded ones do not count'
   assert.ok(website.edits.some((e) => e.kind === 'media'));
 });
 
-test('admin "none" for a list marks it filled and empty', () => {
+test('an empty brief leaves every list and business.language open until none fills a list', () => {
+  const open = build();
+  for (const path of ['website.sections', 'website.pages.important', 'website.pages.new', 'website.routing.nav', 'website.edits', 'website.outOfScope']) {
+    assert.equal(open.profile.fieldStatus[path], 'open', path);
+    assert.equal(open.profile.website?.[path.split('.')[1]], undefined);
+  }
+  assert.equal(open.profile.fieldStatus['business.language'], 'open');
+  assert.equal(open.profile.business?.language, undefined);
+  assert.equal(open.facts.language, 'no');
   const brief = build({ reviews: { profile: { 'website.outOfScope': { status: 'none', by: 'anna', at: '2026-12-01T10:00:00Z' } } } });
-  assert.deepEqual(brief.profile.website.outOfScope, []);
   assert.equal(brief.profile.fieldStatus['website.outOfScope'], 'filled');
+  assert.deepEqual(brief.profile.website.outOfScope, []);
+  assert.equal(brief.profile.setBy['website.outOfScope'], 'admin:anna');
 });
 
 test('deterministic: same input gives identical profile JSON', () => {
@@ -192,4 +201,20 @@ test('every setBy value matches the schema pattern', () => {
     assert.ok(PROFILE_PATHS.has(k), k);
     assert.match(v, SET_BY_RE, `${k}=${v}`);
   }
+});
+
+test('an unreadable internal profile blocks every meeting phone (fail closed), Kundedata still counts', async () => {
+  const { blockedContactFact } = await import('../lib/delivery-brief/profile.js');
+  const meetingPhone = { path: 'contact.phone', value: '+4700000177', purpose: 'workshop', kind: 'transcript' };
+  assert.equal(blockedContactFact(meetingPhone, {}, ['*']), true);
+  assert.equal(blockedContactFact({ ...meetingPhone, kind: 'client' }, {}, ['*']), false);
+  assert.equal(blockedContactFact(meetingPhone, {}, []), false);
+});
+
+test('business.address is never a lone visibility or service-area ref', () => {
+  const items = [fact('contact.addressVisibility', 'hidden', 'workshop')];
+  const brief = build({ items, bank: { generalInfo: { address: 'Eksempelgata 1' } } });
+  const ref = JSON.stringify(brief.profile.business?.address || null);
+  assert.ok(!ref.includes('addressVisibility'), ref);
+  assert.ok(!ref.includes('serviceArea'), ref);
 });

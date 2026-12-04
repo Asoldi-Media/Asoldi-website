@@ -92,6 +92,23 @@ test('an erase plan lists what would go and changes nothing', async () => {
   assert.equal(existsSync(join(DATA_DIR, 'last-email-send.json')), true);
 });
 
+test('an erase removes the internal profile file and the export leaves it out', async () => {
+  const sales = JSON.parse(readFileSync(join(DATA_DIR, 'sales-clients.json'), 'utf8'));
+  sales.push({ id: 'fs-internal', product: 'asoldi', businessName: 'Intern Profil AS', contactEmail: 'intern@example.com', status: 'active', createdAt: '2026-10-03T10:00:00.000Z' });
+  writeFileSync(join(DATA_DIR, 'sales-clients.json'), JSON.stringify(sales));
+  put('internal-profiles/fs-internal.json', { schema: 'asoldi.internal.profile.store/1', clientId: 'fs-internal', fields: { 'internal.callNumber': { value: '+4700000091', by: 'anna' } } });
+  put('internal-profiles/fs-other.json', { schema: 'asoldi.internal.profile.store/1', clientId: 'fs-other', fields: { 'internal.salesRead': { value: 'Beholdes hos den andre.' } } });
+  const exported = await personalData.exportClient('fs-internal', { dataDir: DATA_DIR });
+  const row = byId(exported.stores)['internal-profiles'];
+  assert.equal(row.files.length, 0);
+  assert.equal(row.records.length, 0);
+  assert.equal(JSON.stringify(row).includes('+4700000091'), false);
+  const result = await personalData.eraseClient('fs-internal', { dataDir: DATA_DIR, dryRun: false });
+  assert.equal(result.erased, true);
+  assert.equal(existsSync(join(DATA_DIR, 'internal-profiles', 'fs-internal.json')), false);
+  assert.equal(existsSync(join(DATA_DIR, 'internal-profiles', 'fs-other.json')), true);
+});
+
 test('an erase removes only the client\'s own files, mails and place; the other card keeps everything', async () => {
   const result = await personalData.eraseClient('fs-lead', { dataDir: DATA_DIR, dryRun: false });
   assert.equal(result.erased, true);

@@ -10,7 +10,7 @@ Decided by the owner: J-124 (goal category list, approved as written) and J-125 
 | --- | --- | --- | --- | --- |
 | BUSINESS | What Kundedata (the client platform) shows: company, contact info, hours, socials, positioning | Kundedata stays the client's own store. `lib/client-data-points.js` is the read lens. `profile.business` holds references only, never copies | Yes (it is theirs) | Yes, through facts |
 | WEBSITE | What we need to build: goal/CTA, domain, sections, pages, routing, edits, out of scope | `brief.profile.website` | Yes, as the agreed scope | Yes |
-| CLIENT-INTERNAL | Who we call, phone, owner name, contact persons, `salesRead` (the sales rep's private read of the client) | Hub only, own store `internal-profiles/<clientId>.json`, a separate record OUTSIDE the brief and NOT a key on the sales client record (see Shape) | Never. Kept out of every client-facing view, portal, email and export | The internal values are never written into the brief. Attendee names can still appear in meeting speaker names and follow-up owners until P1 redaction lands (see Attendee names in meeting data) |
+| CLIENT-INTERNAL | Who we call, phone, owner name, contact persons, `salesRead` (the sales rep's private read of the client) | Hub only, own store `internal-profiles/<clientId>.json`, a separate record OUTSIDE the brief and NOT a key on the sales client record (see Shape) | Never. Kept out of every client-facing view, portal, email and export | The internal values are never written into the brief. `speaker` and follow-up owners are roles, and known names in meeting text are replaced (see Attendee names in meeting data) |
 
 Field paths below are `<set>.<field>`: `website.*`, `business.*`, `internal.*`.
 
@@ -46,7 +46,7 @@ This table is the source of truth for `lib/workshop-guide/question-bank.json` an
 | `business.tone` | reference | `tone`; facts `positioning.toneOfVoice` |
 | `business.language` | reference | `{ref: "facts.language"}` where facts carry it; Kundedata `language` otherwise |
 | `internal.callNumber` | string | sales card (`sales-clients.json`) phone; MyPhoner number. Never enters `business.*` from a card, MyPhoner or booker source (see Exclusion) |
-| `internal.ownerName` | string | sales card contact name; `client.contactName` |
+| `internal.ownerName` | string | sales card contact name; `client.contactPerson` (falls back to `client.contactName`) |
 | `internal.contactPersons` | list of `{name, role, phone?, email?}` | sales card; Ansatte are public staff and are NOT the same list |
 | `internal.salesRead` | string | sales card `notes` only (`lib/sales-kundekort.js`). NOT `client.clientBrief`: that is the business summary, it feeds the client offer email (`lib/offer-ai.js`), and it seeds `business.businessWhat` instead |
 
@@ -110,9 +110,9 @@ Stored in its own store `internal-profiles/<clientId>.json`, NOT as a key on the
 
 Internal conflicts live in `conflicts` here only and never in the brief's `openQuestions`, because the Maker gets the brief verbatim (`lib/routes/brief-routes.js`).
 
-### Attendee names in meeting data (handled in P1)
+### Attendee names in meeting data
 
-Every attendee name, contact persons included, already flows into the brief through `speaker` (`assemble.js` ~68 and ~293) and `followUps[].who` (~583), so these names can reach the Maker. Planned: P1 speaker-to-role redaction maps both `speaker` and `followUps[].who` to the roles `client` | `sales` | `developer` | `unknown`. After P1, no attendee name appears in the brief.
+speaker-to-role redaction maps `speaker` and `followUps[].who` to the roles `client` | `sales` | `developer` | `unknown`. Known person names in meeting free text (a quote, an ask, and the text or value of follow-ups, promises, requests, notes, directives, iterations and open questions, plus profile candidate quotes) are replaced with a role word (`kunden`, `selgeren` or `utvikleren`). Free text can still hold names we do not know.
 
 ## fieldStatus
 
@@ -186,7 +186,7 @@ The enum is approved as written (J-124), with free text `goal.text` and `goal.ur
 - Test: build a brief where the `callNumber` exists ONLY on the sales card (`client.contactPhone`); no string in the brief equals it (guards the card fallback, source-based rule).
 - Test: the brief has no `internalProfile` key, no `internal` key in `profile`, and no internal path in `openQuestions`.
 - Test: no string leaf of the internal profile (`callNumber`, `ownerName`, every `contactPersons` name, phone and email, `salesRead`) appears anywhere in the brief JSON.
-- P1: speaker-to-role redaction of `speaker` and `followUps[].who` (see Attendee names in meeting data).
+- speaker-to-role redaction of `speaker` and `followUps[].who`, and known names in meeting text replaced (see Attendee names in meeting data).
 - `kundedataDomain` (`lib/workshop-needs.js`) ignores `domainSetup.domain`; read both.
 
 ## Unsure / open in this spec

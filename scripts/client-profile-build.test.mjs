@@ -9,7 +9,7 @@ import express from 'express';
 import { validateJson } from '../packages/suite/core/llm/json.js';
 import { assembleBrief, fitBriefSize } from '../lib/delivery-brief/assemble.js';
 import { deliveryBriefSchema } from '../lib/delivery-brief/facts-contract.js';
-import { buildProfile } from '../lib/delivery-brief/profile.js';
+import { buildProfile, phoneDigitsKey, speakerRole } from '../lib/delivery-brief/profile.js';
 import { buildInternalProfile } from '../lib/internal-profile/index.js';
 import { storedBytes } from '../lib/delivery-brief/store.js';
 
@@ -109,11 +109,11 @@ function navReview(extra = {}) {
   };
 }
 
-function buildScenario({ items, facts, bank, domainSetup, outOfScope, reviews }) {
+function buildScenario({ items, facts, bank, domainSetup, outOfScope, reviews, extraDirectives = [] }) {
   return buildProfile({
     items,
     facts,
-    directives: baseDirectives(),
+    directives: [...baseDirectives(), ...extraDirectives],
     outOfScope,
     client: { id: 'syn-scenario', domainSetup },
     sources: { bank, staff: [], promptHash: 'abcdef1234567890' },
@@ -152,6 +152,7 @@ test('cafe, law firm and plumber scenarios match the fixture field statuses', ()
     domainSetup: { domain: 'advokat.example', ownership: 'owned', status: 'nameservers-submitted' },
     outOfScope: ['Klientportal'],
     reviews: navReview(),
+    extraDirectives: [{ id: 'd-new', kind: 'add', target: { scope: 'page', route: '/priser', area: 'page:priser' }, ask: 'Priser', source: 'sales', speaker: 'client', quote: 'priser', promptHash: 'abcdef1234567890' }],
   });
   assertProfileValid(law);
   assert.deepEqual(law.fieldStatus, fixture('law-firm.json').profile.fieldStatus);
@@ -170,6 +171,7 @@ test('cafe, law firm and plumber scenarios match the fixture field statuses', ()
     domainSetup: { domain: 'ror.example', ownership: 'owned', status: 'nameservers-submitted' },
     outOfScope: ['Nettbutikk'],
     reviews: navReview({ 'website.goal.category': { status: 'accepted', value: 'call', by: 'fiktiv-anna' } }),
+    extraDirectives: [{ id: 'd-new', kind: 'add', target: { scope: 'page', route: '/akutt', area: 'page:akutt' }, ask: 'Akutt', source: 'sales', speaker: 'client', quote: 'akutt', promptHash: 'abcdef1234567890' }],
   });
   assertProfileValid(plumber);
   assert.deepEqual(plumber.fieldStatus, fixture('plumber.json').profile.fieldStatus);
@@ -217,18 +219,29 @@ test('Kundedata wins a meeting email and the disagreement stays a question', () 
   assertProfileValid(profile);
 });
 
-test('a card seed replaced by a booker value does not raise a conflict', () => {
-  const profile = buildProfile({
+test('a portal website goal disagrees with a meeting as a conflict, and a card seed does not', () => {
+  const portal = buildProfile({
     items: [webFact('website.goal.text', 'Bestill time', 'booker')],
     sources: {
       bank: { businessCard: { websiteGoal: 'Ring oss' } },
       promptHash: 'abcdef1234567890',
     },
   });
-  assert.equal(profile.fieldStatus['website.goal.text'], 'filled');
-  assert.equal(profile.website.goal.text, 'Bestill time');
-  assert.equal(profile.openQuestions.some((row) => row.path === 'website.goal.text'), false);
-  assertProfileValid(profile);
+  assert.equal(portal.fieldStatus['website.goal.text'], 'conflict');
+  assert.equal(portal.website.goal.text, 'Bestill time');
+  assert.equal(portal.openQuestions.some((row) => row.path === 'website.goal.text'), true);
+  assertProfileValid(portal);
+
+  const card = buildProfile({
+    items: [
+      webFact('website.goal.text', 'Bestill time', 'booker'),
+      { ...webFact('website.goal.text', 'Ring oss', 'sales'), kind: 'card', sourceKind: 'card', confidence: 0.3 },
+    ],
+    sources: { promptHash: 'abcdef1234567890' },
+  });
+  assert.equal(card.fieldStatus['website.goal.text'], 'filled');
+  assert.equal(card.website.goal.text, 'Bestill time');
+  assert.equal(card.openQuestions.some((row) => row.path === 'website.goal.text'), false);
 });
 
 test('domain names conflict when they differ and collapse when only the writing differs', () => {
@@ -286,6 +299,7 @@ function speakersOf(value, found = []) {
 test('address and socials use one ref per sub-fact, and language points at facts.language', () => {
   const profile = buildProfile({
     facts: filledFacts(),
+    factSources: { language: { kind: 'client', status: 'client-confirmed' } },
     sources: { bank: filledBank(), promptHash: 'abcdef1234567890' },
   });
   assert.deepEqual(profile.business.address, {
@@ -326,7 +340,7 @@ test('the brief keeps internal card data and speaker names out', () => {
   const client = {
     id: 'syn-leak',
     contactPhone: '+4700000004',
-    contactName: 'Mia Fiktiv',
+    contactPerson: 'Mia Fiktiv',
     contactEmail: 'kort@example.com',
     clientEmail: 'eier@example.com',
     myphonerPhone: '+4700000008',
@@ -366,6 +380,7 @@ test('the brief keeps internal card data and speaker names out', () => {
   const leaves = stringLeaves(internal.internal).filter(Boolean);
   assert.ok(leaves.length >= 6, leaves.join('|'));
   for (const leaf of leaves) assert.equal(packed.includes(leaf), false, leaf);
+  assert.equal(packed.includes(client.contactPerson), false);
   assert.equal(packed.includes('Nils Utvikler'), false);
   assert.equal(packed.includes('Klientbriefen skal heller ikke med'), false);
   assert.equal(packed.includes('kort@example.com'), false);
@@ -445,6 +460,139 @@ test('a call number only on the card stays out of the brief; Kundedata and an ad
   });
   assert.equal(reviewed.facts.contact.phone, call);
   assert.equal(reviewed.factSources['contact.phone'].kind, 'admin');
+
+  for (const value of ['+47 000 00 123', '000 00 123', '0047 00000123']) {
+    const formatted = assembleBrief({
+      client: { id: 'syn-fmt', contactPhone: '+47 000 00 123', myphoner: { latestCallDestinationNumber: '0047 00000123' } },
+      sources: sourcesFor(),
+      extraction: { items: [{ id: 'fmt-phone', type: 'fact', path: 'contact.phone', value, quote: 'ring oss', speaker: 'Kunde', meetingId: 'm1', purpose: 'sales', confidence: 0.9, status: 'active' }] },
+      reviews: {},
+      now,
+    });
+    assert.equal(formatted.facts.contact.phone, '', value);
+    assert.equal(JSON.stringify(formatted).includes(value), false, value);
+    assert.equal(JSON.stringify(formatted).includes('00000123'), false, value);
+  }
+  const keyOnly = phoneDigitsKey('+47 000 00 999');
+  const fromKey = assembleBrief({
+    client: { id: 'syn-key', contactPhone: '+4700000001' },
+    sources: { ...sourcesFor(), phoneBlockKeys: [keyOnly] },
+    extraction: { items: [{ id: 'key-phone', type: 'fact', path: 'contact.phone', value: '004700000999', quote: 'annet nummer', speaker: 'Kunde', meetingId: 'm1', purpose: 'workshop', confidence: 0.9, status: 'active' }] },
+    reviews: {},
+    now,
+  });
+  assert.equal(JSON.stringify({ phoneBlockKeys: [keyOnly] }).includes('+47 000 00 999'), false);
+  assert.equal(fromKey.facts.contact.phone, '');
+  assert.equal(JSON.stringify(fromKey).includes('00000999'), false);
+  const allowed = assembleBrief({
+    client: { id: 'syn-key', contactPhone: '+47 000 00 999' },
+    sources: sourcesFor({ generalInfo: { companyPhone: '000 00 999' } }),
+    extraction: { items: [] },
+    reviews: {},
+    now,
+  });
+  assert.equal(allowed.facts.contact.phone, '000 00 999');
+  assert.equal(allowed.factSources['contact.phone'].kind, 'client');
+});
+
+test('phones and emails agree by digits and case, and a rejected fact is not a candidate', () => {
+  const same = buildProfile({
+    items: [
+      webFact('contact.phone', '+47 000 00 123', 'sales'),
+      webFact('contact.phone', '0047 00000123', 'workshop'),
+      webFact('contact.email', 'Post@Example.com', 'sales'),
+    ],
+    facts: { contact: { phone: '000 00 123', email: 'post@example.com' } },
+    sources: { bank: { generalInfo: { companyPhone: '000 00 123', companyEmail: 'post@example.com' } }, promptHash: 'abcdef1234567890' },
+  });
+  assert.equal(same.fieldStatus['business.phone'], 'filled');
+  assert.equal(same.fieldStatus['business.email'], 'filled');
+  assert.equal(same.openQuestions.some((row) => row.path === 'business.phone' || row.path === 'business.email'), false);
+
+  const goal = webFact('website.goal.category', 'call', 'workshop');
+  const dropped = buildProfile({
+    items: [goal],
+    reviews: { facts: { [goal.id]: { status: 'rejected', by: 'anna' } } },
+    sources: { promptHash: 'abcdef1234567890' },
+  });
+  assert.equal(dropped.fieldStatus['website.goal.category'], 'open');
+  assert.equal(dropped.website.goal, undefined);
+});
+
+test('a value-less accept confirms the winner and an explicit empty setup is the only clear', () => {
+  const confirmed = buildProfile({
+    items: [
+      webFact('website.goal.category', 'quote', 'workshop'),
+      webFact('website.goal.category', 'contact', 'sales'),
+    ],
+    reviews: { profile: { 'website.goal.category': { status: 'accepted', by: 'anna' } } },
+    sources: { promptHash: 'abcdef1234567890' },
+  });
+  assert.equal(confirmed.website.goal.category, 'quote');
+  assert.equal(confirmed.fieldStatus['website.goal.category'], 'filled');
+  assert.equal(confirmed.setBy['website.goal.category'], 'admin:anna');
+  assert.equal(confirmed.openQuestions.some((row) => row.path === 'website.goal.category'), false);
+
+  const kept = buildProfile({
+    client: { domainSetup: { domain: 'fiktiv.example', ownership: 'owned', status: 'help-requested' } },
+    reviews: { profile: { 'website.domain.setup': { status: 'accepted', by: 'anna' } } },
+  });
+  assert.equal(kept.website.domain.setup, 'help-requested');
+  assert.equal(kept.setBy['website.domain.setup'], 'admin:anna');
+});
+
+test('known names in meeting text become role words and a lone first name maps to one staff role', () => {
+  assert.equal(speakerRole('Nils', [{ name: 'Nils Utvikler', role: 'developer' }]), 'developer');
+  assert.equal(speakerRole('nils', [{ name: 'Nils Utvikler', role: 'developer' }]), 'developer');
+  assert.equal(speakerRole('Nils', [{ name: 'Nils Utvikler', role: 'developer' }, { name: 'Nils Berg', role: 'sales' }]), 'unknown');
+  assert.equal(speakerRole('Admin', [{ name: 'Admin Bruker', role: 'admin' }]), 'developer');
+  assert.equal(speakerRole('Kari', [{ name: 'Nils Utvikler', role: 'developer' }]), 'client');
+
+  const now = new Date('2026-12-04T00:00:00.000Z');
+  const brief = assembleBrief({
+    client: { id: 'syn-names', contactPerson: 'Mia Fiktiv', contactPhone: '+4700000001' },
+    sources: {
+      meetings: [],
+      parts: { meetings: [] },
+      bank: {},
+      media: [],
+      seo: {},
+      cmsSetup: null,
+      changeRequests: [],
+      projectDocument: null,
+      staff: [{ name: 'Nils Utvikler', role: 'developer' }, { name: 'Ada Selger', role: 'sales' }],
+      promptHash: 'abcdef1234567890',
+    },
+    extraction: {
+      items: [{
+        id: 'dir-name',
+        type: 'directive',
+        kind: 'change',
+        scope: 'section',
+        area: 'hero',
+        ask: 'Mia Fiktiv vil at Nils Utvikler endrer det',
+        quote: 'Mia sa at Ada Selger ringer Pia Ukjent',
+        speaker: 'Nils',
+        purpose: 'workshop',
+        meetingId: 'm1',
+        confidence: 0.8,
+        status: 'active',
+      }],
+    },
+    reviews: {},
+    now,
+  });
+  const packed = JSON.stringify(brief);
+  assert.equal(packed.includes('Mia Fiktiv'), false);
+  assert.equal(packed.includes('Nils Utvikler'), false);
+  assert.equal(packed.includes('Ada Selger'), false);
+  assert.equal(packed.includes('Pia Ukjent'), true);
+  assert.equal(brief.directives[0].speaker, 'developer');
+  assert.match(brief.directives[0].ask, /kunden/);
+  assert.match(brief.directives[0].ask, /utvikleren/);
+  assert.match(brief.directives[0].quote, /kunden/);
+  assert.match(brief.directives[0].quote, /selgeren/);
+  assert.equal(brief.directives[0].quoteVerified, undefined);
 });
 
 test('an oversized brief trims profile edits last and keeps the profile', () => {
@@ -530,6 +678,26 @@ test('the profile review route rejects internal and unknown paths and records an
     assert.equal(body.profile.setBy['website.goal.category'], 'admin:admin');
     assert.equal(body.profile.website.goal.category, 'call');
     assert.equal(body.profile.fieldStatus['website.goal.category'], 'filled');
+    const industry = await send({ path: 'business.industry', status: 'accepted', value: 'Servering' });
+    assert.equal(industry.status, 400);
+    assert.equal((await industry.json()).code, 'no-facts-path');
+    const empty = await send({ path: 'website.goal.text', status: 'accepted' });
+    assert.equal(empty.status, 400);
+    assert.equal((await empty.json()).code, 'nothing-to-confirm');
+    const email = await send({ path: 'business.email', status: 'accepted', value: 'post@example.com' });
+    const emailBody = await email.json();
+    assert.equal(email.status, 200, JSON.stringify(emailBody));
+    const afterEmail = await fetch(`${base}/api/admin/development/${client.id}/brief`, { headers: { 'x-test-user': 'admin' } });
+    const emailed = await afterEmail.json();
+    assert.equal(emailed.facts.contact.email, 'post@example.com');
+    assert.deepEqual(emailed.profile.business.email, { ref: 'facts.contact.email' });
+    assert.equal(emailed.profile.fieldStatus['business.email'], 'filled');
+    assert.equal(emailed.profile.setBy['business.email'], 'admin:admin');
+    const again = await send({ path: 'website.goal.category', status: 'accepted' });
+    assert.equal(again.status, 200);
+    const kept = await (await fetch(`${base}/api/admin/development/${client.id}/brief`, { headers: { 'x-test-user': 'admin' } })).json();
+    assert.equal(kept.profile.website.goal.category, 'call');
+    assert.equal(kept.profile.setBy['website.goal.category'], 'admin:admin');
   } finally {
     await new Promise((resolve) => server.close(resolve));
     rmSync(dir, { recursive: true, force: true });

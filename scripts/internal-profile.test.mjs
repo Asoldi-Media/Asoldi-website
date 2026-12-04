@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express from 'express';
 import { buildInternalProfile } from '../lib/internal-profile/index.js';
+import { saveInternalProfilePatch } from '../lib/internal-profile/store.js';
 import { registerInternalProfileRoutes } from '../lib/internal-profile/routes.js';
 
 const fixtureDir = new URL('./fixtures/client-profile/', import.meta.url);
@@ -18,7 +19,7 @@ function clientFrom(internal) {
   return {
     id: 'syn-internal',
     contactPhone: internal.callNumber,
-    contactName: internal.ownerName,
+    contactPerson: internal.ownerName,
     contactPersons: internal.contactPersons,
     notes: internal.salesRead,
     clientBrief: 'Dette skal ikke inn i profilen.',
@@ -40,7 +41,7 @@ test('card values rebuild the three fixture internal profiles', () => {
 
 test('a stored admin value wins and a disagreement is a conflict on the internal profile only', () => {
   const built = buildInternalProfile(
-    { id: 'syn-internal', contactPhone: '+4700000004', contactName: 'Mia Fiktiv', notes: 'Kort notat fra kortet.' },
+    { id: 'syn-internal', contactPhone: '+4700000004', contactPerson: 'Mia Fiktiv', notes: 'Kort notat fra kortet.' },
     { fields: { 'internal.salesRead': { value: 'Admin endret notatet.', by: 'fiktiv-anna', at: '2026-12-04T00:00:00.000Z' } } },
   );
   assert.equal(built.internal.salesRead, 'Admin endret notatet.');
@@ -58,7 +59,7 @@ test('internal profile routes are admin-only and do not write onto the sales cli
   const client = {
     id: 'syn-cafe',
     contactPhone: '+4700000004',
-    contactName: 'Mia Fiktiv',
+    contactPerson: 'Mia Fiktiv',
     notes: '',
     clientBrief: 'Klientbriefen blir paa klienten.',
   };
@@ -102,6 +103,28 @@ test('internal profile routes are admin-only and do not write onto the sales cli
     assert.equal(missing.status, 404);
   } finally {
     await new Promise((resolve) => server.close(resolve));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a stored patch rejects a value that is too long or the wrong shape', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'asoldi-internal-validate-'));
+  try {
+    assert.throws(
+      () => saveInternalProfilePatch('syn-internal', { path: 'internal.salesRead', value: 'x'.repeat(2001) }, { dataDir: dir }),
+      (error) => error.code === 'bad-value' && error.status === 400,
+    );
+    assert.throws(
+      () => saveInternalProfilePatch('syn-internal', { path: 'internal.contactPersons', value: [{ name: 'A', role: 'B', extra: 'no' }] }, { dataDir: dir }),
+      (error) => error.code === 'bad-value' && error.status === 400,
+    );
+    const stored = saveInternalProfilePatch('syn-internal', {
+      path: 'internal.contactPersons',
+      value: [{ name: 'Kari Fiktiv', role: 'Vakt', phone: '+4700000009' }],
+    }, { dataDir: dir, by: 'anna' });
+    assert.equal(stored.fields['internal.contactPersons'].value[0].name, 'Kari Fiktiv');
+    assert.equal(stored.fields['internal.contactPersons'].value[0].extra, undefined);
+  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
