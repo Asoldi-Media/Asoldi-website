@@ -1343,3 +1343,17 @@ test('P1 cut of a long Kundedata text is matched, admin is never a spoken source
   assert.match(quote(['/kontakt', `/side-${hash(ids[0])}`, `/om-${hash(ids[3])}`]), /kontaktsiden og 2 nye sider/);
   assert.match(quote(['/julesalg-241224']), /siden \/julesalg-241224/);
 });
+
+test('a filled sales read shows only that it exists, never its text, because the guide may be on a shared screen', () => {
+  const fixture = structuredClone(fixtures[0]);
+  fixture.internalProfile.internal.salesRead = 'Kunden er prisbevisst og vil ha alt skriftlig';
+  fixture.internalProfile.fieldStatus['internal.salesRead'] = 'filled';
+  const guide = guideFor(fixture);
+  const line = lineAt(guide, 'internal.salesRead');
+  assert.equal(line.status, 'filled');
+  assert.equal(line.value, undefined);
+  assert.doesNotMatch(line.staffLine, /prisbevisst/);
+  assert.doesNotMatch(line.text, /prisbevisst/);
+  assert.doesNotMatch(JSON.stringify(guide), /prisbevisst/);
+  assert.match(line.staffLine, /notert i kundekortet/);
+});

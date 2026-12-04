@@ -182,6 +182,7 @@ function StaffBox({ box, onLineAction }: { box: ScriptSection; onLineAction?: Pr
         {box.title || 'Internt'}
         {box.goal ? <span className="font-normal text-[#6B7280]"> ({box.goal})</span> : null}
         {box.notice ? <span className="ml-2 font-medium text-[#B45309]">{box.notice}</span> : null}
+        <span className="ml-2 font-medium text-[#B91C1C]">Bare for oss: ikke del skjermen mens denne er åpen.</span>
       </summary>
       <ul className="mt-1.5 list-disc space-y-1.5 pl-4">
         {(box.lines || []).map((line, lineIndex) => renderLine(line, box.title || 'Internt', lineIndex, onLineAction))}

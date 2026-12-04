@@ -1,6 +1,6 @@
 {
   "schema": "asoldi.workshop-question-bank/1",
-  "note": "One entry per profile field. Norwegian, short and spoken. confirm is used when a value exists; {value} and {source} are filled by the guide using valueLabels and sourceLabels. Internal entries (dataSet internal) are never shown to the client and have no confirm line: they sit in a separate collapsed staff-only box outside the spoken stage order. A filled internal field shows staffLine only. Open internal fields internal.ownerName and internal.contactPersons are spoken:true (the developer may ask the question aloud, with no value to read back); internal.callNumber and internal.salesRead are spoken:false and are never asked aloud.",
+  "note": "One entry per profile field. Norwegian, short and spoken. confirm is used when a value exists; {value} and {source} are filled by the guide using valueLabels and sourceLabels. Internal entries (dataSet internal) are never shown to the client and have no confirm line: they sit in a separate collapsed staff-only box outside the spoken stage order. A filled internal field shows staffLine only. Open internal fields internal.ownerName and internal.contactPersons are spoken:true (the developer may ask the question aloud, with no value to read back); internal.callNumber and internal.salesRead are spoken:false and are never asked aloud. internal.salesRead has valueShown:false: the guide says only that a read exists, never its text, because the guide may be on a shared screen.",
   "stages": [
     "Mål og CTA",
     "Sider og ruting",
@@ -381,8 +381,9 @@
         "Hva motiverte dem til å si ja?"
       ],
       "spoken": false,
+      "valueShown": false,
       "box": "staff-only-collapsed",
-      "staffLine": "Intern: {value} ({source})"
+      "staffLine": "Intern: salgsinntrykket er notert i kundekortet ({source}), les det der, ikke her"
     }
   ],
   "spokenStages": [

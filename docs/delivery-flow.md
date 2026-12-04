@@ -487,6 +487,22 @@ Every Maker request for a client's brief or transcript is written to the Maker a
 
 The booker endpoint accepts a call only when the Maker has access to that client: brief mode auto, and a routed job or the client's linked run. A client outside that access gets 403. The Template Maker integration must handle that 403.
 
+The booker endpoint's answers, so the Template Maker integration can handle each one:
+
+| Status | `code` | Meaning | Retry |
+|---|---|---|---|
+| 200 | | Stored and linked; `duplicate: true` when this client already has the same transcript | no |
+| 400 | `bad-provider`, `bad-transcript`, `bad-started-at` | The request is wrong | no, fix the request |
+| 403 | `maker-client-scope` | The Maker host has no routed job or linked run for this client | no |
+| 404 | `brief-disabled` | The brief is off, or not in auto for this client | no |
+| 409 | `meeting-other-client`, `meeting-exists`, `not-stored`, `link-refused` | The call belongs to another client, the id holds another text, or storing or linking was refused | no |
+| 410 | `brief-erased` | The client's data was erased | no |
+| 413 | `transcript-too-large` | Over 200 KB | no |
+| 429 | `booker-limit` | The client already has 5 booker calls | no |
+| 500 | `not-linked` or another code | Stored but not linked, or a server error | once, later |
+
+The Template Maker treats 400, 403, 404, 409, 410, 413 and 429 as final and does not retry them.
+
 The ETag is the brief hash, which leaves URL signatures out. When the build signs media URLs (the media manifest's `signMediaUrl`, while `media.signedUrls` is on), each fetch signs the hub media items again with an expiry on the next full hour at least 24 hours away, so fetches within the same hour send the same links; the ETag also covers the signed URLs sent, so a client never keeps expired links through a 304.
 
 **Dark by default, compared.** `DARK_COMPARE_REF=<earlier commit> node --test scripts/delivery-brief-dark-compare.test.mjs` boots that commit and this tree on the same seeded data, runs the same requests and compares the answers and the data dirs; with the switch off the only difference allowed is the `brief` node in the automation settings.
