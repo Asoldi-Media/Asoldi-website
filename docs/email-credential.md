@@ -269,7 +269,10 @@ unsubscribe path in any case.
 **Claims text.** Combining accent marks (`a` + U+0301) and narrow spaces between letters (U+2000 to
 U+200A, U+202F, U+205F, U+3000) do not split a term. Visibly accented spellings written with
 precomposed letters (`melátonin`) are not read as the term, so French and Nordic words keep their
-meaning. A filler of four or more letters is judged by the colour model, whose gaps (colours from
+meaning. Text is judged per reading: browsers draw letters in `-webkit-text-fill-color` and take a
+colourless background (`none`, `transparent`, a reset, an image alone) as clearing `bgcolor`; the
+Outlook reading uses `color` and keeps `bgcolor` and earlier colours under such a reset. A filler of
+four or more letters is judged by the colour model, whose gaps (colours from
 `var()`, `color-mix()` or `light-dark()`, among others) are not covered.
 
 **Duplicates and the ref.** `siteId:kind:ref:step` is checked against the message log and reserved

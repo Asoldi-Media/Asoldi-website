@@ -538,9 +538,13 @@ test('an inline !important colour of the mail does not beat an !important rule (
   assert.equal(relay.unsubscribeLinkVisible(`<style>.u{float:left!important;max-height:0!important;overflow:hidden!important}</style><p>Hei <a class="u" href="{{unsubscribeUrl}}" style="${SH2}">Meld deg av</a></p>`), false, 'U5');
   // U7: a flex parent blockifies the link the same way.
   assert.equal(relay.unsubscribeLinkVisible(`<style>.u{max-height:0!important;overflow:hidden!important}</style><div style="display:flex"><a class="u" href="{{unsubscribeUrl}}" style="${SH2}">Meld deg av</a></div>`), false, 'U7');
-  // Colourless backgrounds a browser takes (none, transparent, a reset keyword, an image alone) clear bgcolor and earlier colours.
+  // Colourless backgrounds a browser takes (none, transparent, a reset keyword, an image alone) clear bgcolor and
+  // earlier colours there; Outlook for Windows may drop them and keep bgcolor, so a link in the bgcolor's colour is
+  // still read as hidden, and one in another colour as seen.
   for (const value of ['background:none', 'background:transparent', 'background-color:transparent', 'background:initial', 'background-color:unset', 'background:url(https://x.example.com/a.png)']) {
-    assert.equal(relay.unsubscribeLinkVisible(`<table><tr><td bgcolor="#666666" style="${value}"><a href="{{unsubscribeUrl}}" style="color:#666666">Meld deg av</a></td></tr></table>`), true, value);
+    assert.equal(relay.styleColours(`background:#000000;${value}`).bgs.length, 0, value);
+    assert.equal(relay.unsubscribeLinkVisible(`<table><tr><td bgcolor="#666666" style="${value}"><a href="{{unsubscribeUrl}}" style="color:#666666">Meld deg av</a></td></tr></table>`), false, `${value}: Outlook keeps bgcolor`);
+    assert.equal(relay.unsubscribeLinkVisible(`<table><tr><td bgcolor="#666666" style="${value}"><a href="{{unsubscribeUrl}}" style="color:#222222">Meld deg av</a></td></tr></table>`), true, `${value}: dark text is seen on white and on grey`);
   }
   // U9, U10, U11, U12: a value a browser drops (background-color:none, background:5, a stray word) leaves bgcolor / the earlier colour.
   for (const [label, td] of [['U9', 'bgcolor="#666666" style="background-color:none"'], ['U10', 'style="background:#666666;background:5"'], ['U11', 'style="background:#666666;background:circle"'], ['U12', 'bgcolor="#666666" style="background:auto"']]) {
@@ -557,7 +561,9 @@ test('KB1/KB2: a four-letter filler on a background a browser keeps (an invalid 
   assert.equal(lint(page('bgcolor="#808080" style="background-color:none;color:#808080"')).ok, false, 'KB1');
   assert.equal(lint(page('style="background:#808080;background:5;color:#808080"')).ok, false, 'KB2');
   assert.equal(lint(page('bgcolor="#808080" style="color:#808080"')).ok, false, 'control');
-  assert.equal(lint(page('bgcolor="#808080" style="background:none;color:#808080"')).ok, true, 'a real reset: the filler is drawn on white and seen');
+  // A real reset draws the filler on white in browsers, but Outlook may keep bgcolor: hidden there.
+  assert.equal(lint(page('bgcolor="#808080" style="background:none;color:#808080"')).ok, false, 'a real reset: Outlook keeps bgcolor');
+  assert.equal(lint(page('bgcolor="#808080" style="background:none;color:#222222"')).ok, true, 'a real reset with dark text: seen everywhere');
 });
 
 test('-webkit-text-fill-color is the colour the letters are drawn in, inline and from rules', () => {
@@ -695,4 +701,28 @@ test('the relay footer pins its text effects, outline, padding and borders', () 
   const link = html.slice(html.indexOf('<a '));
   assert.ok(!/text-decoration/.test(link.split('>')[0]), 'the link keeps its underline');
   assert.ok(link.includes('padding:0!important;border:0 none!important'));
+});
+
+test('Outlook keeps bgcolor and an earlier background under a colourless reset: a filler in that colour is hidden there', async () => {
+  const B = (t) => `<span style="color:#000000">${t}</span>`;
+  const page = (td) => `<!doctype html><html><body><table><tr><td ${td}>${B('Prøv mela')}wxyz${B('tonin i kveld.')}</td></tr></table></body></html>`;
+  for (const td of [
+    'bgcolor="#808080" style="background:transparent none repeat scroll 0 0;color:#808080"',
+    'bgcolor="#808080" style="background:none;color:#808080"',
+    'bgcolor="#808080" style="background-color:transparent;color:#808080"',
+    'style="background:#808080;background:none;color:#808080"',
+  ]) {
+    assert.equal(lint(page(td)).ok, false, td);
+    const sent = await send(mail({ html: page(td) }));
+    assert.equal(sent.result.status, 422, `${td}: ${JSON.stringify(sent.result.body)}`);
+    assert.equal(sent.result.body.code, 'regulated_claims');
+  }
+  // A reset over a bgcolor with clearly different text: seen in every reading, delivered.
+  for (const td of ['bgcolor="#808080" style="background:transparent none repeat scroll 0 0;color:#222222"', 'bgcolor="#808080" style="background:url(https://farge.example.com/bg.png);color:#222222"']) {
+    const sent = await send(mail({ html: page(td) }));
+    assert.equal(sent.result.status, 200, `${td}: ${JSON.stringify(sent.result.body)}`);
+  }
+  // Text only Outlook shows is judged by the colour Outlook draws it in.
+  const mso = `<!doctype html><html><body><!--[if mso]><table><tr><td bgcolor="#808080" style="color:#808080">${B('Prøv mela')}wxyz${B('tonin i kveld.')}</td></tr></table><![endif]--><p>Hei</p></body></html>`;
+  assert.equal(lint(mso).ok, false, 'an Outlook-only grey filler on grey');
 });
