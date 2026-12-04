@@ -22,6 +22,8 @@ For every field in the bank, in stage order (Mål og CTA, Sider og ruting, Seksj
 
 `quote` holds the spoken phrasing when it differs from the on-screen text (the question itself, as in the sales script). `followUps` become `items`. `internal.*` lines are only built for staff views and are never serialised into anything the client or Maker sees.
 
+Which value is the winner on a conflict line (owner decision J-125): for website fields (goal, sections, pages, routing, edits) the workshop wins; for business contact facts the portal/Kundedata wins. The line still shows both values with their sources, marks the winner as "brukes nå", and stays until staff settle it.
+
 ## Shape and mount
 
 The line list uses the shape of the "Spørsmål til møte" aside in `app/pages/sales/MeetingNotesModal.tsx` (SALES_MEETING_SCRIPT, rendered at about 501-545), extracted as a shared `MeetingScriptAside`:

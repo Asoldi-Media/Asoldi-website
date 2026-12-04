@@ -115,7 +115,7 @@
     "business.industry": "filled",
     "business.orgNumber": "filled",
     "business.email": "filled",
-    "business.phone": "filled",
+    "business.phone": "conflict",
     "business.address": "filled",
     "business.openingHours": "filled",
     "business.socials": "filled",
@@ -130,5 +130,35 @@
   },
   "setBy": {
     "website.goal.category": "client"
-  }
+  },
+  "conflicts": [
+    {
+      "fieldPath": "website.goal.category",
+      "winner": "workshop",
+      "candidates": [
+        {
+          "value": "quote",
+          "source": "workshop"
+        },
+        {
+          "value": "contact",
+          "source": "portal"
+        }
+      ]
+    },
+    {
+      "fieldPath": "business.phone",
+      "winner": "portal",
+      "candidates": [
+        {
+          "value": "+4700000006",
+          "source": "portal"
+        },
+        {
+          "value": "+4700000007",
+          "source": "workshop"
+        }
+      ]
+    }
+  ]
 }

@@ -24,7 +24,8 @@ test('spec lists the fields, with the three data sets', () => {
   assert.equal(new Set(specPaths).size, specPaths.length);
   for (const set of SETS) assert.ok(specPaths.some((p) => p.startsWith(`${set}.`)), set);
   for (const c of CATEGORIES) assert.ok(spec.includes(`| ${c} |`), `category ${c} mapped`);
-  assert.match(spec, /pending owner decision J-124 \/ J-125/i);
+  assert.ok(!/pending owner decision/i.test(spec));
+  assert.match(spec, /J-125/);
 });
 
 test('question bank has exactly one complete entry per spec field', () => {
@@ -74,3 +75,21 @@ for (const f of files) {
     assert.ok(!JSON.stringify(p.website).includes(p.internal.ownerName));
   });
 }
+
+test('portal-vs-workshop conflict fixture: both values and sources kept, workshop wins website fields', () => {
+  const p = JSON.parse(readFileSync(join(fixDir, 'law-firm.json'), 'utf8'));
+  const c = p.conflicts;
+  assert.equal(p.fieldStatus['website.goal.category'], 'conflict');
+  assert.ok(c.length >= 2);
+  const web = c.find((x) => x.fieldPath === 'website.goal.category');
+  const biz = c.find((x) => x.fieldPath === 'business.phone');
+  for (const x of c) {
+    assert.ok(specPaths.includes(x.fieldPath));
+    assert.equal(x.candidates.length, 2);
+    assert.ok(x.candidates.every((k) => k.value && k.source));
+  }
+  assert.equal(web.winner, 'workshop');
+  assert.equal(biz.winner, 'portal');
+  assert.equal(get(p, 'website.goal.category'), web.candidates.find((k) => k.source === 'workshop').value);
+  assert.equal(p.fieldStatus['business.phone'], 'conflict');
+});

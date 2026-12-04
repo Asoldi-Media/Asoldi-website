@@ -2,7 +2,7 @@
 
 Spec of the `profile` block of the delivery-brief (`asoldi.delivery-brief/1`, `lib/delivery-brief/*`, `scripts/schemas/delivery-brief.schema.json`). Docs only in phase P0: no runtime code reads this yet. Like the brief it is append-only: later versions add optional fields and never remove or retype one, and every field is optional for a reader.
 
-Pending owner decision J-124 / J-125: the goal category enum below and the portal-vs-workshop rule. Everything marked "pending" may change.
+Decided by the owner: J-124 (goal category list, approved as written) and J-125 (precedence per data set, see Merge precedence).
 
 ## Three data sets
 
@@ -109,7 +109,17 @@ workshop > sales > booker (and admin review or client confirmation above all). O
 - `template` and `card` seeds rank below `booker`. They never create a conflict; they are replaced.
 - Disagreement is judged per field with the existing word-Jaccard 0.7 rule for text, and by exact match for enums, urls and domains.
 
-## Goal category (pending owner decision J-124 / J-125)
+### Precedence per data set (owner decision J-125)
+
+| Data set | Winner on disagreement |
+| --- | --- |
+| WEBSITE (goal, sections, pages, routing, edits) | The workshop wins. Order stays workshop > sales > booker |
+| BUSINESS contact facts (email, phone, address, opening hours, socials, company data) | The portal / Kundedata wins over any meeting source |
+| CLIENT-INTERNAL | Staff entries only. No portal source exists |
+
+Every disagreement still becomes an `openQuestion{path, candidates}` with `fieldStatus=conflict`, even when a winner is picked. The guide shows it as a conflict line with both values and their sources; the winner is the value used until staff settle it. This replaces the earlier "unless the winner is a workshop or admin review" exception for conflicts: an admin review closes the question, but the line is still shown once.
+
+## Goal category (owner decision J-124)
 
 Enum: `contact | call | book | quote | buy | visit | lead-capture | portal | learn | other`.
 
@@ -126,7 +136,7 @@ Enum: `contact | call | book | quote | buy | visit | lead-capture | portal | lea
 | learn | learn |
 | other | primary (needs a human) |
 
-Pending owner decision J-124 / J-125: the exact enum list, whether `visit` and `lead-capture` need their own intents in the Maker, and the portal-vs-workshop rule (whether a field the portal can collect is still asked in the workshop). P0 assumption, per the owner correction of 4 Dec: the workshop guide asks or confirms every field, and the portal is an extra channel, never a reason to skip.
+The enum is approved as written (J-124), with free text `goal.text` and `goal.url`. `visit` and `lead-capture` map to the `contact` intent because the Maker has no own intent for them. The workshop guide asks or confirms every field; the portal is an extra channel, never a reason to skip.
 
 ## Unsure / open in this spec
 
