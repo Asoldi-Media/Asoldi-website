@@ -9,7 +9,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express from 'express';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 
 const dataDir = mkdtempSync(join(tmpdir(), 'asoldi-blog-queue-api-'));
 process.env.APP_DATA_DIR = dataDir;
@@ -60,6 +60,8 @@ const stopGood = { 'x-site-key': stopSite.site_key, 'x-site-credential': stopCre
 
 const notices = [];
 const clients = [];
+let salesIndexReads = 0;
+let clock = Date.now();
 function staffAuth(req, res, next) {
   const role = req.get('x-test-role') || '';
   if (role === 'admin') {
@@ -80,8 +82,15 @@ routes.register(app, {
   developmentAuth: staffAuth,
   sales: {
     getSalesClients: () => clients,
+    getSalesClientsWithIndex: () => {
+      salesIndexReads += 1;
+      const byId = new Map();
+      for (const row of clients) if (!byId.has(row.id)) byId.set(row.id, row);
+      return { clients, byId };
+    },
     getSalesClientById: (id) => clients.find((row) => row.id === id) || null,
   },
+  now: () => clock,
   notify: async (row, body) => {
     notices.push({ siteId: row.id, body });
     return { status: 200, body: { ok: true } };
@@ -124,22 +133,25 @@ async function allow(keys) {
   });
 }
 
-const AT = '2026-06-01T08:00:00.000Z';
+// Finished posts older than 90 days are dropped on write. Keep the fixture inside that window.
+const AT = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
 function readyPost(id, extra = {}) {
-  let item = queue.newQueuedPost({ id, siteKey: site.site_key, keyword: extra.keyword || 'blåbær', at: AT, approval: extra.approval || 'auto' });
-  item = queue.withBlogStatus(item, 'drafting', { at: AT });
+  const at = extra.at || AT;
+  let item = queue.newQueuedPost({ id, siteKey: extra.siteKey || site.site_key, keyword: extra.keyword || 'blåbær', at, approval: extra.approval || 'auto' });
+  item = queue.withBlogStatus(item, 'drafting', { at });
   const html = extra.html || '<p>En rolig kake.</p>';
   item = {
     ...item,
     title: extra.title || 'Blåbærkake',
     html,
     excerpt: extra.excerpt || 'Kake med blåbær',
+    slug: extra.slug || '',
     rel: extra.rel ?? 'nofollow',
     allowedExternalDomains: extra.allowedExternalDomains || ['cdn.example.invalid'],
     contentHash: extra.contentHash || 'ab'.repeat(32),
   };
   const next = extra.approval === 'asoldi+client' ? 'pending-asoldi' : 'ready';
-  return queue.withBlogStatus(item, next, { at: AT });
+  return queue.withBlogStatus(item, next, { at });
 }
 
 test('the switch is off by default and a site has no stored cadence until one is set', () => {
@@ -432,4 +444,238 @@ test('the developer panel lists posts waiting for approval, and the probe lists 
   ]);
   const serverSource = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
   assert.match(serverSource, /blogQueue: blogQueuePublicConfig\(site\)/);
+});
+
+test('a lost ack is served again after 60 minutes, not before, and two pulls cannot both take it', async () => {
+  const id = 'post-lease';
+  await updateSite(site.site_key, (doc) => {
+    doc.blogQueue.push(readyPost(id, { at: new Date(Date.now() - 1000).toISOString() }));
+  });
+  clock = Date.now();
+  const stored = () => readSite(site.site_key).blogQueue.find((item) => item.id === id);
+  const first = await call('GET', '/api/hub/sites/me/blog-queue', good);
+  assert.equal(first.status, 200);
+  assert.equal(first.data.items.some((item) => item.id === id), true);
+  assert.equal(stored().status, 'delivered');
+  assert.equal(stored().serveCount, 1);
+  assert.equal(stored().statuses.filter((entry) => entry.status === 'delivered').length, 1);
+
+  clock += 59 * 60 * 1000;
+  const early = await call('GET', '/api/hub/sites/me/blog-queue', good);
+  assert.equal(early.data.items.some((item) => item.id === id), false);
+  assert.equal(stored().serveCount, 1);
+
+  clock += 60 * 1000;
+  const [left, right] = await Promise.all([
+    call('GET', '/api/hub/sites/me/blog-queue', good),
+    call('GET', '/api/hub/sites/me/blog-queue', good),
+  ]);
+  const saw = [left, right].filter((res) => res.data.items.some((item) => item.id === id));
+  assert.equal(saw.length, 1);
+  assert.equal(stored().status, 'delivered');
+  assert.equal(stored().serveCount, 2);
+  assert.equal(stored().statuses.filter((entry) => entry.status === 'delivered').length, 1);
+
+  for (let n = 0; n < 9; n += 1) {
+    clock += 60 * 60 * 1000;
+    const again = await call('GET', '/api/hub/sites/me/blog-queue', good);
+    assert.equal(again.status, 200);
+    assert.equal(again.data.items.some((item) => item.id === id), true, `re-serve ${n + 2}`);
+  }
+  assert.equal(stored().serveCount, 11);
+  clock += 60 * 60 * 1000;
+  const capped = await call('GET', '/api/hub/sites/me/blog-queue', good);
+  assert.equal(capped.data.items.some((item) => item.id === id), false);
+  assert.equal(stored().serveCount, 11);
+  assert.equal(stored().status, 'delivered');
+});
+
+test('a pull returns at most 20 items or about 900 KB, and only those are marked delivered', async () => {
+  const base = Date.parse('2026-06-10T00:00:00.000Z');
+  const ids = Array.from({ length: 21 }, (_unused, i) => `post-cap-${i}`);
+  await updateSite(site.site_key, (doc) => {
+    for (let i = 0; i < ids.length; i += 1) {
+      doc.blogQueue.push(readyPost(ids[i], {
+        at: new Date(base + i * 1000).toISOString(),
+        title: `Innlegg ${i}`,
+        html: '<p>Liten.</p>',
+      }));
+    }
+  });
+  const pulled = await call('GET', '/api/hub/sites/me/blog-queue', good);
+  assert.equal(pulled.status, 200);
+  assert.equal(pulled.data.items.length, 20);
+  assert.equal(pulled.data.items.some((item) => item.id === ids[20]), false);
+  const saved = readSite(site.site_key).blogQueue;
+  assert.equal(saved.find((item) => item.id === ids[0]).status, 'delivered');
+  assert.equal(saved.find((item) => item.id === ids[19]).status, 'delivered');
+  assert.equal(saved.find((item) => item.id === ids[20]).status, 'ready');
+
+  const big = `<p>${'x'.repeat(500 * 1024)}</p>`;
+  await updateSite(stopSite.site_key, (doc) => {
+    doc.blogQueue = [
+      readyPost('post-big-a', { siteKey: stopSite.site_key, at: '2026-06-11T00:00:00.000Z', html: big, title: 'Stor A' }),
+      readyPost('post-big-b', { siteKey: stopSite.site_key, at: '2026-06-11T00:00:01.000Z', html: big, title: 'Stor B' }),
+    ];
+  });
+  const sized = await call('GET', '/api/hub/sites/me/blog-queue', stopGood);
+  assert.equal(sized.status, 200);
+  assert.equal(sized.data.items.length, 1);
+  assert.equal(sized.data.items[0].id, 'post-big-a');
+  assert.ok(Buffer.byteLength(JSON.stringify(sized.data), 'utf8') <= 900 * 1024);
+  const stopQueue = readSite(stopSite.site_key).blogQueue;
+  assert.equal(stopQueue.find((item) => item.id === 'post-big-a').status, 'delivered');
+  assert.equal(stopQueue.find((item) => item.id === 'post-big-b').status, 'ready');
+});
+
+test('publishing a pending-client post is a real ack, and a failed ack keeps an empty slug off the stored one', async () => {
+  await updateSite(site.site_key, (doc) => {
+    doc.blogQueue.push(readyPost('post-publish', { slug: 'forst' }));
+    doc.blogQueue.push(readyPost('post-keep-slug', { slug: 'behold-meg' }));
+  });
+  const pulled = await call('GET', '/api/hub/sites/me/blog-queue', good);
+  assert.equal(pulled.status, 200);
+  const hash = 'ab'.repeat(32);
+  const waiting = await call('POST', '/api/hub/sites/me/blog-queue/post-publish/ack', good, {
+    status: 'pending-client', slug: 'forst', contentHash: hash,
+  });
+  assert.equal(waiting.status, 200);
+  assert.equal(waiting.data.idempotent, false);
+  const published = await call('POST', '/api/hub/sites/me/blog-queue/post-publish/ack', good, {
+    status: 'published', slug: 'forst', contentHash: hash,
+  });
+  assert.equal(published.status, 200);
+  assert.equal(published.data.idempotent, false);
+  assert.equal(published.data.status, 'published');
+  const saved = readSite(site.site_key).blogQueue.find((item) => item.id === 'post-publish');
+  assert.equal(saved.status, 'published');
+  assert.equal(saved.statuses.filter((entry) => entry.status === 'published').length, 1);
+  const repeat = await call('POST', '/api/hub/sites/me/blog-queue/post-publish/ack', good, {
+    status: 'published', slug: 'annen', contentHash: hash,
+  });
+  assert.equal(repeat.status, 200);
+  assert.equal(repeat.data.idempotent, true);
+  assert.equal(repeat.data.status, 'published');
+  assert.equal(readSite(site.site_key).blogQueue.find((item) => item.id === 'post-publish').slug, 'forst');
+
+  const failed = await call('POST', '/api/hub/sites/me/blog-queue/post-keep-slug/ack', good, {
+    status: 'ack-failed', slug: '', contentHash: hash,
+  });
+  assert.equal(failed.status, 200);
+  assert.equal(failed.data.status, 'ack-failed');
+  const kept = readSite(site.site_key).blogQueue.find((item) => item.id === 'post-keep-slug');
+  assert.equal(kept.slug, 'behold-meg');
+});
+
+test('saving cadence is limited to 50 times a day for one site', async () => {
+  clock = Date.now() + 3 * 24 * 60 * 60 * 1000;
+  for (let i = 0; i < 50; i += 1) {
+    const res = await call('PUT', '/api/hub/sites/me/blog-settings', stopGood, { cadence: i % 2 });
+    assert.equal(res.status, 200, String(i));
+  }
+  const blocked = await call('PUT', '/api/hub/sites/me/blog-settings', stopGood, { cadence: 1 });
+  assert.equal(blocked.status, 429);
+  assert.equal(blocked.data.code, 'rate_limited');
+  assert.ok(Number(blocked.headers.get('retry-after')) > 0);
+  const otherSite = await call('PUT', '/api/hub/sites/me/blog-settings', good, { cadence: 1 });
+  assert.equal(otherSite.status, 200);
+});
+
+test('the pending list is read once and a sales client filter applies before the cap', async () => {
+  const odd = hub.createSite({ name: 'Eksempel Nokkel', domain: 'nokkel.example', site_key: 'BakeriKey', websitePlan: 'tier-2-seo' });
+  clients.push({
+    id: 'sc-bakerikey',
+    businessName: 'Eksempel Nokkel',
+    developerOwnerId: 'developer:201',
+    hubSite: { siteKey: 'BakeriKey', id: odd.id },
+  });
+  clients.push({
+    id: 'sc-other',
+    businessName: 'Eksempel Bakeri To',
+    developerOwnerId: 'developer:201',
+    hubSite: { siteKey: other.site_key, id: other.id },
+  });
+  let oddItem = queue.newQueuedPost({ id: 'post-odd-key', siteKey: 'BakeriKey', keyword: 'rundstykke', at: AT, approval: 'asoldi+client' });
+  oddItem = queue.withBlogStatus(oddItem, 'drafting', { at: AT });
+  oddItem = { ...oddItem, title: 'Rundstykke', html: '<p>Lunt.</p>', excerpt: 'Brød', contentHash: 'aa'.repeat(32) };
+  oddItem = queue.withBlogStatus(oddItem, 'pending-asoldi', { at: AT });
+  await updateSite('BakeriKey', (doc) => { doc.blogQueue = [oddItem]; });
+
+  const base = Date.parse('2026-06-20T00:00:00.000Z');
+  await updateSite(site.site_key, (doc) => {
+    for (let i = 0; i < 51; i += 1) {
+      doc.blogQueue.push(readyPost(`post-wait-${i}`, {
+        approval: 'asoldi+client',
+        at: new Date(base + i * 1000).toISOString(),
+        title: `Venter ${i}`,
+      }));
+    }
+  });
+  await updateSite(other.site_key, (doc) => {
+    doc.blogQueue = [readyPost('post-other-wait', {
+      siteKey: other.site_key,
+      approval: 'asoldi+client',
+      at: '2026-12-01T00:00:00.000Z',
+      title: 'Den andre',
+    })];
+  });
+
+  const before = salesIndexReads;
+  const headers = { 'x-test-role': 'developer', 'x-test-user': '201' };
+  const all = await call('GET', '/api/admin/seo/blog/pending', headers);
+  assert.equal(all.status, 200);
+  assert.equal(all.data.items.length, 50);
+  assert.equal(all.data.items.some((item) => item.id === 'post-other-wait'), false);
+  assert.equal(salesIndexReads - before, 1);
+  const filtered = await call('GET', '/api/admin/seo/blog/pending?salesClientId=sc-other', headers);
+  assert.equal(filtered.status, 200);
+  assert.deepEqual(filtered.data.items.map((item) => item.id), ['post-other-wait']);
+  const oddList = await call('GET', '/api/admin/seo/blog/pending?salesClientId=sc-bakerikey', headers);
+  assert.equal(oddList.status, 200);
+  assert.equal(oddList.data.items.length, 1);
+  assert.equal(oddList.data.items[0].id, 'post-odd-key');
+  assert.equal(oddList.data.items[0].siteKey, 'BakeriKey');
+  assert.equal(oddList.data.items[0].salesClientId, 'sc-bakerikey');
+});
+
+test('a tick, a pull and an ack agree on the sha256 of the html', async () => {
+  const html = '<p>Lang heving.</p>';
+  const tick = await runBlogQueueTick({
+    settings: {
+      seo: {
+        jobGating: { enabled: false, mode: 'shadow', paused: null },
+        blogQueue: { enabled: true, mode: 'auto', paused: null },
+      },
+    },
+    seoSettings: { safeMode: { schedulers: { 'blog-scheduler': { allowSites: [other.site_key] } } } },
+    sites: [{ ...hub.getSiteById(other.id), keywords: ['surdeig'] }],
+    clientForSite: () => null,
+    generate: () => ({ ok: true, title: 'Surdeig', html, excerpt: 'Brød' }),
+    now: '2026-06-02T08:30:00.000Z',
+  });
+  const row = tick.results.find((item) => item.siteKey === other.site_key);
+  assert.equal(row.status, 'ready', JSON.stringify(row));
+  const pulled = await call('GET', '/api/hub/sites/me/blog-queue', otherGood);
+  assert.equal(pulled.status, 200);
+  const item = pulled.data.items.find((entry) => entry.id === row.id);
+  assert.ok(item);
+  assert.equal(item.contentHash, createHash('sha256').update(item.html, 'utf8').digest('hex'));
+  assert.equal(item.html, html);
+  const acked = await call('POST', `/api/hub/sites/me/blog-queue/${item.id}/ack`, otherGood, {
+    status: 'published', slug: 'surdeig', contentHash: item.contentHash,
+  });
+  assert.equal(acked.status, 200, JSON.stringify(acked.data));
+  assert.equal(acked.data.status, 'published');
+  assert.equal(acked.data.idempotent, false);
+});
+
+test('a refusal ack with a long reason and many long terms is cut to the limits, not refused', async () => {
+  const { cleanReason, cleanBlockedTerms } = await import('../lib/routes/blog-queue-routes.js');
+  assert.equal(cleanReason('x'.repeat(500)).length, 200);
+  assert.equal(cleanReason('a\u0000b'), 'ab');
+  const terms = cleanBlockedTerms(Array.from({ length: 50 }, (_, i) => `term ${i} ` + 'y'.repeat(120)));
+  assert.equal(terms.length, 20);
+  assert.ok(terms.every((t) => t.length <= 80));
+  assert.deepEqual(cleanBlockedTerms(['a', 'a', '', 5, ' b ']), ['a', 'b']);
+  assert.equal(cleanBlockedTerms('nope'), null);
 });

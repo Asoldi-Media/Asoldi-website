@@ -68,7 +68,8 @@ export function DeveloperSeoPanel({ salesClientId, authHeaders, canEdit = false 
     let cancelled = false;
     (async () => {
       try {
-        const response = await fetch(`${API}/admin/seo/blog/pending`, { headers: authHeaders });
+        const pendingQuery = salesClientId ? `?salesClientId=${encodeURIComponent(salesClientId)}` : '';
+        const response = await fetch(`${API}/admin/seo/blog/pending${pendingQuery}`, { headers: authHeaders });
         if (response.status === 404) {
           if (!cancelled) setPending(null);
           return;
