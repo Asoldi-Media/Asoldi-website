@@ -73,3 +73,6 @@ Du omformulerer spørsmål for en utvikler som holder et workshop-møte med en k
 - A fact of kind client counts as Kundedata only when it has no `reviewedBy` and its value equals the Kundedata value for that field (when there is one). An admin accept of a meeting value keeps kind client but is checked for redaction and is not labelled Kundedata. The same holds for conflict candidates of kind client.
 - A hashed route needs a hex letter in its six-character suffix (`/julesalg-241224` is a real route). Dropped hashed routes are counted: "kontaktsiden og 2 nye sider", or "2 nye sider" alone, and "en ny side" for one.
 - A partly redacted list sets `redactedPart`; the panel summary then reads "Bekreft (noe er redigert…)" instead of "Spør (verdien er redigert…)".
+
+- Hashed routes are recognised by P1's own hash: the route handler passes `routeHashes` (sha256 of each directive id, first six characters) and a route whose six-character suffix is in that set is dropped, so all-digit hashes are caught and `/julesalg-241224` is spoken. Without the set, any six hex characters count.
+- A value equal to the Kundedata value (cut to 500 characters, case-insensitive) is client text whoever reviewed it, so a status-only review does not redact it.

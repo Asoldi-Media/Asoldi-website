@@ -1218,7 +1218,7 @@ test('an admin accept of a redacted meeting value over a Kundedata fact is not s
   assertCleanSpokenQuotes(unreviewed);
   const reviewedCandidate = buildWorkshopGuide({
     questionBank,
-    bank: { websiteCreatorQuestions: { targetAudience: 'Selgeren av en bolig' } },
+    bank: { websiteCreatorQuestions: { targetAudience: 'Eiere av en bolig' } },
     profile: {
       fieldStatus: { 'business.audience': 'conflict' },
       openQuestions: [{ path: 'business.audience', candidates: [
@@ -1230,15 +1230,58 @@ test('an admin accept of a redacted meeting value over a Kundedata fact is not s
   assert.equal(lineAt(reviewedCandidate, 'business.audience').candidates[0].redacted, true);
 });
 
-test('hashed routes need a hex letter, and dropped ones are counted in the spoken list', () => {
-  const guide = (important) => buildWorkshopGuide({
+test('hashed routes are the P1 hashes of directive ids; without them any six hex characters count', async () => {
+  const { createHash } = await import('node:crypto');
+  const { routeHashesOf } = await import('../lib/workshop-guide/build-guide.js');
+  const hash = (id) => createHash('sha256').update(id).digest('hex').slice(0, 6);
+  let digitId = '';
+  for (let i = 1; !digitId; i += 1) {
+    const id = `dir-${String(i).padStart(12, '0')}`;
+    if (/^[0-9]{6}$/.test(hash(id))) digitId = id;
+  }
+  const hashes = routeHashesOf([{ id: digitId }, { id: 'dir-000000000999' }]);
+  assert.ok(hashes.has(hash(digitId)));
+  const guide = (important, routeHashes) => buildWorkshopGuide({
     questionBank,
+    routeHashes,
     profile: { website: { pages: { important } }, fieldStatus: { 'website.pages.important': 'filled' }, setBy: { 'website.pages.important': 'admin:fiktiv' } },
   });
-  assert.match(lineAt(guide(['/julesalg-241224']), 'website.pages.important').quote, /siden \/julesalg-241224/);
-  assert.match(lineAt(guide(['/kontakt', '/side-1711e1', '/om-81327a']), 'website.pages.important').quote, /kontaktsiden og 2 nye sider/);
-  assert.match(lineAt(guide(['/kontakt', '/side-1711e1']), 'website.pages.important').quote, /kontaktsiden og en ny side/);
-  const two = lineAt(guide(['/side-1711e1', '/om-81327a']), 'website.pages.important').quote;
+  const quote = (important, routeHashes) => lineAt(guide(important, routeHashes), 'website.pages.important').quote;
+  assert.match(quote(['/kontakt', `/side-${hash(digitId)}`], hashes), /kontaktsiden og en ny side/);
+  assert.doesNotMatch(quote(['/kontakt', `/ring-nummer-${hash(digitId)}`], hashes), /ring-nummer/);
+  assert.match(quote(['/julesalg-241224'], hashes), /siden \/julesalg-241224/);
+  assert.match(quote(['/julesalg-241224'], new Set()), /siden \/julesalg-241224/);
+  assert.doesNotMatch(quote(['/julesalg-241224']), /julesalg/);
+  assert.match(quote(['/kontakt', '/side-1711e1', '/om-81327a']), /kontaktsiden og 2 nye sider/);
+  assert.match(quote(['/kontakt', '/side-1711e1']), /kontaktsiden og en ny side/);
+  const two = quote(['/side-1711e1', '/om-81327a']);
   assert.match(two, /2 nye sider/);
   assert.doesNotMatch(two, /en ny side/);
+  const mixed = quote(['/kontakt', '/kunden', '/side-1711e1']);
+  assert.match(mixed, /kontaktsiden og en ny side/);
+  assert.doesNotMatch(mixed, /kunden/);
+});
+
+test('a Kundedata value stays client text after a status-only review, a 500-character cut and an email case change', async () => {
+  const { assembleBrief } = await import('../lib/delivery-brief/assemble.js');
+  const client = { id: 'syn-p2-r7', businessName: 'Fiktiv Bil AS', contactPerson: 'Kari Fiktivsen' };
+  const filler = ' Vi har holdt på i mange år og jobber med biler av alle slag, store og små, nye og gamle.'.repeat(8);
+  const longWhat = `Vi setter kunden i sentrum og henter bilen hjemme.${filler}`;
+  const bank = { generalInfo: { companyName: 'Fiktiv Bil AS', companyEmail: 'Post@Fiktiv.example' }, websiteCreatorQuestions: { businessWhat: longWhat, toneOfVoice: 'Vi hjelper kunden' } };
+  const sources = { meetings: [], parts: { meetings: [] }, bank, media: [], seo: {}, cmsSetup: null, changeRequests: [], projectDocument: null, staff: [] };
+  const run = (reviews) => {
+    const brief = assembleBrief({ client, sources, extraction: { items: [] }, reviews, now: new Date('2026-12-04T03:00:00Z') });
+    return buildWorkshopGuide({ questionBank, profile: brief.profile, facts: brief.facts, factSources: brief.factSources, bank });
+  };
+  const plain = run({});
+  const what = lineAt(plain, 'business.businessWhat');
+  assert.ok(!what.redacted);
+  assert.match(what.quote, /Vi setter kunden i sentrum/);
+  const email = lineAt(plain, 'business.email');
+  assert.ok(!email.redacted);
+  const reviewed = run({ facts: { 'positioning.businessWhat': { status: 'accepted', by: 'admin:ada', at: '2026-12-01T00:00:00Z' } } });
+  const reviewedLine = lineAt(reviewed, 'business.businessWhat');
+  assert.ok(!reviewedLine.redacted);
+  assert.match(reviewedLine.quote, /Vi setter kunden i sentrum/);
+  assert.doesNotMatch(reviewedLine.text, /redigert/);
 });
