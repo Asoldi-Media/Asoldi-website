@@ -256,14 +256,23 @@ still hide the footer: a hidden, tiny, zero-height or clipped element, an Outloo
 template, a filter, a transform other than the identity, scale, translate, rotate, zoom, clip-path,
 mask, blend mode, content-visibility, an animation, position absolute or fixed, a far relative
 offset, a large negative margin or a huge padding or border, a wide text stroke, or a height limit
-with overflow hidden (overflow auto or scroll counts too, except on `html` and `body`). A second
-`<html>` or `<body>` tag is refused the same way. A check that fails with an error refuses the mail
-(`422 check_failed`) for every kind.
+with overflow hidden (overflow auto or scroll counts too, except on `html` and `body`). A mail with
+a second `<html>` or `<body>` start tag anywhere in a reading (also after `</html>`, but not inside a
+`<template>` or a comment) is refused the same way, since a browser puts that tag's attributes on
+the real element. A check that fails with an error refuses the mail for every kind: a send answers
+`422 check_failed`, a lint answers `regulated_claims` with reason `check_failed`, and an owner
+notice answers `link_not_allowed` with reason `check_failed`.
 
 Not checked (documented limits): an element of the mail laid over the footer (an absolutely placed
-or negative-margin box, a `::before` / `::after` overlay), a footer pushed far down by generated
-content or a huge height, hiding properties not in the list above, and whether every mail client
-honours inline `!important`. The `List-Unsubscribe` header (one-click) remains the recipient's
+or negative-margin box, a `::before` / `::after` overlay, a `z-index` that puts it under a white
+block), a footer pushed far down by generated content or a huge height, a height limit and an
+overflow set in different blocks (or one inline and one by a rule), offsets and margins below
+1000px, in units other than px (em, rem, pt and the like are converted; `calc()`, `%` and viewport
+units are not), set through logical properties (`margin-inline` / `margin-block`, `inset-*` other
+than the start sides), or a position set in a rule with the offset inline, other ways to clip a
+box (`block-size`, `aspect-ratio`, grid rows, or `width:1px` with overflow hidden), an unclosed
+`<details>`, `<dialog>` or `<datalist>`, a negative `outline-offset`, a thick `line-through`, hiding
+properties not in the list above, and whether every mail client honours inline `!important`. The `List-Unsubscribe` header (one-click) remains the recipient's
 unsubscribe path in any case.
 
 **Claims text.** Combining accent marks (`a` + U+0301) and narrow spaces between letters (U+2000 to

@@ -726,3 +726,28 @@ test('Outlook keeps bgcolor and an earlier background under a colourless reset: 
   const mso = `<!doctype html><html><body><!--[if mso]><table><tr><td bgcolor="#808080" style="color:#808080">${B('Prøv mela')}wxyz${B('tonin i kveld.')}</td></tr></table><![endif]--><p>Hei</p></body></html>`;
   assert.equal(lint(mso).ok, false, 'an Outlook-only grey filler on grey');
 });
+
+test('a second <html> or <body> start tag after </html> is refused too; a <body> inside a <template> is not a second one', async () => {
+  for (const tail of ['</body></html><body class="h">', '</body></html><body style="opacity:0">', '</body></html><html style="filter:opacity(0)">']) {
+    const html = `<!doctype html><html><head><style>.h{opacity:0}</style></head><body>${TAIL_PAGE}${tail}`;
+    const sent = await send(mail({ html }));
+    assert.equal(sent.result.status, 422, `${tail}: ${JSON.stringify(sent.result.body)}`);
+    assert.equal(sent.result.body.code, 'unsubscribe_hidden', tail);
+  }
+  const templated = await send(mail({ html: tailMail('<template><body style="opacity:0"><p>Mal</p></body></template>') }));
+  assert.equal(templated.result.status, 200, JSON.stringify(templated.result.body));
+});
+
+test('rotate with any non-zero angle and contain:size / strict hide the footer on an open ancestor', async () => {
+  for (const style of ['rotate:90deg 1 0 0', 'rotate:0 0 1 0.25turn', 'contain:size', 'contain:strict']) {
+    const sent = await send(mail({ html: tailMail(`<div style="${style}">`) }));
+    assert.equal(sent.result.status, 422, `${style}: ${JSON.stringify(sent.result.body)}`);
+    assert.equal(sent.result.body.code, 'unsubscribe_hidden', style);
+  }
+  for (const style of ['rotate:0deg 1 0 0', 'rotate:none', 'contain:layout']) {
+    const sent = await send(mail({ html: tailMail(`<div style="${style}">`) }));
+    assert.equal(sent.result.status, 200, `${style}: ${JSON.stringify(sent.result.body)}`);
+  }
+  assert.ok(relay.footerProbeHtml({ kind: 'campaign', sender: SENDER }).split('<a ')[0].includes('word-spacing:normal!important'));
+  assert.equal(relay.styleColours('background:#000000;background:url("a\nb")').bgs.length, 1, 'a line break inside a quoted url is invalid');
+});
