@@ -245,12 +245,32 @@ value or fragment that starts with two slashes or backslashes (raw or percent-en
 
 **Footer.** The relay adds its unsubscribe footer (with the sender block) to every HTML body,
 whatever unsubscribe link of its own the template has, right before the last `</body>` the
-tokenizer reads as markup (never one inside a comment), or at the end. The footer's style pins its
-colours, size, layout and visibility with inline `!important`, so the mail's style rules cannot hide
-it; a mail whose markup left open before `</body>` would still hide it (a hidden, tiny, clipped,
-moved, masked or scaled element, an Outlook hide window, a template) is refused with
-`unsubscribe_hidden`. `{{unsubscribeUrl}}` links of the template's own are filled in as well. A
-plain-text part gets the footer text unless it holds `{{unsubscribeUrl}}` itself.
+tokenizer reads as markup (never one inside a comment), or at the end. `{{unsubscribeUrl}}` links of
+the template's own are filled in as well. A plain-text part gets the footer text unless it holds
+`{{unsubscribeUrl}}` itself.
+
+What is checked: the footer's style pins its colours, size, box, layout, text effects and visibility
+with inline `!important`, so the mail's style rules cannot change them. A mail is refused with
+`unsubscribe_hidden` when markup left open before `</body>` (or a rule on `body` / `html`) would
+still hide the footer: a hidden, tiny, zero-height or clipped element, an Outlook hide window, a
+template, a filter, a transform other than the identity, scale, translate, rotate, zoom, clip-path,
+mask, blend mode, content-visibility, an animation, position absolute or fixed, a far relative
+offset, a large negative margin or a huge padding or border, a wide text stroke, or a height limit
+with overflow hidden (overflow auto or scroll counts too, except on `html` and `body`). A second
+`<html>` or `<body>` tag is refused the same way. A check that fails with an error refuses the mail
+(`422 check_failed`) for every kind.
+
+Not checked (documented limits): an element of the mail laid over the footer (an absolutely placed
+or negative-margin box, a `::before` / `::after` overlay), a footer pushed far down by generated
+content or a huge height, hiding properties not in the list above, and whether every mail client
+honours inline `!important`. The `List-Unsubscribe` header (one-click) remains the recipient's
+unsubscribe path in any case.
+
+**Claims text.** Combining accent marks (`a` + U+0301) and narrow spaces between letters (U+2000 to
+U+200A, U+202F, U+205F, U+3000) do not split a term. Visibly accented spellings written with
+precomposed letters (`melátonin`) are not read as the term, so French and Nordic words keep their
+meaning. A filler of four or more letters is judged by the colour model, whose gaps (colours from
+`var()`, `color-mix()` or `light-dark()`, among others) are not covered.
 
 **Duplicates and the ref.** `siteId:kind:ref:step` is checked against the message log and reserved
 in `email-relay-inflight.json` under a file lock until the message's log line is written, so two

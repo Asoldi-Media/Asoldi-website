@@ -1645,21 +1645,22 @@ test('a narrow space between letters (hair, thin, six-per-em, narrow no-break ..
   for (const inner of ['Nå 10&#8239;000 kr i rabatt, og 2&#8201;500 kunder fornøyde.', 'Kaffe&#8201;–&#8201;te og kakao', 'Åpent 10&#8201;–&#8201;18 hver dag.']) assert.equal(r8(P(inner)).ok, true, inner);
 });
 
-test('accents are folded for the terms (melátonin is melatonin), while æ, ø and å stay their own letters', () => {
+test('combining accent marks do not split a term; precomposed accented letters are left as written (French and Nordic words keep their meaning)', () => {
   const P = (inner) => `<!doctype html><html><body><p>${inner}</p></body></html>`;
   for (const [label, inner] of [
-    ['acute', 'Prøv melátonin i kveld.'],
-    ['grave and circumflex', 'Prøv mèlatônin i kveld.'],
-    ['diaeresis', 'Prøv melatönin i kveld.'],
     ['combining acute', 'Prøv mela&#x301;tonin i kveld.'],
-    ['accent split by an element', 'Prøv melá<span style="color:#ffffff">x</span>tonin i kveld.'],
+    ['combining acute in a bare span', 'Prøv mela<span>&#x301;</span>tonin i kveld.'],
+    ['combining grave and diaeresis', 'Prøv me&#x300;latoni&#x308;n i kveld.'],
   ]) assert.deepEqual(r8(P(inner)).terms.map((t) => t.term), ['melatonin'], label);
-  assert.equal(checkCampaignClaims('Prøv melátonin i kveld.', { regulatedClaims: true }).ok, false, 'plain text');
+  assert.equal(checkCampaignClaims('Prøv mela\u0301tonin i kveld.', { regulatedClaims: true }).ok, false, 'plain text');
+  // (A visibly accented spelling written with a precomposed letter is a documented limit.)
+  assert.equal(r8(P('Prøv melátonin i kveld.')).ok, true, 'precomposed á is left as written');
   assert.equal(r8(P('Prøv melÅtonin i kveld.')).ok, true, 'Å is not A');
-  // Nordic text and accented names stay accepted.
+  assert.equal(r8(P('Prøv bla&#x30a;bær i kveld.')).ok, true, 'a decomposed å stays å');
   for (const inner of [
     'Blåbær, multebær og ærlig søt kåring i Ålesund, Tromsø og Bodø.',
     'Hilsen Zoë Müller, René Sørensen, Åsa Lindström, Jürgen Ødegård og Søren Kierkegaard.',
     'Kaffé, crème brûlée, smörgåsbord, façade, naïve, piñata, Øystein, Ærø, Håkon og Pål.',
+    'Une personne démente, des déments, une dépression atlantique et les curés du village.',
   ]) assert.equal(r8(P(inner)).ok, true, inner);
 });

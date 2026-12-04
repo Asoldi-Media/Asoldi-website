@@ -565,8 +565,134 @@ test('-webkit-text-fill-color is the colour the letters are drawn in, inline and
   assert.equal(relay.unsubscribeLinkVisible(`<html><body>${P}<p>Hei <a href="{{unsubscribeUrl}}" style="color:#333333;-webkit-text-fill-color:#ffffff">Meld deg av</a></p></body></html>`), false, 'inline fill = white page');
   assert.equal(relay.unsubscribeLinkVisible(`<html><head><style>a{-webkit-text-fill-color:#ffffff}</style></head><body>${P}<p>Hei <a href="{{unsubscribeUrl}}" style="color:#333333">Meld deg av</a></p></body></html>`), false, 'rule fill = white page');
   assert.equal(relay.unsubscribeLinkVisible(`<html><head><style>p{-webkit-text-fill-color:#ffffff}</style></head><body>${P}<p>Hei <a href="{{unsubscribeUrl}}" style="color:#333333">Meld deg av</a></p></body></html>`), false, 'inherited fill');
-  assert.equal(relay.unsubscribeLinkVisible(`<html><body>${P}<p>Hei <a href="{{unsubscribeUrl}}" style="color:#ffffff;-webkit-text-fill-color:#333333">Meld deg av</a></p></body></html>`), true, 'a dark fill over a white color is seen');
+  assert.equal(relay.unsubscribeLinkVisible(`<html><body>${P}<p>Hei <a href="{{unsubscribeUrl}}" style="color:#ffffff;-webkit-text-fill-color:#333333">Meld deg av</a></p></body></html>`), false, 'a dark fill over a white color: Outlook draws the white');
+  assert.equal(relay.unsubscribeLinkVisible(`<html><body>${P}<p>Hei <a href="{{unsubscribeUrl}}" style="color:#333333;-webkit-text-fill-color:#333333">Meld deg av</a></p></body></html>`), true, 'both dark: seen');
   assert.equal(relay.unsubscribeLinkVisible(`<html><head><style>a{-webkit-text-fill-color:#ffffff!important}</style></head><body>${P}<p>Hei <a href="{{unsubscribeUrl}}" style="-webkit-text-fill-color:#333333">Meld deg av</a></p></body></html>`), false, 'an !important fill rule counts');
   const filler = `<html><body><table><tr><td style="color:#333333;-webkit-text-fill-color:#ffffff"><span style="-webkit-text-fill-color:#000">Prøv mela</span>wxyz<span style="-webkit-text-fill-color:#000">tonin i kveld.</span></td></tr></table></body></html>`;
   assert.equal(lint(filler).ok, false, 'a filler drawn in a white fill on white');
+});
+
+const TAIL_PAGE = '<table role="presentation" width="100%"><tr><td style="padding:24px"><p>Ukens tilbud: kaffe til halv pris.</p></td></tr></table>';
+const tailMail = (inner, head = '', bodyAttrs = '') => `<!doctype html><html><head>${head}</head><body${bodyAttrs}>${TAIL_PAGE}${inner}</body></html>`;
+
+test('a footer an open ancestor hides is refused, whatever unsubscribe link of its own the mail shows; the probe link cannot be forged', async () => {
+  for (const kind of ['campaign', 'welcome']) {
+    // An open wrapper that scales its content to nothing (layoutTrick).
+    const scaled = await send(mail({ kind, html: tailMail('<div style="transform:scale(0)">') }));
+    assert.equal(scaled.result.status, 422, `${kind} scale(0): ${JSON.stringify(scaled.result.body)}`);
+    assert.equal(scaled.result.body.code, 'unsubscribe_hidden');
+    // A visible link of the mail's own does not stand in for the footer an open display:none tail hides.
+    const own = await send(mail({ kind, html: tailMail('<p><a href="{{unsubscribeUrl}}">Meld deg av</a></p><div style="display:none">') }));
+    assert.equal(own.result.status, 422, `${kind} own link + hidden tail: ${JSON.stringify(own.result.body)}`);
+    assert.equal(own.result.body.code, 'unsubscribe_hidden');
+    // The probe's own href in the mail is not a link the relay sends.
+    for (const href of [relay.FOOTER_PROBE_HREF, '{{relayFooter&#85;nsubscribeUrl}}']) {
+      const forged = await send(mail({ kind, html: tailMail(`<p><a href="${href}">Meld deg av</a></p>`) }));
+      assert.equal(forged.result.status, 422, `${kind} ${href}`);
+      assert.equal(forged.result.body.code, 'link_not_allowed', `${kind} ${href}`);
+    }
+  }
+});
+
+test('layout tricks on an open ancestor are refused; identity transforms and page scrolling on html and body are not', async () => {
+  const refused = [
+    ['rotate', '<div style="rotate:x 90deg">'],
+    ['contain:paint with a height', '<div style="contain:paint;height:5px">'],
+    ['an animation', '<div style="animation:fade 1s forwards">'],
+    ['display:table-column', '<div style="display:table-column">'],
+    ['a far relative offset', '<div style="position:relative;left:2000px">'],
+    ['a far sticky offset', '<div style="position:sticky;top:-3000px">'],
+    ['a large negative margin', '<div style="margin-left:-2000px">'],
+    ['-webkit-mask-box-image', '<div style="-webkit-mask-box-image:url(https://farge.example.com/m.png) 0">'],
+    ['a wide text stroke', '<div style="-webkit-text-stroke:3px #ffffff">'],
+    ['a huge left padding', '<div style="padding-left:2000px">'],
+    ['a huge top border', '<div style="border-top:2000px solid #ffffff">'],
+    ['a scroll box on a div', '<div style="height:20px;overflow:auto">'],
+    ['an !important transform before a neutral one', '<div style="transform:scale(0)!important;transform:none">'],
+    ['a second <body> tag', '<body style="opacity:0">'],
+    ['a second <html> tag', '<html style="display:none">'],
+  ];
+  for (const [label, inner] of refused) {
+    const sent = await send(mail({ html: tailMail(inner) }));
+    assert.equal(sent.result.status, 422, `${label}: ${JSON.stringify(sent.result.body)}`);
+    assert.equal(sent.result.body.code, 'unsubscribe_hidden', label);
+  }
+  const clipped = await send(mail({ html: tailMail('', '<style>body{height:100vh;overflow:hidden}</style>') }));
+  assert.equal(clipped.result.status, 422, 'body{height:100vh;overflow:hidden}');
+  const delivered = [
+    ['body{transform:translateZ(0)}', '', '<style>body{transform:translateZ(0)}</style>', ''],
+    ['translate3d(0,0,0) scale(1) rotate(0deg) on body', '', '', ' style="transform:translate3d(0,0,0) scale(1) rotate(0deg)"'],
+    ['transform:none wrapper', '<div style="transform:none">', '', ''],
+    ['html,body height:100% and overflow-x:hidden', '', '<style>html,body{height:100%;overflow-x:hidden}</style>', ''],
+    ['body height:100% and overflow:auto', '', '<style>body{height:100%;overflow:auto}</style>', ''],
+    ['a small relative offset', '<div style="position:relative;left:20px">', '', ''],
+  ];
+  for (const [label, inner, head, bodyAttrs] of delivered) {
+    const sent = await send(mail({ html: tailMail(inner, head, bodyAttrs) }));
+    assert.equal(sent.result.status, 200, `${label}: ${JSON.stringify(sent.result.body)}`);
+  }
+});
+
+test('a style value that starts with a control character does not change how another element is read (no shared string-keyed cache)', async () => {
+  for (const kind of ['campaign', 'welcome']) {
+    const poisoned = await send(mail({ kind, html: tailMail('<div style="transform:scale(0)">').replace(TAIL_PAGE, `<p style="\u0008transform:scale(0)">x</p>${TAIL_PAGE}`) }));
+    assert.equal(poisoned.result.status, 422, `${kind} U+0008: ${JSON.stringify(poisoned.result.body)}`);
+    assert.equal(poisoned.result.body.code, 'unsubscribe_hidden');
+    const four = `<p style="\u0004color:#333333">x</p><p style="color:#333333">y</p>`;
+    const fine = await send(mail({ kind, html: tailMail('').replace(TAIL_PAGE, four + TAIL_PAGE) }));
+    assert.equal(fine.result.status, 200, `${kind} U+0004 plain: ${JSON.stringify(fine.result.body)}`);
+    const hidden = await send(mail({ kind, html: tailMail('<div style="display:none">').replace(TAIL_PAGE, four + TAIL_PAGE) }));
+    assert.equal(hidden.result.status, 422, `${kind} U+0004 + hidden tail: ${JSON.stringify(hidden.result.body)}`);
+    assert.equal(hidden.result.body.code, 'unsubscribe_hidden');
+  }
+});
+
+test('a check job that throws refuses the mail for every kind, welcome included', async () => {
+  const { runCheckJob } = await import('../lib/email-check-worker.js');
+  for (const kind of ['campaign', 'welcome', 'double-opt-in']) {
+    // A site object whose domain getter throws inside the link check.
+    const site = { get domain() { throw new TypeError('boom'); } };
+    const answer = runCheckJob({ op: 'relay', kind, site, emailSite: {}, settings: null, subject: 'Hei', html: '<html><body><p>Hei <a href="https://x.example.com/">x</a></p></body></html>', text: '', budgetMs: 5000 });
+    assert.equal(answer.failure?.status, 422, `${kind}: ${JSON.stringify(answer)}`);
+    assert.equal(answer.failure.body.code, 'check_failed', kind);
+  }
+  const pool = { run: async () => ({ status: 'killed', ms: 5, stages: { links: true, bodyEnd: 10 }, error: 'error' }), deadlineMs: 10 };
+  const out = await relay.runMailCheck('site_err', { op: 'relay', kind: 'welcome', html: '<p>x</p>' }, { checkPool: pool, checkLimiter: relay.createCheckTimeLimiter() });
+  assert.equal(out.answer.failure.body.code, 'check_failed', 'a worker error is refused for welcome too');
+});
+
+test('Outlook draws letters in color, not -webkit-text-fill-color: a filler in color = background is read as hidden there', () => {
+  const B = (t) => `<span style="color:#000000">${t}</span>`;
+  const W = (t) => `<span style="color:#ffffff;-webkit-text-fill-color:#ffffff">${t}</span>`;
+  const page = (td, X, head = '') => `<html><head>${head}</head><body><table><tr><td ${td}>${X('Prøv mela')}wxyz${X('tonin i kveld.')}</td></tr></table></body></html>`;
+  assert.equal(lint(page('bgcolor="#808080" style="color:#808080;-webkit-text-fill-color:#000000"', B)).ok, false, 'inline fill');
+  assert.equal(lint(page('class="t" bgcolor="#808080"', B, '<style>.t{color:#808080;-webkit-text-fill-color:#000000}</style>')).ok, false, 'fill from a rule');
+  assert.equal(lint(page('bgcolor="#111111" style="background:#111111;color:#111111;-webkit-text-fill-color:#ffffff"', W)).ok, false, 'white fill on dark');
+  assert.equal(lint(page('bgcolor="#808080" style="color:#000000;-webkit-text-fill-color:#000000"', B)).ok, true, 'control: both colours seen');
+  // The unsubscribe link: a fill that shows it in browsers does not show it in Outlook.
+  assert.equal(relay.unsubscribeLinkVisible('<html><body><p>Hei <a href="{{unsubscribeUrl}}" style="color:#ffffff;-webkit-text-fill-color:#333333">Meld deg av</a></p></body></html>'), false);
+});
+
+test('only a valid url() or a valid colourless shorthand clears bgcolor and earlier colours', () => {
+  const kept = (style) => relay.styleColours(`background:#000000;${style}`).bgs.length;
+  assert.equal(kept('background:url(a b)'), 1, 'a url with a space is invalid');
+  assert.equal(kept('background:url(a(b).png)'), 1, 'a url with a parenthesis is invalid');
+  assert.equal(kept('background:5'), 1);
+  assert.equal(kept('background:url(https://x.example.com/a.png)'), 0);
+  assert.equal(kept('background:url("a b.png")'), 0, 'a quoted url may hold a space');
+  assert.equal(kept('background:transparent none repeat scroll 0 0'), 0);
+  assert.equal(kept('background:url(a.png) no-repeat center / cover'), 0);
+  const B = (t) => `<span style="color:#000">${t}</span>`;
+  const filler = (style) => `<html><body><table><tr><td bgcolor="#808080" style="${style};color:#808080">${B('Prøv mela')}wxyz${B('tonin i kveld.')}</td></tr></table></body></html>`;
+  assert.equal(lint(filler('background:url(a b)')).ok, false, 'an invalid url keeps bgcolor');
+});
+
+test('the relay footer pins its text effects, outline, padding and borders', () => {
+  const html = relay.footerProbeHtml({ kind: 'campaign', sender: SENDER });
+  for (const pin of ['-webkit-text-stroke:0!important', '-webkit-text-security:none!important', 'font-size-adjust:none!important', 'outline:none!important', 'text-shadow:none!important', 'text-decoration:none!important', 'padding-left:12px!important', 'padding-right:12px!important', 'border-left:0 none!important', 'border-top:1px solid #dddddd!important']) {
+    assert.ok(html.split('<a ')[0].includes(pin), pin);
+  }
+  const link = html.slice(html.indexOf('<a '));
+  assert.ok(!/text-decoration/.test(link.split('>')[0]), 'the link keeps its underline');
+  assert.ok(link.includes('padding:0!important;border:0 none!important'));
 });
