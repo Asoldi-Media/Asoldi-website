@@ -791,3 +791,43 @@ test('round 9: a relay check past its CPU budget refuses a marketing mail before
   assert.equal(welcome.status, 200, JSON.stringify(welcome.body));
   assert.equal(stub.calls[0].htmlContent.includes(FOOTER_START), true);
 });
+
+test('a site over its check-time window gets 429 check_budget (any kind, no quota); another site and a later window are fine', async () => {
+  const settings = settingsFor();
+  const checkLimiter = relay.createCheckTimeLimiter({ capMs: 100, windowMs: 60_000 });
+  const deps = (brevo) => ({ settings, brevo, log, quota: quotaFor(null, settings), checkLimiter });
+  // A request that runs past its budget counts the whole budget into the window: a slow shape (2048
+  // white and tiny rules over random subsets of twenty classes) against a 30 ms budget.
+  let seed = 3;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  const K = 'abcdefghijklmnopqrst'.split('');
+  let slow = '<html><head><style>';
+  for (let k = 0; k < 1024; k += 1) {
+    const chain = K.filter(() => rnd() < 0.5).map((c) => `.${c}`).join('');
+    slow += `${chain}{color:#fff}${chain}.z{font-size:1px}`;
+  }
+  slow += '</style></head><body>';
+  for (let k = 0; Buffer.byteLength(slow) < 190 * 1024; k += 1) slow += `<i class="${K.join(' ')} u${k}">x</i>`;
+  slow += '</body></html>';
+  const complex = await relay.relaySend(SITES.shop, body({ html: slow }), { now: NOW, emailKey: KEYS.site_shop, deps: { ...deps(brevoStub()), checkBudgetMs: 30 } });
+  assert.equal(complex.body.markup, 'too_complex');
+  assert.ok(checkLimiter.used(SITES.shop.id, NOW) >= 30);
+  // Burn the rest of the window.
+  checkLimiter.charge(SITES.shop.id, 100, NOW);
+  for (const kind of ['cart-recovery', 'welcome']) {
+    const brevo = brevoStub();
+    const refused = await relay.relaySend(SITES.shop, body({ kind, html: '<p>Kaffe</p>' }), { now: NOW + 1000, emailKey: KEYS.site_shop, deps: deps(brevo) });
+    assert.deepEqual([refused.status, refused.body.code, refused.body.reason], [429, 'rate_limited', 'check_budget'], kind);
+    assert.equal(refused.body.retryAfter, 59);
+    assert.equal(brevo.calls.length, 0, kind);
+  }
+  // Another site is unaffected.
+  const other = await relay.relaySend(SITES.plain, forSite(body({ kind: 'welcome', to: { email: 'annen@example.com' } }), SITES.plain), { now: NOW + 1000, emailKey: KEYS.site_plain, deps: deps(brevoStub()) });
+  assert.notEqual(other.status, 429, JSON.stringify(other.body));
+  // After the window the site sends again, and the check time is counted.
+  const brevo = brevoStub();
+  const later = await relay.relaySend(SITES.shop, body({ html: '<p>Kaffe</p><a href="{{unsubscribeUrl}}">Meld deg av</a>' }), { now: NOW + 61_000, emailKey: KEYS.site_shop, deps: deps(brevo) });
+  assert.equal(later.status, 200, JSON.stringify(later.body));
+  assert.equal(brevo.calls.length, 1);
+  assert.ok(checkLimiter.used(SITES.shop.id, NOW + 61_000) > 0);
+});

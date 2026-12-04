@@ -1371,3 +1371,72 @@ test('round 9: Outlook conditions true in every version or in none are accepted;
     '<!--[if gte mso 15]><v:rect><div>Hei</div></v:rect><![endif]-->',
   ]) assert.equal(r8(html).markup, 'outlook_condition', html);
 });
+
+// ---- check time per site
+
+test('the check-time limiter: a site that burns its window is refused, another is not, and the window recovers', () => {
+  const limiter = relay.createCheckTimeLimiter({ capMs: 100, windowMs: 60_000, maxSites: 3 });
+  const t = NOW;
+  assert.deepEqual(limiter.check('a', t), { ok: true, retryAfter: 0 });
+  limiter.charge('a', 60, t);
+  limiter.charge('a', 50, t + 10_000);
+  const over = limiter.check('a', t + 20_000);
+  assert.equal(over.ok, false);
+  // The first 60 ms leave the window at t + 60 s: 40 s after t + 20 s.
+  assert.equal(over.retryAfter, 40);
+  assert.equal(limiter.check('b', t + 20_000).ok, true, 'another site is unaffected');
+  assert.equal(limiter.check('a', t + 59_000).ok, false);
+  assert.equal(limiter.check('a', t + 60_000).ok, true, 'the oldest charge has left the window');
+  assert.equal(limiter.used('a', t + 60_000), 50);
+  assert.equal(limiter.used('a', t + 70_000), 0);
+  // At most maxSites sites are kept (the least recently charged goes first); idle ones are dropped.
+  for (const id of ['b', 'c', 'd', 'e']) limiter.charge(id, 1, t + 80_000);
+  assert.equal(limiter.size(), 3);
+  assert.equal(limiter.check('z', t + 200_000).ok, true);
+  assert.equal(limiter.size(), 0, 'sites idle for a whole window are dropped');
+  // Charges of nothing, or with no site, are ignored.
+  limiter.charge('', 500, t);
+  limiter.charge('q', 0, t);
+  assert.equal(limiter.size(), 0);
+});
+
+test('POST /api/hub/email/lint: a site over its check-time window gets 429 check_budget with Retry-After', async () => {
+  await store.saveEmailSettings({ enabled: true, rollout: { mode: 'allowlist', siteIds: [site.id] } });
+  await auth.issuePending(site.id, { now: NOW });
+  const key = store.readEmailSiteKeys()[site.id].pending.key;
+  await auth.confirmProvision(key, { now: NOW });
+  let clock = NOW;
+  const checkLimiter = relay.createCheckTimeLimiter({ capMs: 50 });
+  const app = express();
+  app.use(express.json({ limit: '1mb' }));
+  const adminAuth = (_req, _res, next) => next();
+  registerEmailSiteRoutes(app, { adminAuth, hub, sales: { getSalesClients: () => [] } }, { now: () => clock, startJobs: false, relayDeps: { checkLimiter, checkBudgetMs: 0 } });
+  const server = await new Promise((resolve) => {
+    const listening = app.listen(0, '127.0.0.1', () => resolve(listening));
+  });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const post = (kind = 'campaign') => fetch(`${base}/api/hub/email/lint`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-site-key': site.site_key, 'x-email-key': key },
+    body: JSON.stringify({ subject: 'Hei', html: '<p>Kaffe</p>', kind }),
+  });
+  try {
+    // With no budget the check is too_complex and counts the whole budget (here 0 ms): still allowed.
+    const first = await post();
+    assert.equal(first.status, 422);
+    assert.equal((await first.json()).markup, 'too_complex');
+    // Burn the window: the next lint (any kind) is refused before the check runs.
+    checkLimiter.charge(site.id, 60, clock);
+    for (const kind of ['campaign', 'welcome']) {
+      const refused = await post(kind);
+      assert.equal(refused.status, 429, kind);
+      assert.deepEqual(await refused.json(), { ok: false, code: 'rate_limited', reason: 'check_budget', retryAfter: 60 });
+      assert.equal(refused.headers.get('retry-after'), '60');
+    }
+    clock += 61_000;
+    const recovered = await post('welcome');
+    assert.equal(recovered.status, 200);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
