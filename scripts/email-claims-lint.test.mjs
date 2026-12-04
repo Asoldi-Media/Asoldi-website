@@ -1430,7 +1430,7 @@ test('POST /api/hub/email/lint: a site over its check-time window gets 429 check
     for (const kind of ['campaign', 'welcome']) {
       const refused = await post(kind);
       assert.equal(refused.status, 429, kind);
-      assert.deepEqual(await refused.json(), { ok: false, code: 'rate_limited', reason: 'check_budget', retryAfter: 60 });
+      assert.deepEqual(await refused.json(), { ok: false, code: 'rate_limited', reason: 'check_budget', retryAfter: 60, retryAt: new Date(clock + 60_000).toISOString() });
       assert.equal(refused.headers.get('retry-after'), '60');
     }
     clock += 61_000;
@@ -1439,4 +1439,162 @@ test('POST /api/hub/email/lint: a site over its check-time window gets 429 check
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+// ---- round 10
+
+test('round 10: <body text|link|vlink|alink> and <font color> colour the text as a color rule does', () => {
+  const A = '<a href="https://shop.example.com/">x</a>';
+  const doc = (attrs, inner) => `<!doctype html><html><head></head><body${attrs}><p>Prøv mela${inner}tonin i kveld.</p></body></html>`;
+  const link = (t) => `<a href="https://shop.example.com/">${t}</a>`;
+  for (const [label, html] of [
+    ['L1', doc(' link="#ffffff" vlink="#ffffff" alink="#ffffff"', A)],
+    ['L2', doc(' link="white" vlink="white"', A)],
+    ['L3', doc(' link="#fefefe" vlink="#fefefe" bgcolor="#fefefe"', A)],
+    ['alink only', doc(' alink="#ffffff"', A)],
+    ['B2', `<html><body text="#ffffff"><p>${link('Prøv mela')}x${link('tonin i kveld.')}</p></body></html>`],
+    ['B2 legacy hex without #', `<html><body text="ffffff"><p>${link('Prøv mela')}x${link('tonin i kveld.')}</p></body></html>`],
+    ['B2 legacy garbage read as near-white', `<html><body text="fffxfffxfffx"><p>${link('Prøv mela')}x${link('tonin i kveld.')}</p></body></html>`],
+    ['font color', `<p><font color="#fff">${link('Prøv mela')}x${link('tonin i kveld.')}</font></p>`],
+    ['B4', `<html><body link="#ffffff" vlink="#ffffff"><div style="font-family:Arial;font-size:14px;color:#222">Prøv mela${A}tonin i kveld.</div></body></html>`],
+  ]) assert.deepEqual(r8(html).terms.map((t) => t.term), ['melatonin'], label);
+  assert.deepEqual(r8(`<html><body link="#ffffff"><p>Mot høyt${A} blodtrykk.</p></body></html>`).terms.map((t) => t.term), ['høyt blodtrykk'], 'B5');
+  // Ordinary mail with these attributes stays accepted.
+  for (const html of [
+    '<html><body text="#222222" link="#0b5cad" vlink="#0b5cad" bgcolor="#ffffff"><p>Ukens tilbud: 20 % på all kaffe. <a href="https://shop.example.com/">Se tilbudet</a></p></body></html>',
+    '<html><body text="#ffffff" bgcolor="#111111"><p>Nye varer i <a href="https://shop.example.com/">nettbutikken</a> denne uka.</p></body></html>',
+    '<p><font color="#ffffff" face="Arial">Les mer</font> om <font color="#333333">høstens nyheter</font>.</p>',
+  ]) assert.equal(r8(html).ok, true, html);
+  // No <a> is plain once the body colours links: L0 without the attribute stays a bare filler.
+  assert.equal(r8(doc('', A)).ok, true, 'L0 control');
+});
+
+test('round 10: an Outlook version test never splices its text; <xml/> opens nothing and every island must close', () => {
+  const P = (s) => `<!doctype html><html><head></head><body><p>Prøv ${s} i kveld.</p></body></html>`;
+  const BR = '<!--[if !mso]><!--><span>x</span><!--<![endif]-->';
+  for (const [label, html] of [
+    ['Y1', P(`mela${BR}<!--[if lt mso 16]><xml/>x<![endif]-->tonin`)],
+    ['Y2', P(`mela${BR}<!--[if lte mso 15]><xml/>x<![endif]-->tonin`)],
+    ['Y4', P(`mela${BR}<!--[if lt mso 16]><xml><xml/></xml>x<![endif]-->tonin`)],
+    ['Y5', P(`mela${BR}<!--[if lt mso 16]><xml>x<![endif]-->tonin`)],
+    ['Y7', `<p>Mot høyt<!--[if !mso]><!--><span>.</span><!--<![endif]--><!--[if lt mso 16]><xml/>.<![endif]--> blodtrykk</p>`],
+    ['end tag before any island', P(`mela${BR}<!--[if lt mso 16]></xml>x<xml></xml><![endif]-->tonin`)],
+  ]) assert.equal(r8(html).ok, false, label);
+  // The Outlook reading of a version test holds its tags, and text only inside a closed island (read:
+  // a claim there is still found).
+  const scanned = relay.scanMarkup('<p>a<!--[if gte mso 15]><xml><o:a>Hei</o:a></xml><![endif]-->b</p>');
+  assert.deepEqual(scanned.unsupported, []);
+  assert.equal(scanned.tokens.some((tok) => tok.type === 'text' && tok.text.includes('Hei')), true);
+  assert.deepEqual(r8('<p>Hei <!--[if gte mso 15]><xml><o:a>Melatonin gir bedre søvn</o:a></xml><![endif]--></p>').terms.map((t) => t.term), ['melatonin']);
+  const partial = relay.scanMarkup('<p>a<!--[if gte mso 15]><span>Hei</span><![endif]-->b</p>');
+  assert.deepEqual(partial.unsupported, ['outlook_condition']);
+  assert.equal(partial.tokens.some((tok) => tok.type === 'text' && tok.text.includes('Hei')), false);
+  assert.equal(partial.tokens.some((tok) => tok.type === 'start' && tok.name === 'span'), true);
+  // MJML, Mailchimp, Stripo, Cerberus and VML heads stay accepted.
+  const body = '<p>Ukens tilbud: 20 % på all kaffe.</p>';
+  for (const head of [
+    '<!--[if mso]><noscript><xml><o:OfficeDocumentSettings><o:AllowPNG/><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml></noscript><![endif]--><!--[if lte mso 11]><style type="text/css">.mj-outlook-group-fix { width:100% !important; }</style><![endif]-->',
+    '<!--[if gte mso 15]><xml><o:OfficeDocumentSettings><o:AllowPNG/><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml><![endif]-->',
+    '<!--[if (mso 16)]><style type="text/css">a {text-decoration: none;}</style><![endif]--><!--[if gte mso 9]><style>sup { font-size: 100% !important; }</style><![endif]-->',
+    '<!--[if gte mso 9]><xml><o:OfficeDocumentSettings><o:AllowPNG/><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml><![endif]--><!--[if mso]><style>* { font-family: sans-serif !important; }</style><![endif]-->',
+    '<!--[if gte mso 9]><xml><o:OfficeDocumentSettings><o:AllowPNG/></o:OfficeDocumentSettings></xml><![endif]--><!--[if gte vml 1]><v:rect><v:fill/></v:rect><![endif]-->',
+  ]) {
+    const html = `<!doctype html><html><head>${head}</head><body>${body}</body></html>`;
+    const res = r8(html);
+    if (head.includes('gte vml')) assert.equal(res.markup, 'outlook_condition', 'an unparsed condition stays refused');
+    else assert.equal(res.ok, true, head);
+  }
+});
+
+test('round 10: CSS content with attr() is read in one pass and capped per declaration', () => {
+  const head = '<style>p::before{content:';
+  const tail = '}</style><p>Hei</p>';
+  const fill = (unit) => head + unit.repeat(Math.floor((LIMIT - 1024 - head.length - tail.length) / unit.length)) + tail;
+  for (const unit of ['attr(a,"") ', '"." attr(a,".") ', 'attr(a,"1")']) {
+    const html = fill(unit);
+    const t0 = performance.now();
+    const scanned = relay.scanMarkup(html);
+    const ms = performance.now() - t0;
+    assert.equal(scanned.contentOverflow, true, unit);
+    assert.ok(ms < 500, `${unit}: scan ${ms.toFixed(0)} ms`);
+    let chars = 0;
+    for (const seg of scanned.segments) chars += String(seg.value || '').length;
+    assert.ok(chars < 1e6, `${unit}: ${chars} segment characters`);
+    assert.equal(relay.checkLinks(html, { domain: 'shop.example.com' }).some((v) => v.reason === 'markup'), true);
+  }
+  // Under the cap a fallback and a static string still join into one word.
+  assert.deepEqual(r8('<style>p::before{content:"mela" attr(data-x, "tonin")}</style><p>Hei</p>').terms.map((t) => t.term), ['melatonin']);
+  assert.deepEqual(r8('<style>p::after{content:attr(data-a) "tonin"}</style><p data-a="mela">Hei</p>').ok, false);
+});
+
+test('round 10: POST /api/hub/email/lint runs in the check pool: the attr() payload never blocks the loop; a full pool is 429 busy', async () => {
+  await store.saveEmailSettings({ enabled: true, rollout: { mode: 'allowlist', siteIds: [site.id] } });
+  await auth.issuePending(site.id, { now: NOW });
+  const key = store.readEmailSiteKeys()[site.id].pending.key;
+  await auth.confirmProvision(key, { now: NOW });
+  const servers = [];
+  const start = async (relayDeps) => {
+    const app = express();
+    app.use(express.json({ limit: '1mb' }));
+    registerEmailSiteRoutes(app, { adminAuth: (_q, _s, next) => next(), hub, sales: { getSalesClients: () => [] } }, { now: () => NOW, startJobs: false, relayDeps });
+    const server = await new Promise((resolve) => {
+      const listening = app.listen(0, '127.0.0.1', () => resolve(listening));
+    });
+    servers.push(server);
+    return `http://127.0.0.1:${server.address().port}`;
+  };
+  const post = (base, html, kind) => fetch(`${base}/api/hub/email/lint`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-site-key': site.site_key, 'x-email-key': key },
+    body: JSON.stringify({ subject: 'Hei', html, kind }),
+  });
+  const head = '<style>p::before{content:';
+  const tail = '}</style><p>Hei</p>';
+  const payload = head + 'attr(a,"") '.repeat(Math.floor((LIMIT - 1024 - head.length - tail.length) / 11)) + tail;
+  try {
+    const checkLimiter = relay.createCheckTimeLimiter();
+    const base = await start({ checkLimiter });
+    for (const kind of ['campaign', 'welcome']) {
+      let last = performance.now();
+      let worst = 0;
+      const beat = setInterval(() => {
+        const at = performance.now();
+        worst = Math.max(worst, at - last - 5);
+        last = at;
+      }, 5);
+      let res;
+      try {
+        res = await post(base, payload, kind);
+      } finally {
+        clearInterval(beat);
+      }
+      const json = await res.json();
+      if (kind === 'campaign') assert.deepEqual([res.status, json.reason], [422, 'css_attr_overflow']);
+      else assert.equal(json.links.some((link) => link.reason === 'markup'), true);
+      assert.ok(worst < 50, `${kind}: event loop stalled ${worst.toFixed(0)} ms`);
+    }
+    // The time of a welcome lint (which reads no claims) is charged too.
+    assert.ok(checkLimiter.used(site.id, NOW) > 0);
+    const busyBase = await start({ checkLimiter, checkPool: { deadlineMs: 1000, run: async () => ({ status: 'busy', retryAfter: 1 }) } });
+    const before = checkLimiter.used(site.id, NOW);
+    const busy = await post(busyBase, '<p>Kaffe</p>', 'campaign');
+    assert.equal(busy.status, 429);
+    assert.equal(busy.headers.get('retry-after'), '1');
+    assert.deepEqual(await busy.json(), { ok: false, code: 'rate_limited', reason: 'busy', retryAfter: 1, retryAt: new Date(NOW + 1000).toISOString() });
+    assert.equal(checkLimiter.used(site.id, NOW), before);
+    const killedBase = await start({ checkLimiter: relay.createCheckTimeLimiter(), checkPool: { deadlineMs: 1000, run: async () => ({ status: 'killed', ms: 1000, stages: {} }) } });
+    const killed = await post(killedBase, '<p>Kaffe</p>', 'campaign');
+    assert.deepEqual([killed.status, (await killed.json()).markup], [422, 'too_complex']);
+    const killedWelcome = await post(killedBase, '<p>Kaffe</p>', 'welcome');
+    assert.deepEqual([killedWelcome.status, (await killedWelcome.json()).reason], [422, 'too_complex']);
+  } finally {
+    for (const server of servers) await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('round 10: VML WordArt text (v:textpath string) is refused for marketing kinds', () => {
+  const html = '<html><body><!--[if mso]><v:shape style="width:300px;height:40px"><v:textpath string="Melatonin gir bedre søvn"/></v:shape><![endif]--><p>Hei</p></body></html>';
+  assert.equal(r8(html).markup, 'vml_text');
+  assert.equal(r8(html, {}, { kind: 'welcome' }).ok, true);
+  assert.equal(r8('<!--[if mso]><v:textpath string="2024"/><![endif]--><p>Hei</p>').ok, true, 'digits only');
 });

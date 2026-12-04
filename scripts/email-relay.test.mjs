@@ -831,3 +831,159 @@ test('a site over its check-time window gets 429 check_budget (any kind, no quot
   assert.equal(brevo.calls.length, 1);
   assert.ok(checkLimiter.used(SITES.shop.id, NOW + 61_000) > 0);
 });
+
+/* ---------------------------------------------------------------- round 10: the check pool */
+
+const { createCheckPool } = await import('../lib/email-check-pool.js');
+const owner = await import('../lib/email-owner.js');
+
+/** The worst event-loop stall (ms) while `fn` runs, from a 5 ms heartbeat. */
+async function worstStall(fn) {
+  let last = performance.now();
+  let worst = 0;
+  const beat = setInterval(() => {
+    const at = performance.now();
+    worst = Math.max(worst, at - last - 5);
+    last = at;
+  }, 5);
+  try {
+    const result = await fn();
+    return { result, worst };
+  } finally {
+    clearInterval(beat);
+  }
+}
+
+/** The CSS attr() payload of the round 10 report: 200 KB of attr(a,"") parts in one content declaration. */
+function attrPayload() {
+  const head = '<html><head><style>p::before{content:';
+  const tail = '}</style></head><body><p>Hei</p><a href="{{unsubscribeUrl}}">Meld deg av</a></body></html>';
+  return head + 'attr(a,"") '.repeat(Math.floor((190 * 1024 - head.length - tail.length) / 11)) + tail;
+}
+
+/** A mail whose hiding model is slow: 2048 white and tiny rules over random subsets of twenty classes. */
+function slowMail() {
+  let seed = 3;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  const K = 'abcdefghijklmnopqrst'.split('');
+  let html = '<html><head><style>';
+  for (let k = 0; k < 1024; k += 1) {
+    const chain = K.filter(() => rnd() < 0.5).map((c) => `.${c}`).join('');
+    html += `${chain}{color:#fff}${chain}.z{font-size:1px}`;
+  }
+  html += '</style></head><body>';
+  for (let k = 0; Buffer.byteLength(html) < 190 * 1024; k += 1) html += `<i class="${K.join(' ')} u${k}">x</i>`;
+  return `${html}</body></html>`;
+}
+
+test('round 10: the check pool kills a job past its deadline and replaces the worker; a full queue answers busy at once', async () => {
+  const pool = createCheckPool({ size: 1, queue: 1, deadlineMs: 20 });
+  const job = { op: 'relay', kind: 'campaign', site: { domain: 'fjordbutikk.example.com' }, emailSite: { regulatedClaims: true }, settings: null, subject: 'Hei', html: slowMail(), text: '', budgetMs: 60_000 };
+  try {
+    const { result: outs, worst } = await worstStall(async () => {
+      const running = [pool.run(job), pool.run(job)];
+      // One job runs (or waits for its worker), one waits: the third is turned away without waiting.
+      const third = await pool.run(job);
+      assert.deepEqual(third, { status: 'busy', retryAfter: 1 });
+      return Promise.all(running);
+    });
+    assert.deepEqual(outs.map((out) => out.status), ['killed', 'killed']);
+    assert.deepEqual(outs.map((out) => out.ms), [20, 20]);
+    assert.ok(worst < 50, `event loop stalled ${worst.toFixed(0)} ms`);
+    const stats = pool.stats();
+    assert.equal(stats.killed, 2);
+    assert.equal(stats.busy, 1);
+    assert.ok(stats.started >= 3, `workers started: ${stats.started}`);
+    // The replacement answers the next job.
+    const fine = await pool.run({ ...job, html: '<html><body><p>Kaffe</p><a href="{{unsubscribeUrl}}">Meld deg av</a></body></html>' }, { deadlineMs: 30_000 });
+    assert.equal(fine.status, 'done');
+    assert.equal(fine.result.linkShown, true);
+    assert.equal(pool.stats().workers, 1);
+  } finally {
+    await pool.close();
+  }
+});
+
+test('round 10: /send with the attr() payload or a slow mail never blocks the event loop; a killed marketing check is too_complex at the full deadline', async () => {
+  const settings = settingsFor();
+  const checkLimiter = relay.createCheckTimeLimiter();
+  for (const kind of ['campaign', 'welcome']) {
+    const brevo = brevoStub();
+    const { result, worst } = await worstStall(() => relay.relaySend(SITES.shop, body({ kind, html: attrPayload() }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo, log, quota: quotaFor(null, settings), checkLimiter } }));
+    if (result.body.code === 'not_entitled') continue;
+    // More attr() parts in one declaration than the scan reads: refused as markup, for every kind.
+    assert.deepEqual([result.status, result.body.code, result.body.reason], [422, 'link_not_allowed', 'markup'], kind);
+    assert.equal(brevo.calls.length, 0);
+    assert.ok(worst < 50, `${kind}: event loop stalled ${worst.toFixed(0)} ms`);
+  }
+  // A check the pool kills: refused as too_complex before the quota, charged the whole deadline.
+  const pool = createCheckPool({ size: 1, queue: 0, deadlineMs: 25 });
+  try {
+    const limiter = relay.createCheckTimeLimiter();
+    const brevo = brevoStub();
+    const { result, worst } = await worstStall(() => relay.relaySend(SITES.shop, body({ kind: 'campaign', html: slowMail() }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo, log, quota: quotaFor(null, settings), checkLimiter: limiter, checkPool: pool, checkBudgetMs: 60_000 } }));
+    if (result.body.code !== 'not_entitled') {
+      assert.deepEqual([result.status, result.body.code, result.body.reason, result.body.markup], [422, 'regulated_claims', 'markup_unsupported', 'too_complex']);
+      assert.equal(brevo.calls.length, 0);
+      assert.equal(limiter.used(SITES.shop.id, NOW), 25);
+      assert.ok(worst < 50, `event loop stalled ${worst.toFixed(0)} ms`);
+      assert.equal(pool.stats().killed, 1);
+    }
+  } finally {
+    await pool.close();
+  }
+});
+
+test('round 10: a killed check of another kind adds the footer once its links passed, and refuses it before', async () => {
+  const settings = settingsFor();
+  const html = '<html><body><p>Velkommen</p><a href="{{unsubscribeUrl}}">Meld deg av</a></body></html>';
+  const killedAfter = (stages) => ({ deadlineMs: 1000, run: async () => ({ status: 'killed', ms: 1000, stages }) });
+  const bodyEnd = html.indexOf('</body>');
+  const brevo = brevoStub();
+  const limiter = relay.createCheckTimeLimiter();
+  const sent = await relay.relaySend(SITES.shop, body({ kind: 'welcome', html, text: 'Hei {{unsubscribeUrl}}' }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo, log, quota: quotaFor(null, settings), checkLimiter: limiter, checkPool: killedAfter({ links: true, bodyEnd }) } });
+  assert.equal(sent.status, 200, JSON.stringify(sent.body));
+  const out = brevo.calls[0].htmlContent;
+  assert.ok(out.indexOf(FOOTER_START) > 0 && out.indexOf(FOOTER_START) < out.indexOf('</body>'), 'the footer goes before </body>');
+  assert.equal(out.includes('{{unsubscribeUrl}}'), false);
+  assert.equal(limiter.used(SITES.shop.id, NOW), 1000);
+  const early = brevoStub();
+  const refused = await relay.relaySend(SITES.shop, body({ kind: 'welcome', html }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo: early, log, quota: quotaFor(null, settings), checkPool: killedAfter({}) } });
+  assert.deepEqual([refused.status, refused.body.code, refused.body.reason], [422, 'link_not_allowed', 'too_complex']);
+  assert.equal(early.calls.length, 0);
+});
+
+test('round 10: a full check pool answers 429 busy with Retry-After and retryAt, charging neither quota nor check time', async () => {
+  const settings = settingsFor();
+  const busy = { deadlineMs: 1000, run: async () => ({ status: 'busy', retryAfter: 1 }) };
+  const limiter = relay.createCheckTimeLimiter();
+  const brevo = brevoStub();
+  const quota = quotaFor(null, settings);
+  const result = await relay.relaySend(SITES.shop, body({ kind: 'welcome' }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo, log, quota, checkLimiter: limiter, checkPool: busy } });
+  assert.equal(result.status, 429);
+  assert.deepEqual(result.body, { ok: false, code: 'rate_limited', reason: 'busy', retryAfter: 1, retryAt: new Date(NOW + 1000).toISOString() });
+  assert.equal(brevo.calls.length, 0);
+  assert.equal(limiter.used(SITES.shop.id, NOW), 0);
+  const second = await relay.relaySend(SITES.shop, body({ kind: 'welcome' }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo, log, quota, checkLimiter: limiter } });
+  assert.equal(second.status, 200, 'no quota slot was taken by the busy answer');
+  // check_budget carries retryAt as well.
+  limiter.charge(SITES.shop.id, 20_000, NOW);
+  const over = await relay.relaySend(SITES.shop, body({ kind: 'welcome' }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo, log, quota, checkLimiter: limiter } });
+  assert.deepEqual(over.body, { ok: false, code: 'rate_limited', reason: 'check_budget', retryAfter: 60, retryAt: new Date(NOW + 60_000).toISOString() });
+});
+
+test('round 10: owner-notify checks its links in the pool: the attr() payload never blocks the loop, a killed check and a full pool are refused', async () => {
+  const site = { id: 'site_shop', domain: 'fjordbutikk.example.com', name: 'Fjordbutikken' };
+  const opts = { allowInternal: false, sendEmail: async () => ({ ok: true }), emailSite: {}, settings: { enabled: true } };
+  let n = 0;
+  const notice = (html) => ({ kind: 'form', subject: 'Ny melding', text: 'Hei', html, dedupeKey: `k${(n += 1)}` });
+  const { result, worst } = await worstStall(() => owner.sendOwnerNotice(site, notice(attrPayload()), { ...opts, now: NOW, checkLimiter: relay.createCheckTimeLimiter() }));
+  assert.deepEqual([result.status, result.body.code, result.body.reason], [422, 'link_not_allowed', 'markup']);
+  assert.ok(worst < 50, `event loop stalled ${worst.toFixed(0)} ms`);
+  const killed = await owner.sendOwnerNotice(site, notice('<p>Hei</p>'), { ...opts, now: NOW, checkPool: { deadlineMs: 1000, run: async () => ({ status: 'killed', ms: 1000, stages: {} }) } });
+  assert.deepEqual([killed.status, killed.body.code, killed.body.reason], [422, 'link_not_allowed', 'too_complex']);
+  const busy = await owner.sendOwnerNotice(site, notice('<p>Hei</p>'), { ...opts, now: NOW, checkPool: { deadlineMs: 1000, run: async () => ({ status: 'busy', retryAfter: 1 }) } });
+  assert.deepEqual(busy.body, { ok: false, code: 'rate_limited', reason: 'busy', retryAfter: 1, retryAt: new Date(NOW + 1000).toISOString() });
+  const fine = await owner.sendOwnerNotice(site, notice('<p>Hei</p><a href="https://fjordbutikk.example.com/">Butikken</a>'), { ...opts, now: NOW, checkLimiter: relay.createCheckTimeLimiter() });
+  assert.equal(fine.status, 200, JSON.stringify(fine.body));
+});
