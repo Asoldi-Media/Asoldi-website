@@ -271,6 +271,9 @@ const ROWS = [
   { id: 'first name after a slash', internal: ['Ola Nordmann'], field: 'ask', input: 'Ola/Kari', expect: 'kunden/kunden' },
   { id: 'surnames joined by a slash', internal: ['Ola Nordmann'], field: 'todo', input: 'Fiktivsen/Nordmann', expect: 'kunden/kunden' },
   { id: 'v/ before a first name', field: 'todo', input: 'Faktura til Eksempel Salong AS v/Kari', expect: 'Faktura til Eksempel Salong AS v/kunden' },
+  { id: 'capitalised name in a URL path stays', field: 'ask', input: 'Se https://eksempel.no/Kari', expect: 'Se https://eksempel.no/Kari', keep: 'a name inside a real URL is a documented limit' },
+  { id: 'capitalised name in a bare domain path stays', field: 'ask', input: 'Se eksempel.no/om/Kari', expect: 'Se eksempel.no/om/Kari', keep: 'a name inside a real domain path is a documented limit' },
+  { id: 'link host with an unlisted TLD is text', field: 'ask', input: 'Lenk til bit.ly/Kari', expect: 'Lenk til bit.ly/kunden' },
   { id: 'capital TLD after a hyphenated name', field: 'ask', input: 'Se Kari-Fiktivsen.NO', expect: 'Se kunden.NO' },
   { id: 'country code in brackets', field: 'ask', input: 'Ring (+47) 400 00 123', match: /^Ring \(?\[nummer\]\)?$/ },
 
