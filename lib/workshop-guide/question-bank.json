@@ -248,7 +248,7 @@
       "dataSet": "business",
       "stage": "Bedrift og kontakt",
       "question": "Har dere et sted kundene kan besøke, eller er dere bare på nett?",
-      "confirm": "Fra {source} har vi at dere er {value}. Stemmer det?",
+      "confirm": "Fra {source} har vi at {value}. Stemmer det?",
       "followUps": [
         "Skal adressen likevel vises på nettsiden?",
         "Hvor sender dere varer eller tjenester fra?"
@@ -438,8 +438,8 @@
       "custom": "egen seksjon"
     },
     "business.onlineOnly": {
-      "true": "bare på nett",
-      "false": "med et sted kundene kan besøke"
+      "true": "dere er bare på nett",
+      "false": "dere har et sted kundene kan besøke"
     }
   },
   "sourceKindMap": {
