@@ -927,3 +927,32 @@ test('two rejects in a row keep both rejected values out; a later confirm keeps 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('accepting a value takes it off the rejected list, so a later reject of another value keeps it filled', async () => {
+  const { reviewBriefProfile } = await import('../lib/delivery-brief/index.js');
+  const { readLatestBrief, readReviews, writeExtraction } = await import('../lib/delivery-brief/store.js');
+  const dir = mkdtempSync(join(tmpdir(), 'asoldi-accept-unrejects-'));
+  try {
+    const client = { id: 'syn-accept-unrejects', businessName: 'Eksempel AS', portalBusinessId: 'biz-h1', meetings: [] };
+    const opts = { dataDir: dir, deps: briefDeps(dir, {}), log: BRIEF_LOG };
+    writeExtraction(client.id, {
+      items: [
+        { ...webFact('website.goal.text', 'Ring oss', 'workshop'), id: 'f-00000000c001' },
+        { ...webFact('website.goal.text', 'Bestill time', 'sales'), id: 'f-00000000c002' },
+        { ...webFact('website.goal.text', 'Send e-post', 'demo'), id: 'f-00000000c003' },
+      ],
+      meetings: [],
+    }, { dataDir: dir });
+    await reviewBriefProfile(client, 'website.goal.text', { status: 'rejected', value: 'Ring oss', by: 'anna' }, opts);
+    await reviewBriefProfile(client, 'website.goal.text', { status: 'rejected', value: 'Bestill time', by: 'anna' }, opts);
+    await reviewBriefProfile(client, 'website.goal.text', { status: 'accepted', value: 'Ring oss', by: 'anna' }, opts);
+    assert.deepEqual(readReviews(client.id, { dataDir: dir }).profile['website.goal.text'].rejected, ['Bestill time']);
+    await reviewBriefProfile(client, 'website.goal.text', { status: 'rejected', value: 'Send e-post', by: 'anna' }, opts);
+    const brief = readLatestBrief(client.id, { dataDir: dir });
+    assert.equal(brief.profile.website.goal.text, 'Ring oss');
+    assert.equal(brief.profile.fieldStatus['website.goal.text'], 'filled');
+    assert.deepEqual(readReviews(client.id, { dataDir: dir }).profile['website.goal.text'].rejected, ['Bestill time']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

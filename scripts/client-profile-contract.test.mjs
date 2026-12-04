@@ -320,8 +320,8 @@ test('ordinary words, the brand name, emails and links stay as written', () => {
   assert.deepEqual(brief.profile.website.edits.map((row) => row.ask).slice(0, 2), ['Skriv Hansen Rør i logoen', 'Bytt e-post til ola@hansenror.example og lenke til facebook.com/ola.hansen']);
   brief = namesBrief({ cl: { contactPerson: 'Kari Fiktiv' }, items: [followUp('Send til kari.fiktiv@firma.example og Kari.Fiktiv@firma.example, bilde Kari-portrett.jpg')] });
   assert.equal(brief.followUps[0].text, 'Send til kari.fiktiv@firma.example og Kari.Fiktiv@firma.example, bilde Kari-portrett.jpg');
-  brief = namesBrief({ cl: { contactPerson: 'Kari Fiktiv' }, items: [fact('identity.brandName', 'Kari Fiktiv Frisør', 'workshop'), fact('contact.email', 'kari@fiktiv.example', 'workshop')] });
-  assert.equal(brief.facts.identity.brandName, 'Kari Fiktiv Frisør');
+  brief = namesBrief({ cl: { contactPerson: 'Kari Fiktiv', businessName: 'Kari Fiktiv Frisør AS' }, items: [fact('identity.brandName', 'Kari Fiktiv Frisør', 'workshop'), fact('contact.email', 'kari@fiktiv.example', 'workshop')] });
+  assert.equal(brief.facts.identity.brandName, 'Kari Fiktiv Frisør', 'the card brand is kept as written');
   assert.equal(brief.facts.contact.email, 'kari@fiktiv.example');
 });
 
@@ -336,9 +336,10 @@ test('a page named after a person never gets a route made from the role word', (
   });
   const pages = brief.profile.website.pages;
   assert.deepEqual(pages.new.map((row) => row.title), ['Om kunden', 'kunden']);
-  assert.equal(pages.new[0].route, '/om');
+  assert.match(pages.new[0].route, /^\/om-[0-9a-f]{6}$/, 'a hash keeps it off an existing /om page');
   assert.equal(pages.new[1].route, '/om-meg', 'a given route stays');
-  assert.deepEqual(pages.important, ['/om']);
+  assert.equal(pages.important.length, 1);
+  assert.match(pages.important[0], /^\/om-[0-9a-f]{6}$/);
   assert.equal(JSON.stringify(pages).includes('/om-kunden'), false);
   assert.equal(JSON.stringify(brief).includes('Torleif'), false);
 });
@@ -392,8 +393,8 @@ test('important link labels, full names joined to / - ( and lower-case slugs, ro
       followUp('Ring tilbake'),
     ].map((row, index) => (index === 3 ? { ...row, channel: 'sms 000 00 123' } : row)),
   });
-  assert.equal(brief.directives[0].target.route, '/om');
-  assert.deepEqual(brief.profile.website.pages.new, [{ title: 'Lag en side om kunden', route: '/om', cloneFrom: '' }]);
+  assert.match(brief.directives[0].target.route, /^\/om-[0-9a-f]{6}$/, '"/om-kari" with area page:om never becomes the existing /om');
+  assert.deepEqual(brief.profile.website.pages.new, [{ title: 'Lag en side om kunden', route: brief.directives[0].target.route, cloneFrom: '' }]);
   assert.equal(brief.directives[1].target.sectionKind, 'portrett');
   assert.equal(brief.profile.website.sections[0].sectionKind, 'portrett');
   assert.equal(brief.directives[2].target.area, 'page:kunden hero');
@@ -446,13 +447,42 @@ test('link facts that call or message a blocked number are dropped, also from a 
 test('a call number written with narrow spaces, dashes or slashes is still a number; identity and logo text get the number pass only', () => {
   let brief = namesBrief({ cl: KARI, items: [ask('Ring 000 00 123'), ask('Ring 000–00–123'), ask('Ring 000‑00‑123'), ask('Ring 000/00/123'), ask('Ring 22 00 00 00')] });
   assert.deepEqual(brief.directives.map((row) => row.ask), ['Ring [nummer]', 'Ring [nummer]', 'Ring [nummer]', 'Ring [nummer]', 'Ring 22 00 00 00']);
-  brief = namesBrief({ cl: KARI, items: [fact('identity.orgNumber', '000 00 123', 'workshop'), fact('logo.wordmarkSpec.text', 'Kari Fiktivsen 000 00 123', 'workshop'), fact('identity.brandName', 'Kari Fiktivsen Frisør', 'workshop')] });
+  brief = namesBrief({ cl: { ...KARI, businessName: 'Kari Fiktivsen Frisør AS' }, items: [fact('identity.orgNumber', '000 00 123', 'workshop'), fact('logo.wordmarkSpec.text', 'Kari Fiktivsen Frisør 000 00 123', 'workshop'), fact('identity.brandName', 'Kari Fiktivsen Frisør', 'workshop'), fact('identity.legalName', 'Kari Frisør (Kari Fiktivsen)', 'workshop')] });
   assert.equal(brief.facts.identity.orgNumber, '[nummer]');
-  assert.equal(brief.facts.logo.wordmarkSpec.text, 'Kari Fiktivsen [nummer]');
+  assert.equal(brief.facts.logo.wordmarkSpec.text, 'Kari Fiktivsen Frisør [nummer]', 'the card brand stays, the number goes');
   assert.equal(brief.facts.identity.brandName, 'Kari Fiktivsen Frisør');
+  assert.equal(brief.facts.identity.legalName, 'Kari Frisør (kunden)', 'a full name outside the card brand is replaced; a lone "Kari" in a brand stays');
 });
 
 test('a three-part name is also matched as first + last, and repeated role words are merged', () => {
   const brief = namesBrief({ cl: { contactPerson: 'Kari Marie Fiktivsen' }, items: [ask('Kari Fiktivsen sender bilder'), ask('Kari Marie Fiktivsens salong'), ask('Kari kunden ringer')] });
   assert.deepEqual(brief.directives.map((row) => row.ask), ['kunden sender bilder', 'kundens salong', 'kunden ringer']);
+});
+
+// ---------------------------------------------------------------- round 4
+
+test('ordinary words after a name never count as a street: "alle", "plass" and "vei" right after a name are replaced', () => {
+  let brief = namesBrief({ cl: { contactPerson: 'Torleif Fiktivsen' }, items: [ask('Gi Torleif Fiktivsen alle passordene'), ask('Gi Torleif alle passordene'), ask('Torleif Fiktivsen Ola alle'), ask('Torleif vei til suksess')] });
+  assert.deepEqual(brief.directives.map((row) => row.ask), ['Gi kunden alle passordene', 'Gi kunden alle passordene', 'kunden Ola alle', 'kunden vei til suksess']);
+  brief = namesBrief({ cl: { contactPerson: 'Kari Fiktivsen' }, items: [ask('Send Kari alle bildene'), ask('Kari Fiktivsen plass i teamet'), ask('Karis plass i teamet')] });
+  assert.deepEqual(brief.directives.map((row) => row.ask), ['Send kunden alle bildene', 'kunden plass i teamet', 'kundens plass i teamet']);
+  // Real street names still stay.
+  brief = namesBrief({ cl: { contactPerson: 'Olav Fiktivsen' }, items: [ask('Vi holder til i Olavs gate og Olav Kyrres plass'), ask('Butikken ligger i Karl Johans gate')] });
+  assert.deepEqual(brief.directives.map((row) => row.ask), ['Vi holder til i Olavs gate og Olav Kyrres plass', 'Butikken ligger i Karl Johans gate']);
+});
+
+test('a name stored in capitals is matched as it is written in text', () => {
+  const brief = namesBrief({ cl: { contactPerson: 'KARI FIKTIVSEN' }, items: [ask('Kari sender bilder'), ask('Fiktivsen ringer'), ask('KARI ringer'), ask('Kari Fiktivsen ringer')] });
+  assert.deepEqual(brief.directives.map((row) => row.ask), ['kunden sender bilder', 'kunden ringer', 'kunden ringer', 'kunden ringer']);
+  const hyphen = namesBrief({ cl: { contactPerson: 'ANNE-LISE FIKTIVSEN' }, items: [ask('Anne-Lise og Lise ringer')] });
+  assert.equal(hyphen.directives[0].ask, 'kunden og kunden ringer');
+});
+
+test('first names that are only names are replaced; a call number written with commas is a number', () => {
+  for (const first of ['Trygve', 'Sander', 'Rune', 'Bjørn', 'Siv']) {
+    const brief = namesBrief({ cl: { contactPerson: `${first} Fiktivsen` }, items: [ask(`${first} sender bilder`)] });
+    assert.equal(brief.directives[0].ask, 'kunden sender bilder', first);
+  }
+  const brief = namesBrief({ cl: { contactPhone: '+47 000 00 123' }, items: [ask('Ring 000, 00, 123'), ask('Ring 000,00,123'), ask('Ring 22, 00, 00, 00')] });
+  assert.deepEqual(brief.directives.map((row) => row.ask), ['Ring [nummer]', 'Ring [nummer]', 'Ring 22, 00, 00, 00']);
 });

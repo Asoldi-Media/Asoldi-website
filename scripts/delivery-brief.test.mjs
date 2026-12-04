@@ -579,7 +579,7 @@ test('loop step: nothing runs or is written while the switch or the loop is off'
   assert.equal(llm.state.calls, 0);
 });
 
-test('loop step: an internal profile store that cannot be read builds no new brief version and keeps the last one', async () => {
+test('loop step: an internal profile store that cannot be read builds no new brief version, keeps the last one and backs off', async () => {
   const dir = freshDir();
   const client = clientRecord();
   const llm = stubLlm();
@@ -589,21 +589,38 @@ test('loop step: an internal profile store that cannot be read builds no new bri
   const ctx = (now, extra = {}) => ({ now, mode: 'shadow', settings, dataDir: dir, llm, log, briefDeps: depsFor(), tickId: `t-${now}`, ...extra });
   brief.resetBriefTickForTests();
   const t0 = Date.parse('2026-11-01T10:00:00.000Z');
+  const min = 60_000;
   await brief.runBriefRebuildStep(ctx(t0), client);
-  assert.equal((await brief.runBriefRebuildStep(ctx(t0 + 10 * 60_000), client)).status, 'built');
+  assert.equal((await brief.runBriefRebuildStep(ctx(t0 + 10 * min), client)).status, 'built');
   const before = store.readLatestBrief(client.id, { dataDir: dir });
   const versions = store.listBriefVersions(client.id, { dataDir: dir }).length;
+  const file = join(dir, 'internal-profiles', `${client.id}.json`);
   mkdirSync(join(dir, 'internal-profiles'), { recursive: true });
-  writeFileSync(join(dir, 'internal-profiles', `${client.id}.json`), '{"fields": {"internal.ownerName": {"value": "Torleif Fikt');
+  writeFileSync(file, '{"fields": {"internal.ownerName": {"value": "Torleif Fikt');
   const changed = clientRecord({ delivery: { stage: 'development' } });
-  const result = await brief.runBriefRebuildStep(ctx(t0 + 30 * 60_000), changed);
-  assert.equal(result.status, 'failed');
-  assert.equal(result.error, 'internal-profile-unreadable');
-  assert.equal(result.retryable, true);
-  await assert.rejects(brief.reassembleBrief(changed, { dataDir: dir, deps: { ...depsFor(), dataDir: dir }, log }), (error) => error.code === 'internal-profile-unreadable' && error.retryable === true);
+  const unreadable = (error) => error.code === 'internal-profile-unreadable' && error.retryable === true && error.message.startsWith('internal-profile-unreadable') && !error.message.includes('Torleif');
+  // First failure: thrown once (the loop health records step, clientId and the message), one log line.
+  await assert.rejects(brief.runBriefRebuildStep(ctx(t0 + 30 * min), changed), unreadable);
+  assert.equal(warnings.length, 1);
+  assert.equal(warnings[0], `[delivery-brief] internal-profile-unreadable for ${client.id}`);
+  // Inside the 5-minute backoff: no read, no log, no write.
+  for (const at of [31, 32, 34]) assert.equal((await brief.runBriefRebuildStep(ctx(t0 + at * min), changed)).status, 'backoff');
+  assert.equal(warnings.length, 1);
+  // After 5 minutes it tries again, fails again and doubles to 10 minutes.
+  await assert.rejects(brief.runBriefRebuildStep(ctx(t0 + 35 * min), changed), unreadable);
+  assert.equal(warnings.length, 2);
+  assert.equal((await brief.runBriefRebuildStep(ctx(t0 + 44 * min), changed)).status, 'backoff');
+  await assert.rejects(brief.runBriefRebuildStep(ctx(t0 + 45 * min), changed), unreadable);
+  assert.equal(warnings.length, 3);
+  await assert.rejects(brief.reassembleBrief(changed, { dataDir: dir, deps: { ...depsFor(), dataDir: dir }, log }), unreadable);
   assert.deepEqual(store.readLatestBrief(client.id, { dataDir: dir }), before, 'the last good brief is unchanged');
   assert.equal(store.listBriefVersions(client.id, { dataDir: dir }).length, versions, 'no new version');
-  assert.ok(warnings.length >= 1 && warnings.every((line) => line === `[delivery-brief] internal-profile-unreadable for ${client.id}`), JSON.stringify(warnings));
+  // Fixed store: after the backoff the step works again and the backoff is reset.
+  rmSync(file);
+  assert.equal((await brief.runBriefRebuildStep(ctx(t0 + 64 * min), changed)).status, 'backoff');
+  const resumed = await brief.runBriefRebuildStep(ctx(t0 + 66 * min), changed);
+  assert.notEqual(resumed.status, 'backoff');
+  assert.notEqual(resumed.status, 'failed');
 });
 
 test('loop step: debounce of 10 minutes, rebuild once, an unchanged tick touches nothing, a new input waits again', async () => {

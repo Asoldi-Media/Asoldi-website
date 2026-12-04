@@ -310,6 +310,27 @@ test('reviews through the board: directive status and fact review re-assemble th
   assert.equal(started.status, 202);
 });
 
+test('a directive review answers 503 and saves nothing while the internal profile store cannot be read', async (t) => {
+  const { mkdirSync, writeFileSync } = await import('node:fs');
+  const storeDir = tempDir();
+  const hub = await setup(t, { settings: settingsWith({ enabled: true }), extraDeps: { briefDeps: { ...briefDeps, dataDir: storeDir } } });
+  await hub.call('POST', '/api/admin/development/syn-own/brief/rebuild', { headers: hub.admin, body: { wait: true } });
+  const first = await (await hub.call('GET', '/api/admin/development/syn-own/brief', { headers: hub.admin })).json();
+  const directive = first.directives[0];
+  mkdirSync(join(storeDir, 'internal-profiles'), { recursive: true });
+  writeFileSync(join(storeDir, 'internal-profiles', 'syn-own.json'), '{"fields": {"internal.callNumber": {"value": "+47 000 00 1');
+  const patched = await hub.call('PATCH', `/api/admin/development/syn-own/brief/directives/${directive.id}`, { headers: hub.admin, body: { status: 'accepted' } });
+  assert.equal(patched.status, 503);
+  const answer = await patched.json();
+  assert.equal(answer.code, 'internal-profile-unreadable');
+  assert.equal(answer.retryable, true);
+  const { readReviews } = await import('../lib/delivery-brief/store.js');
+  assert.equal(readReviews('syn-own', { dataDir: hub.dir }).directives?.[directive.id], undefined, 'nothing was saved');
+  const latest = await (await hub.call('GET', '/api/admin/development/syn-own/brief', { headers: hub.admin })).json();
+  assert.equal(latest.version, first.version);
+  assert.equal(latest.directives.find((row) => row.id === directive.id).status, directive.status);
+});
+
 test('the board\'s rebuild shares the lease with the loop: 409 brief-busy while another runner holds it, and no LLM call', async (t) => {
   const hub = await setup(t, { settings: settingsWith({ enabled: true }) });
   const { acquireLease } = await import('../data/email-store.js');

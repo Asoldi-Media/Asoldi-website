@@ -291,6 +291,25 @@ test('a tick whose lease cannot be renewed stops at the next client and stores n
   assert.ok(loop.health().lastErrors.some((row) => row.step === 'tick' && /lease/.test(row.error)));
 });
 
+test('a brief step that stops on an unreadable internal store shows in loop health as code and client id, no values', async () => {
+  resetData();
+  seed({ clients: [{ id: 'lead-1', product: 'asoldi', businessName: 'Lead AS', status: 'active', progression: { meetingHeld: true } }] });
+  setSettings({ delivery: { loop: { enabled: true, mode: 'shadow' } } });
+  loopLib.markDirty('lead-1', { now: T0 });
+  // The same error the brief step throws once per backoff period (lib/delivery-brief/sources.js).
+  const steps = [{ name: 'brief-rebuild', scope: 'client', run: async () => {
+    throw Object.assign(new Error('internal-profile-unreadable: the internal profile store cannot be read; the last brief is kept.'), { code: 'internal-profile-unreadable', retryable: true });
+  } }];
+  const loop = makeLoop({ steps });
+  const result = await loop.tick({ now: T0 });
+  assert.equal(result.errors, 1);
+  const row = loop.health().lastErrors.find((entry) => entry.step === 'brief-rebuild');
+  assert.equal(row.clientId, 'lead-1');
+  assert.match(row.error, /^internal-profile-unreadable:/);
+  assert.equal(loop.health().steps['brief-rebuild'].errors, 1);
+  assert.deepEqual(Object.keys(loopLib.readDirtyMarks({ fresh: true })), ['lead-1'], 'the client stays dirty for a later try');
+});
+
 test('a restart loses no work: dirty marks and step schedules survive, failed clients stay dirty', async () => {
   resetData();
   seed({ clients: [{ id: 'lead-1', product: 'asoldi', businessName: 'Lead AS', status: 'active', progression: { meetingHeld: true } }] });
