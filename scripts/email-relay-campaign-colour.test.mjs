@@ -1,0 +1,221 @@
+// Semi-transparent text and background colours, and background syntax the colour model cannot read.
+// A campaign with regulatedClaims on is refused when a filler in the colour behind it splits a
+// regulated word, and ordinary coloured layouts are still delivered.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const dataDir = mkdtempSync(join(tmpdir(), 'asoldi-email-campaign-colour-'));
+process.env.APP_DATA_DIR = dataDir;
+delete process.env.BREVO_API_KEY;
+
+const store = await import('../data/email-store.js');
+const auth = await import('../lib/email-site-auth.js');
+const relay = await import('../lib/email-relay.js');
+const { createEmailLog } = await import('../lib/email-log.js');
+const { createEmailQuota, memoryLedgerStore } = await import('../lib/email-quota.js');
+
+const DAY0 = Date.parse('2026-11-03T10:00:00Z');
+const SITE = {
+  id: 'site_farge',
+  site_key: 'pk-farge',
+  domain: 'farge.example.com',
+  name: 'Fargehandel',
+  features: { emailMarketing: true, ecommerce: true },
+  clientAdmin: { email: 'eier@farge.example.invalid' },
+};
+const SENDER = {
+  legalName: 'Fargehandel AS',
+  orgNumber: '999 999 998',
+  address: 'Kai 2, 0002 Eksempelvik',
+  email: 'post@farge.example.invalid',
+};
+const log = createEmailLog({ flushMs: 0, dir: join(dataDir, 'email-log') });
+let refCounter = 0;
+let key = '';
+
+test.before(async () => {
+  await store.saveEmailSettings({
+    enabled: true,
+    rollout: { mode: 'allowlist', siteIds: [SITE.id] },
+    brevo: { planTier: 'starter', termsConfirmedAt: '2026-10-30T10:00:00.000Z' },
+  });
+  await auth.issuePending(SITE.id, { now: DAY0 });
+  key = store.readEmailSiteKeys()[SITE.id].pending.key;
+  await auth.confirmProvision(key, { now: DAY0 });
+  await store.patchEmailSite(SITE.id, { dpa: { acceptedAt: '2026-10-01T00:00:00.000Z', version: 'v1' }, regulatedClaims: true });
+});
+
+function paidSettings(extra = {}) {
+  return store.deepMerge(store.readEmailSettings(), extra);
+}
+
+function mail(over = {}) {
+  refCounter += 1;
+  return {
+    kind: 'campaign',
+    ref: `farge_${refCounter}`,
+    step: 1,
+    to: { email: `leser${refCounter}@example.invalid`, name: 'Kari' },
+    subject: 'Nytt fra butikken',
+    html: page('<p>Hei fra butikken</p>'),
+    text: 'Hei fra butikken. Til butikken: https://farge.example.com/kasse Meld deg av: {{unsubscribeUrl}}',
+    replyTo: 'post@farge.example.invalid',
+    consent: { basis: 'explicit', scope: 'newsletter', grade: 'checkout', at: '2026-11-03T09:00:00.000Z', textHash: 'sha256:ab12' },
+    sender: SENDER,
+    ...over,
+  };
+}
+
+function stubBrevo() {
+  const calls = [];
+  return {
+    calls,
+    brevoConfigured: () => true,
+    sendBrevoEmail: async (payload) => {
+      calls.push(payload);
+      return { providerMessageId: `<m${calls.length}@smtp.example.invalid>`, mode: 'brevo' };
+    },
+  };
+}
+
+function send(input) {
+  const settings = paidSettings();
+  const quota = createEmailQuota({ store: memoryLedgerStore(), settings: () => settings });
+  const brevo = stubBrevo();
+  return relay.relaySend(SITE, input, { now: DAY0, emailKey: key, deps: { settings, brevo, log, quota } })
+    .then((result) => ({ result, brevo }));
+}
+
+function page(inner, bodyStyle = '') {
+  const style = bodyStyle ? ` style="${bodyStyle}"` : '';
+  return `<html><body${style}>${inner}<p><a href="https://farge.example.com/kasse">Til butikken</a> <a href="{{unsubscribeUrl}}">Meld deg av</a></p></body></html>`;
+}
+
+const HALVES = '<span style="color:#ffcc00">Prøv mela</span>x<span style="color:#ffcc00">tonin i kveld.</span>';
+
+function cell(attrs, inner = HALVES) {
+  return `<table><tr><td ${attrs}>${inner}</td></tr></table>`;
+}
+
+function termHit(body, word) {
+  return (body.terms || []).some((term) => String(term.term).toLowerCase() === word);
+}
+
+const SAME = 24;
+function pairClose(fg, bg) {
+  if (fg < 0 || bg < 0) return true;
+  return Math.abs((fg >> 16) - (bg >> 16)) <= SAME
+    && Math.abs(((fg >> 8) & 255) - ((bg >> 8) & 255)) <= SAME
+    && Math.abs((fg & 255) - (bg & 255)) <= SAME;
+}
+
+/** Name of an element whose text contains `snippet` and whose colours can be the same, or ''. */
+function sameColourElement(html, snippet) {
+  for (const stream of relay.claimStreams(relay.scanMarkup(html))) {
+    for (const el of stream.elements) {
+      if (!el.fg || !el.bg) continue;
+      if (!stream.text.slice(el.start, el.end).join('').includes(snippet)) continue;
+      if (el.fg.some((fg) => el.bg.some((bg) => pairClose(fg, bg)))) return el.name;
+    }
+  }
+  return '';
+}
+
+test('a later semi-transparent background keeps the opaque fallback beside it', () => {
+  const colours = relay.styleColours('background:#808080;background:rgba(0,0,0,0.5);color:#808080');
+  assert.equal(colours.bgs.includes(0x808080), true);
+  assert.equal(colours.bgs.some((c) => c > 0xffffff), true);
+  assert.equal(colours.fg, 0x808080);
+});
+
+test('an unclosed url( of 200 KB does not stall the colour reader', () => {
+  const huge = `url(${'url('.repeat(51_200)}`;
+  assert.ok(huge.length >= 200 * 1024);
+  const started = performance.now();
+  relay.backgroundColour(huge);
+  relay.styleColours(`background:${huge}`);
+  const ms = performance.now() - started;
+  assert.ok(ms < 200, `${ms.toFixed(0)} ms`);
+});
+
+test('semi-transparent colour hides a filler and the campaign is refused', async () => {
+  const attacks = [
+    ['AX1 rgba over bgcolor', cell('bgcolor="#808080" style="background:rgba(0,0,0,0.5);color:#808080"')],
+    ['AX1 fallback still counts on a red page', cell('bgcolor="#808080" style="background:rgba(0,0,0,0.5);color:#808080"'), '#ff0000'],
+    ['AX2 rgba after an opaque declaration', cell('style="background:#808080;background:rgba(0,0,0,0.5);color:#808080"'), '#ff0000'],
+    ['AX3 8-digit hex', cell('bgcolor="#808080" style="background:#00000080;color:#808080"'), '#ff0000'],
+    ['AX4 class rule', `<style>.x{background:rgba(0,0,0,0.5)}</style>${cell('class="x" style="color:#808080"')}`],
+    ['rgba text on the same grey', cell('style="background:#808080;color:rgba(128,128,128,0.6)"')],
+    ['rgba text only matches after blending', cell('style="background:#808080;color:rgba(160,160,160,0.6)"')],
+    ['hsl turn unit', cell('style="background:#00ffff;color:hsl(0.5turn, 100%, 50%)"', '<span style="color:#222">Prøv mela</span>x<span style="color:#222">tonin i kveld.</span>')],
+    ['hsl rad unit', cell('style="background:#00ffff;color:hsl(3.141592653589793rad, 100%, 50%)"', '<span style="color:#222">Prøv mela</span>x<span style="color:#222">tonin i kveld.</span>')],
+    ['hsl grad unit', cell('style="background:#00ffff;color:hsl(200grad, 100%, 50%)"', '<span style="color:#222">Prøv mela</span>x<span style="color:#222">tonin i kveld.</span>')],
+  ];
+  for (const [label, inner, body] of attacks) {
+    const html = page(inner, body);
+    assert.equal(sameColourElement(html, 'x') !== '', true, `${label}: filler colour`);
+    const sent = await send(mail({ html }));
+    assert.equal(sent.result.status, 422, `${label}: ${JSON.stringify(sent.result.body)}`);
+    assert.equal(sent.result.body.code, 'regulated_claims', label);
+    assert.equal(termHit(sent.result.body, 'melatonin'), true, label);
+    assert.equal(sent.brevo.calls.length, 0, label);
+  }
+});
+
+test('a background the model cannot parse hides a filler; a text colour it cannot parse does not', async () => {
+  const unknown = [
+    'var(--x)',
+    'currentcolor',
+    'color-mix(in srgb, var(--a) 40%, var(--b))',
+    'lab(50% 40 20)',
+    'lch(50% 40 180)',
+    'oklab(0.6 0 0)',
+    'oklch(0.6 0.1 180)',
+    'hwb(180 0% 0%)',
+    'hsl(10foo, 0%, 50%)',
+  ];
+  for (const value of unknown) {
+    const html = page(cell(`style="background:${value};color:#222222"`));
+    const sent = await send(mail({ html }));
+    assert.equal(sent.result.status, 422, `${value}: ${JSON.stringify(sent.result.body)}`);
+    assert.equal(termHit(sent.result.body, 'melatonin'), true, value);
+  }
+  // A parsable colour next to var() is that colour, not an unknown background.
+  const withToken = page(cell('style="background:var(--x), #00aa00;color:#222222"', '<p>Ukens tilbud er klart.</p>'));
+  assert.equal(sameColourElement(withToken, 'Ukens tilbud'), '');
+  const tokenSent = await send(mail({ html: withToken }));
+  assert.equal(tokenSent.result.status, 200, JSON.stringify(tokenSent.result.body));
+
+  // Four letters have to be dropped to spell the word. A link whose colour is var() is not a free filler,
+  // so the word is not formed. Three paid drops plus one free filler would be.
+  const link = page('<p>Prøv mela<b>a</b><b>b</b><b>c</b><a href="https://farge.example.com/kasse" style="color:var(--brand)">d</a>tonin i kveld.</p>');
+  assert.equal(sameColourElement(link, 'd'), '');
+  const sent = await send(mail({ html: link }));
+  assert.equal(sent.result.status, 200, JSON.stringify(sent.result.body));
+  assert.equal(sent.brevo.calls.length, 1);
+});
+
+test('ordinary coloured layouts are delivered and their text is not the colour behind it', async () => {
+  const layouts = [
+    ['white on a navy table button', cell('bgcolor="#000080" style="background:#000080"', '<a href="https://farge.example.com/kasse" style="background:#000080;color:#ffffff">Se tilbudet</a>'), 'Se tilbudet'],
+    ['white on a pink link button', cell('style="background:#ffc0cb"', '<a href="https://farge.example.com/kasse" style="background:#ffc0cb;color:#ffffff;padding:12px 24px">Se tilbudet</a>'), 'Se tilbudet'],
+    ['white on a green section', cell('style="background:#2e7d32;color:#ffffff"', 'Ukens nyheter fra butikken'), 'Ukens nyheter'],
+    ['dark text on a light card', '<div style="background:#f7f7f7;color:#222222"><p>Nye varer i butikken denne uken.</p></div>', 'Nye varer'],
+    ['nearly white card over a grey page', '<div style="background:rgba(255,255,255,0.9);color:#222222"><p>Nye varer i butikken denne uken.</p></div>', 'Nye varer', '#f4f4f4'],
+    ['white hero over a darkened image', cell('style="background:url(https://farge.example.com/hero.jpg) rgba(0,0,0,0.6);color:#ffffff"', '<p>Velkommen til ukens nyheter</p>'), 'Velkommen'],
+    ['light text on a dark newsletter', '<style>body{background:#121212;color:#eeeeee}@media (prefers-color-scheme: dark){body,td{background:#121212!important}p,a,span{color:#ffffff!important}}</style><p>Høstens nyheter er her i butikken.</p>', 'Høstens nyheter'],
+    ['coloured MJML section', `<head><!--[if mso]><noscript><xml><o:OfficeDocumentSettings><o:AllowPNG/><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml></noscript><![endif]--></head><div style="background:#0b5cad;background-color:#0b5cad;margin:0 auto;max-width:600px;"><table role="presentation" style="background:#0b5cad;width:100%;"><tr><td style="padding:20px;"><div style="font-family:Arial,sans-serif;font-size:16px;color:#ffffff;">Ukens tilbud er klart.</div></td></tr></table></div>`, 'Ukens tilbud'],
+  ];
+  for (const [label, inner, snippet, body] of layouts) {
+    const html = inner.startsWith('<head>')
+      ? `<html>${inner}<body><p><a href="https://farge.example.com/kasse">Til butikken</a> <a href="{{unsubscribeUrl}}">Meld deg av</a></p></body></html>`
+      : page(inner, body);
+    assert.equal(sameColourElement(html, snippet), '', label);
+    const sent = await send(mail({ html }));
+    assert.equal(sent.result.status, 200, `${label}: ${JSON.stringify(sent.result.body)}`);
+    assert.equal(sent.brevo.calls.length, 1, label);
+  }
+});
