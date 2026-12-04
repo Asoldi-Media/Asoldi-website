@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, copyFileSync, writeFileSync, readdirSync, unlinkSync, readFileSync } from 'fs';
 import { writeTextAtomic } from './atomic-json.js';
 import { homedir } from 'os';
-import { join, dirname, basename } from 'path';
+import { join, dirname, basename, resolve } from 'path';
 import { fileURLToPath } from 'url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -154,16 +154,18 @@ function newestStampedBackup(fileName, backupDir) {
  * - atomic: true writes a temp file and renames it, so readers never see half a file;
  * - keep: stamped backups to keep for this file (default DATA_BACKUP_KEEP, 5); 0 keeps none;
  * - previous: the text the file held before (a caller that just read it), used instead of reading a
- *   backup to tell whether this write changed anything.
+ *   backup to tell whether this write changed anything;
+ * - backupDir: keep this file's backups here instead of the process data dir.
  */
-export function writeDataJson(filePath, data, { backupName = '', latest = true, atomic = false, keep: keepOverride, previous } = {}) {
+export function writeDataJson(filePath, data, { backupName = '', latest = true, atomic = false, keep: keepOverride, previous, backupDir: backupDirOption } = {}) {
   ensurePersistentDataDir();
   const serialized = typeof data === 'string' ? data : JSON.stringify(data, null, 2);
 
   if (atomic) writeTextAtomic(filePath, serialized, { mode: 0o600 });
   else writeFileSync(filePath, serialized, 'utf8');
 
-  const backupDir = getBackupDir();
+  const backupDir = backupDirOption ? resolve(String(backupDirOption)) : getBackupDir();
+  if (backupDirOption && !existsSync(backupDir)) mkdirSync(backupDir, { recursive: true });
   const fileName = String(backupName || '').trim() || basename(filePath);
   const latestPath = join(backupDir, `${fileName}.latest.json`);
   const keep = resolveDataBackupKeep(keepOverride);

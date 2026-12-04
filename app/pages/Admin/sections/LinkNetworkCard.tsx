@@ -14,6 +14,7 @@ type LinkNetworkStatus = {
   links: NetworkLink[];
   linksLimited?: boolean;
   pending?: boolean;
+  error?: string;
   lastKill?: KillLog | null;
   code?: string;
 };
@@ -68,6 +69,7 @@ export function LinkNetworkCard() {
       }
       setOff(false);
       setStatus(body);
+      if (typeof body.error === 'string' && body.error) setError(body.error);
       watch(body);
     } catch {
       setOff(false);

@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { domainToASCII } from 'node:url';
@@ -473,6 +473,68 @@ test('the kill switch records who turned it and when', async () => {
   ]);
 });
 
+test('rebuildStored probes unless the caller passes probe: false', async () => {
+  const store = net.createNetworkStore();
+  await store.updateGlobal('linkNetwork', () => ({}));
+  const rows = [
+    member({ siteKey: 'def-a', salesClientId: 'c-def-a', businessName: 'Def Alfa AS', industry: 'bakeri', town: 'Nordvik', domain: 'def-a.example' }),
+    member({ siteKey: 'def-b', salesClientId: 'c-def-b', businessName: 'Def Beta AS', industry: 'rorlegger', town: 'Nordvik', domain: 'def-b.example' }),
+  ];
+  const probed = await net.rebuildStored(rows, { store, now: atWeek(3) });
+  assert.deepEqual(probed.members, []);
+  const skipped = await net.rebuildStored(rows, { store, now: atWeek(4), probe: false });
+  assert.ok(skipped.members.includes('def-a'));
+  assert.ok(skipped.members.includes('def-b'));
+});
+
+test('the probe asks the member host, including a doubled www', async () => {
+  const domain = 'www.www.probe-host.example';
+  let seen = '';
+  await net.probeMemberTarget({ domain }, {
+    fetchImpl: async (url) => { seen = url; return { ok: false }; },
+  });
+  assert.equal(net.hostOf(new URL(seen).hostname), net.hostOf(domain));
+});
+
+test('a dry-run erase reads a directory that has no seo-ops folder and creates nothing', async () => {
+  const other = mkdtempSync(join(tmpdir(), 'asoldi-link-plan-'));
+  try {
+    const personal = await import('../lib/personal-data.js');
+    const out = await personal.getStore('link-network').erase('c-plan-empty', { dryRun: true, dataDir: other, site: null, client: null });
+    assert.equal(out.action, 'none');
+    assert.equal(existsSync(join(other, 'seo-ops')), false);
+  } finally {
+    rmSync(other, { recursive: true, force: true });
+  }
+});
+
+test('erasing another data directory does not back that graph up into this process', async () => {
+  const other = mkdtempSync(join(tmpdir(), 'asoldi-link-foreign-'));
+  try {
+    mkdirSync(join(other, 'seo-ops'), { recursive: true });
+    writeFileSync(join(other, 'seo-ops', 'link-network.json'), JSON.stringify({
+      version: 1,
+      killed: false,
+      members: ['fx', 'fy', 'fz'],
+      edges: [
+        { from: 'fx', to: 'fy', anchor: 'Fy AS', assignedAt: '2026-01-05T00:00:00.000Z', fromClientId: 'c-fx', toClientId: 'c-fy' },
+        { from: 'fy', to: 'fz', anchor: 'Fz AS', assignedAt: '2026-01-05T00:00:00.000Z', fromClientId: 'c-fy', toClientId: 'c-fz-foreign-marker' },
+      ],
+      history: [],
+    }));
+    const backups = join(dataDir, 'backups');
+    const before = new Set(existsSync(backups) ? readdirSync(backups) : []);
+    const personal = await import('../lib/personal-data.js');
+    const out = await personal.getStore('link-network').erase('c-fx', { dryRun: false, dataDir: other, site: null, client: null });
+    assert.equal(out.action, 'delete');
+    const added = (existsSync(backups) ? readdirSync(backups) : []).filter((name) => !before.has(name));
+    const leaked = added.filter((name) => readFileSync(join(backups, name), 'utf8').includes('c-fz-foreign-marker'));
+    assert.deepEqual(leaked, []);
+  } finally {
+    rmSync(other, { recursive: true, force: true });
+  }
+});
+
 test('erase removes history by client id and uses the caller data directory', async () => {
   const other = mkdtempSync(join(tmpdir(), 'asoldi-link-erase-'));
   mkdirSync(join(other, 'seo-ops'), { recursive: true });
@@ -512,6 +574,7 @@ test('the admin card lists each site\'s links and shows a fetch error once', () 
   assert.equal(source.split('catch {').length - 1, 2);
   assert.match(source, /Showing the first 50/);
   assert.match(source, /pending/);
+  assert.match(source, /body\.error/);
 });
 
 const admit = async () => true;

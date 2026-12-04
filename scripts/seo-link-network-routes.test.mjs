@@ -239,6 +239,63 @@ test('a long rebuild answers 202 and the status poll shows the finished graph', 
   }
 });
 
+test('a background rebuild logs a failure and the status shows that error', async () => {
+  setSwitch({ enabled: true, mode: 'auto', paused: null });
+  const industries = ['bakeri', 'rorlegger', 'elektriker', 'maler', 'snekker'];
+  const towns = ['Nordvik', 'Sorhavn', 'Ostli', 'Vestby'];
+  const bulk = Array.from({ length: 21 }, (_, i) => ({
+    siteKey: `fail-${i}`,
+    salesClientId: `c-fail-${i}`,
+    businessName: `Fail ${i} AS`,
+    industry: industries[i % industries.length],
+    town: towns[i % towns.length],
+    region: 'fjord',
+    domain: `fail-${i}.example`,
+    hasLinkNetwork: true,
+  }));
+  const failing = {
+    readGlobal: (name) => networkStore.readGlobal(name),
+    readSettings: () => networkStore.readSettings(),
+    updateGlobal: () => Promise.reject(Object.assign(new Error('disk full'), { code: 'ENOSPC' })),
+  };
+  const app2 = express();
+  app2.use(express.json());
+  routes.register(app2, {
+    adminAuth,
+    store: failing,
+    loadMembers: () => bulk,
+    probe: async () => true,
+  });
+  const server2 = await new Promise((resolve) => {
+    const listening = app2.listen(0, '127.0.0.1', () => resolve(listening));
+  });
+  const root = `http://127.0.0.1:${server2.address().port}`;
+  const lines = [];
+  const orig = console.error;
+  console.error = (...args) => { lines.push(args.map((part) => String(part)).join(' ')); };
+  try {
+    const started = await fetch(`${root}/api/admin/link-network/rebuild`, {
+      method: 'POST',
+      headers: { ...admin, 'content-type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(started.status, 202);
+    let body = null;
+    for (let i = 0; i < 50; i += 1) {
+      const res = await fetch(`${root}/api/admin/link-network`, { headers: admin });
+      body = await res.json();
+      if (body.pending !== true && body.error) break;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.equal(body.error, 'ENOSPC');
+    assert.equal(body.pending, undefined);
+    assert.match(lines.join('\n'), /ENOSPC/);
+  } finally {
+    console.error = orig;
+    server2.close();
+  }
+});
+
 test('kill switch is checked before members are loaded', async () => {
   setSwitch({ enabled: true, mode: 'auto', paused: null });
   await call('POST', '/api/admin/link-network/kill', { headers: admin, body: { killed: true } });
