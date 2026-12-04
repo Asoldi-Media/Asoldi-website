@@ -17,7 +17,7 @@ export type ScriptLine = {
   staffLine?: string;
   dataSet?: string;
 };
-export type ScriptSection = { title: string; goal?: string; lines: ScriptLine[] };
+export type ScriptSection = { title: string; goal?: string; notice?: string; lines: ScriptLine[] };
 
 type Props = {
   title: string;
@@ -175,6 +175,7 @@ function StaffBox({ box, onLineAction }: { box: ScriptSection; onLineAction?: Pr
         {box.title || 'Internt'}
         {box.goal ? <span className="font-normal text-[#6B7280]"> ({box.goal})</span> : null}
       </summary>
+      {box.notice ? <p className="mt-1.5 font-medium text-[#B45309]">{box.notice}</p> : null}
       <ul className="mt-1.5 list-disc space-y-1.5 pl-4">
         {(box.lines || []).map((line, lineIndex) => renderLine(line, box.title || 'Internt', lineIndex, onLineAction))}
       </ul>

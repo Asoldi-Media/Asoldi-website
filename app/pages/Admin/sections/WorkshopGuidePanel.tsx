@@ -22,6 +22,8 @@ type GuideSection = {
   stage?: string;
   title?: string;
   goal?: string;
+  notice?: string;
+  unreadable?: boolean;
   lines?: GuideLine[];
 };
 
@@ -70,6 +72,7 @@ function toStaffBox(guide: WorkshopGuide): ScriptSection | null {
   return {
     title: box.title || box.stage || 'Internt',
     goal: box.goal,
+    notice: box.unreadable ? box.notice || 'Interne data kunne ikke leses' : undefined,
     lines: box.lines.map(toLine),
   };
 }

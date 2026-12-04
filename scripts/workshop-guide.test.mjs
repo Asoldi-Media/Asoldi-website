@@ -10,8 +10,8 @@ const dataDir = mkdtempSync(join(tmpdir(), 'asoldi-workshop-guide-'));
 process.env.APP_DATA_DIR = dataDir;
 process.env.HUB_SAFE_MODE = '1';
 
-const { buildWorkshopGuide } = await import('../lib/workshop-guide/build-guide.js');
-const { loadInternalProfile, resetInternalFailureLog } = await import('../lib/workshop-guide/internal-source.js');
+const { buildWorkshopGuide, isRedacted } = await import('../lib/workshop-guide/build-guide.js');
+const { loadInternalProfile, loadInternalState, resetInternalFailureLog, resetStoreFailureLog } = await import('../lib/workshop-guide/internal-source.js');
 const { handleWorkshopGuideRequest } = await import('../lib/workshop-guide/http.js');
 const sales = await import('../data/sales.js');
 const express = (await import('express')).default;
@@ -46,6 +46,9 @@ function assertCleanSpokenQuotes(guide) {
     assert.doesNotMatch(quote, /står i\s+\./);
     assert.doesNotMatch(quote, /  /);
     assert.doesNotMatch(quote, /\{source\}|\{value\}/);
+    assert.doesNotMatch(quote, /(?<![\p{L}\p{N}])(?:kunden|kundens|selgeren|selgerens|utvikleren|utviklerens|personen|personens)(?![\p{L}\p{N}])/iu);
+    assert.doesNotMatch(quote, /\[nummer\]/);
+    assert.doesNotMatch(quote, /^Kundedata sa |, Kundedata sa /);
   }
 }
 
@@ -507,9 +510,9 @@ test('every bank entry speaks clean quotes in every state', () => {
       assert.equal(line.status, 'conflict', `${path} ${kind}`);
       if (entry.dataSet !== 'internal' && line.spoken !== false) {
         if (kind === 'none') assert.equal(line.quote, entry.question, path);
-        if (kind === 'one') assert.match(line.quote, /^Kundedata sa .+\. Stemmer det\?$/, path);
-        if (kind === 'same') assert.match(line.quote, /^Kundedata har både .+ og .+\. Hvilken er riktig\?$/, path);
-        if (kind === 'two') assert.match(line.quote, / sa .+, .* sa .+\. Hva er riktig\?$/, path);
+        if (kind === 'one') assert.match(line.quote, /^I Kundedata står det .+\. Stemmer det\?$/, path);
+        if (kind === 'same') assert.match(line.quote, /^I Kundedata står det både .+ og .+\. Hvilken er riktig\?$/, path);
+        if (kind === 'two') assert.match(line.quote, /^I Kundedata står det .+, .+ sa .+\. Hva er riktig\?$|^.+ sa .+, i Kundedata står det .+\. Hva er riktig\?$|^.+ sa .+, .+ sa .+\. Hva er riktig\?$/, path);
       }
       check(guide, `conflict-${kind}`);
     }
@@ -947,4 +950,166 @@ test('filled lines keep the bank follow-ups as items', () => {
   const entry = questionBank.entries.find((row) => row.fieldPath === 'website.goal.text');
   assert.equal(line.status, 'filled');
   assert.deepEqual(line.items.map((item) => item.text), entry.followUps);
+});
+
+test('redacted values are never spoken: scalars, lists and conflicts fall back to the question', () => {
+  assert.equal(isRedacted('Ring kunden på [nummer] for time'), true);
+  assert.equal(isRedacted('Om Kundens side'), true);
+  assert.equal(isRedacted('Selgeren, utvikleren og personen'), true);
+  assert.equal(isRedacted('Vi hjelper kundene våre'), false);
+  assert.equal(isRedacted('Kundedata'), false);
+  const org = buildWorkshopGuide({
+    questionBank,
+    profile: { business: { orgNumber: '[nummer]' }, fieldStatus: { 'business.orgNumber': 'filled' }, setBy: { 'business.orgNumber': 'admin:fiktiv' } },
+  });
+  const orgLine = lineAt(org, 'business.orgNumber');
+  const orgEntry = questionBank.entries.find((row) => row.fieldPath === 'business.orgNumber');
+  assert.equal(orgLine.status, 'filled');
+  assert.equal(orgLine.quote, orgEntry.question);
+  assert.match(orgLine.text, /^\[nummer\].* \(redigert, ikke les opp\)$/);
+  const list = buildWorkshopGuide({
+    questionBank,
+    profile: {
+      website: { edits: [{ target: '/ site', ask: 'Sett inn [nummer] i toppen' }, { target: '/', ask: 'Ny overskrift' }], pages: { new: ['/om-kunden'] } },
+      fieldStatus: { 'website.edits': 'filled', 'website.pages.new': 'filled' },
+      setBy: { 'website.edits': 'admin:fiktiv', 'website.pages.new': 'admin:fiktiv' },
+    },
+  });
+  const edits = lineAt(list, 'website.edits');
+  assert.match(edits.quote, /Ny overskrift/);
+  assert.doesNotMatch(edits.quote, /\[nummer\]/);
+  assert.match(edits.text, /Sett inn \[nummer\] i toppen/);
+  assert.match(edits.text, /\(redigert, ikke les opp\)/);
+  const pages = buildWorkshopGuide({
+    questionBank,
+    profile: { website: { pages: { new: ['Om kunden'] } }, fieldStatus: { 'website.pages.new': 'filled' }, setBy: { 'website.pages.new': 'admin:fiktiv' } },
+  });
+  const newPages = lineAt(pages, 'website.pages.new');
+  assert.equal(newPages.status, 'filled');
+  assert.equal(newPages.quote, questionBank.entries.find((row) => row.fieldPath === 'website.pages.new').question);
+  assert.match(newPages.text, /Om kunden/);
+  const conflict = buildWorkshopGuide({
+    questionBank,
+    profile: {
+      fieldStatus: { 'website.goal.text': 'conflict' },
+      openQuestions: [{ path: 'website.goal.text', candidates: [
+        { value: 'Book time', kind: 'transcript', purpose: 'demo' },
+        { value: 'Ring kunden', kind: 'transcript', purpose: 'sales' },
+      ] }],
+    },
+  });
+  const goal = lineAt(conflict, 'website.goal.text');
+  assert.equal(goal.quote, questionBank.entries.find((row) => row.fieldPath === 'website.goal.text').question);
+  assert.equal(goal.candidates.length, 2);
+  assert.ok(goal.items.every((item) => !/kunden/.test(item.quote || '')));
+  assert.match(goal.items[0].quote, /Book time/);
+  for (const guide of [org, list, pages, conflict]) assertCleanSpokenQuotes(guide);
+});
+
+test('real brief output with a client name and call number reaches the guide with clean quotes', async () => {
+  const { assembleBrief } = await import('../lib/delivery-brief/assemble.js');
+  const { buildInternalProfile } = await import('../lib/internal-profile/index.js');
+  let seq = 0;
+  const times = { booker: '2026-11-01T09:00:00Z', sales: '2026-11-05T09:00:00Z', demo: '2026-11-10T09:00:00Z', workshop: '2026-11-20T09:00:00Z' };
+  const fact = (path, value, purpose) => ({ id: `f-${String(++seq).padStart(12, '0')}`, type: 'fact', path, value, quote: String(value).slice(0, 40), speaker: 'Kari Fiktivsen', meetingId: `m-${purpose}`, purpose, startedAt: times[purpose], status: 'active', confidence: 0.9 });
+  const dir = (area, ask, extra = {}) => ({ id: `dir-${String(++seq).padStart(12, '0')}`, type: 'directive', kind: extra.kind || 'change', scope: extra.scope || 'element', area, ask, route: extra.route || null, sectionKind: null, quote: ask.slice(0, 40), speaker: 'Kari Fiktivsen', meetingId: 'm-workshop', purpose: 'workshop', startedAt: times.workshop, status: 'active', confidence: 0.9, priority: 'should' });
+  const client = { id: 'syn-p2-e2e', businessName: 'Fiktiv Frisør AS', contactPerson: 'Kari Fiktivsen', contactPhone: '+47 000 00 123', contactPersons: [{ name: 'Per-Ola Testesen', role: 'daglig leder', phone: '+47 000 00 456' }] };
+  const items = [
+    fact('positioning.businessWhat', 'Kari Fiktivsen driver salongen alene siden 2010', 'workshop'),
+    fact('positioning.audience', 'Folk som kjenner Kari Fiktivsen', 'sales'),
+    fact('positioning.toneOfVoice', 'Slik Kari Fiktivsen snakker', 'sales'),
+    fact('positioning.toneOfVoice', 'Rolig', 'workshop'),
+    fact('contact.phone', '+47 000 00 123', 'workshop'),
+    fact('identity.orgNumber', '000 00 123', 'workshop'),
+    fact('contact.openingHours', 'Ring Kari på 000 00 123 for time', 'sales'),
+    fact('contact.email', 'post@fiktiv.example', 'sales'),
+    fact('website.goal.text', 'Ring Kari Fiktivsen', 'sales'),
+    fact('website.goal.text', 'Book time', 'demo'),
+    dir('hero', 'Bytt bildet av Kari Fiktivsen på forsiden', { route: '/' }),
+    dir('site', 'Sett inn 000 00 456 i toppen'),
+    dir('page:Om Kari Fiktivsen', 'Om Kari Fiktivsen', { kind: 'add', scope: 'page' }),
+  ];
+  const sources = { meetings: [], parts: { meetings: [] }, bank: {}, media: [], seo: {}, cmsSetup: null, changeRequests: [], projectDocument: null, staff: [{ name: 'Ada Selgesen', role: 'sales' }] };
+  const brief = assembleBrief({ client, sources, extraction: { items }, reviews: {}, now: new Date('2026-12-04T03:00:00Z') });
+  const guide = buildWorkshopGuide({
+    questionBank,
+    profile: brief.profile,
+    facts: brief.facts,
+    factSources: brief.factSources,
+    internalProfile: buildInternalProfile(client, { fields: {} }),
+    bank: {},
+  });
+  const redactedLines = linesOf(guide).filter((line) => /kunden|\[nummer\]/i.test(`${line.text} ${JSON.stringify(line.candidates || [])}`));
+  assert.ok(redactedLines.length >= 3, `redacted lines seen: ${redactedLines.length}`);
+  assertCleanSpokenQuotes(guide);
+  const spoken = JSON.stringify(spokenQuotes(guide));
+  for (const bad of ['Kari', 'Fiktivsen', 'Per-Ola', '000 00 123', '000 00 456']) assert.ok(!spoken.includes(bad), bad);
+});
+
+test('an unreadable internal store is flagged, logged once by code, and marks stored lines unverified', async () => {
+  const client = sales.createSalesClient({ id: 'guide-corrupt-store', businessName: 'Skadet Eksempel', product: 'asoldi', contactPerson: 'Kari Fiktivsen' });
+  const dir = join(dataDir, 'internal-profiles');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, `${client.id}.json`), '{not json');
+  resetStoreFailureLog();
+  const logs = [];
+  const original = console.error;
+  console.error = (...args) => { logs.push(args.map(String).join(' ')); };
+  let state;
+  let again;
+  try {
+    state = await loadInternalState(client);
+    again = await loadInternalState(client);
+  } finally {
+    console.error = original;
+  }
+  assert.equal(state.unreadable, true);
+  assert.equal(again.unreadable, true);
+  assert.equal(logs.length, 1);
+  assert.match(logs[0], /internal-profile-unreadable/);
+  assert.doesNotMatch(logs[0], /Kari|not json/);
+  const guide = buildWorkshopGuide({ questionBank, internalProfile: state.profile, internalUnreadable: true });
+  assert.equal(guide.staffBox.unreadable, true);
+  assert.equal(guide.staffBox.notice, 'Interne data kunne ikke leses');
+  const owner = lineAt(guide, 'internal.ownerName');
+  assert.equal(owner.status, 'filled');
+  assert.equal(owner.unverified, true);
+  assert.match(owner.staffLine, /ikke bekreftet/);
+  const healthy = buildWorkshopGuide({ questionBank, internalProfile: state.profile });
+  assert.equal(healthy.staffBox.unreadable, undefined);
+  assert.ok(!lineAt(healthy, 'internal.ownerName').unverified);
+  const ok = await loadInternalState({ id: 'guide-healthy-store' });
+  assert.equal(ok.unreadable, false);
+  rmSync(join(dir, `${client.id}.json`), { force: true });
+});
+
+test('long spoken lists are cut at an item boundary with "og N til", never mid-word', () => {
+  const routes = ['/kontakt', '/priser', '/tjenester', '/galleri', '/booking', '/team', '/anmeldelser', '/produkter', '/blogg', '/meny', '/faq', '/om-oss'];
+  const guide = buildWorkshopGuide({
+    questionBank,
+    profile: { website: { pages: { important: routes } }, fieldStatus: { 'website.pages.important': 'filled' }, setBy: { 'website.pages.important': 'admin:fiktiv' } },
+  });
+  const line = lineAt(guide, 'website.pages.important');
+  assert.match(line.quote, / og \d+ til/);
+  assert.doesNotMatch(line.quote, /…/);
+  const spokenValue = /(kontaktsiden.*?) og \d+ til/.exec(line.quote)[1];
+  for (const piece of spokenValue.split(', ')) assert.ok(['kontaktsiden', 'prissiden', 'tjenestesiden', 'gallerisiden', 'bookingsiden', 'teamsiden', 'anmeldelsessiden', 'produktsiden', 'bloggen', 'menysiden', 'siden for vanlige spørsmål', 'siden om oss'].includes(piece.replace(/^.*?(?=kontaktsiden)/, '')), piece);
+  assert.match(line.text, /\/om-oss/);
+  const long = buildWorkshopGuide({
+    questionBank,
+    profile: { website: { goal: { text: `${'Bestill time hos oss i dag '.repeat(8)}ferdig` } }, fieldStatus: { 'website.goal.text': 'filled' }, setBy: { 'website.goal.text': 'admin:fiktiv' } },
+  });
+  assert.match(lineAt(long, 'website.goal.text').value, /(?:oss|dag|time|hos|Bestill)…$/);
+});
+
+test('a single Kundedata address slot joins address and town', () => {
+  const bank = { generalInfo: { companyAddress: 'Gate 1' }, websiteCreatorQuestions: { town: 'Oslo' } };
+  const guide = buildWorkshopGuide({
+    questionBank,
+    profile: { business: { address: { kundedata: 'address' } }, fieldStatus: { 'business.address': 'filled' } },
+    bank,
+  });
+  const line = lineAt(guide, 'business.address');
+  assert.equal(line.value, 'Gate 1, Oslo');
+  assert.equal(line.quote, 'Adressen er Gate 1, Oslo ifølge Kundedata. Stemmer det?');
 });

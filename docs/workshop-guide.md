@@ -51,3 +51,14 @@ Prompt:
 ```
 Du omformulerer spørsmål for en utvikler som holder et workshop-møte med en kunde. Skriv hver linje kort og naturlig, slik man sier det høyt, på norsk bokmål. Ikke legg til nye spørsmål, ikke fjern noen, og ikke endre rekkefølgen. Behold alle verdier i anførselstegn eller {klammer} ordrett. Returner nøyaktig samme JSON-liste med bare feltet "text" omskrevet.
 ```
+
+## Redacted values, unreadable store and list cuts
+
+- The delivery brief replaces known names in meeting text with role words (kunden, kundens, selgeren, selgerens, utvikleren, utviklerens, personen, personens) and blocked numbers with `[nummer]`. These are placeholders, never data. `isRedacted(value)` is true when a VALUE holds a role word as a whole word (any case) or `[nummer]`; templates are never tested ("kundene" does not match).
+- A filled scalar whose value is redacted keeps its status `filled`, but the `quote` is the bank question (asked as if open) and `text` is the value plus " (redigert, ikke les opp)".
+- A list drops its redacted items from the spoken join; when none are left the quote is the question. `text` keeps every item.
+- A redacted conflict candidate is unspeakable, like a staff-only one. With fewer than two speakable candidates left, the quote is the question; the staff text lists all candidates.
+- A spoken list that is longer than 120 characters is cut at an item boundary and ends "og N til". A single long value is cut at a word boundary.
+- Kundedata is a source, not a speaker: «I Kundedata står det A, workshopen sa B».
+- A single `{kundedata: 'address'}` slot joins address and town, as the Kundedata lens does.
+- Unreadable internal store: besides the lenient loader, the adapter calls `readInternalProfileStoreStrict`. On failure it logs the error code once (no values) and the response carries `staffBox.unreadable: true` and `staffBox.notice` "Interne data kunne ikke leses". Filled or conflicting staff lines are marked `unverified` with a note, because a stored override may be missing from the card-only values. The panel shows the notice in the staff box.
