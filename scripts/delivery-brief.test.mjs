@@ -604,7 +604,11 @@ test('loop step: an internal profile store that cannot be read builds no new bri
   assert.equal(warnings.length, 1);
   assert.equal(warnings[0], `[delivery-brief] internal-profile-unreadable for ${client.id}`);
   // Inside the 5-minute backoff: no read, no log, no write.
-  for (const at of [31, 32, 34]) assert.equal((await brief.runBriefRebuildStep(ctx(t0 + at * min), changed)).status, 'backoff');
+  for (const at of [31, 32, 34]) {
+    const held = await brief.runBriefRebuildStep(ctx(t0 + at * min), changed);
+    assert.equal(held.status, 'backoff');
+    assert.equal(held.keepDirty, true, 'the loop keeps the dirty mark, so a dirty-only client tries again');
+  }
   assert.equal(warnings.length, 1);
   // After 5 minutes it tries again, fails again and doubles to 10 minutes.
   await assert.rejects(brief.runBriefRebuildStep(ctx(t0 + 35 * min), changed), unreadable);

@@ -486,3 +486,52 @@ test('first names that are only names are replaced; a call number written with c
   const brief = namesBrief({ cl: { contactPhone: '+47 000 00 123' }, items: [ask('Ring 000, 00, 123'), ask('Ring 000,00,123'), ask('Ring 22, 00, 00, 00')] });
   assert.deepEqual(brief.directives.map((row) => row.ask), ['Ring [nummer]', 'Ring [nummer]', 'Ring 22, 00, 00, 00']);
 });
+
+// ---------------------------------------------------------------- round 6
+
+test('a known name as the next genitive word never makes a street; real streets stay', () => {
+  for (const owner of ['Anne Kristine Holt', 'Holt Kristine', 'Kristine Holt']) {
+    const brief = namesBrief({ cl: { contactPerson: owner }, items: [ask('Overskrift: Kristine Holts vei til suksess'), ask('Kristine Holts plass i teamet skal vises', { scope: 'page', kind: 'add', area: 'page:team' })] });
+    assert.deepEqual(brief.directives.map((row) => row.ask), ['Overskrift: kundens vei til suksess', 'kundens plass i teamet skal vises'], owner);
+    assert.equal(/kristine|holt/i.test(JSON.stringify(brief)), false, owner);
+  }
+  let brief = namesBrief({ cl: { contactPerson: 'Kari Fiktivsen', meetingGuests: ['Ola Kundesen'] }, items: [ask('Kari Olas vei'), ask('Kari Nordmanns vei til suksess')] });
+  assert.deepEqual(brief.directives.map((row) => row.ask), ['kundens vei', 'kunden Nordmanns vei til suksess']);
+  brief = namesBrief({ cl: { contactPerson: 'Karl Fiktivsen' }, items: [ask('Butikken i Karl Johans gate 5'), ask('Olav Kyrres plass 3')] });
+  assert.deepEqual(brief.directives.map((row) => row.ask), ['Butikken i Karl Johans gate 5', 'Olav Kyrres plass 3'], 'Johan is not a known name');
+  brief = namesBrief({ cl: { contactPerson: 'Karl Fiktivsen' }, extra: { staff: [{ name: 'Johan Selgersen', role: 'sales' }] }, items: [ask('Butikken i Karl Johans gate 5')] });
+  assert.equal(brief.directives[0].ask, 'Butikken i Karl Johans gate 5', 'a known name that is a street on its own keeps the street');
+});
+
+test('a hyphen or an apostrophe genitive is no street', () => {
+  const brief = namesBrief({ cl: { contactPerson: 'Kari Fiktivsen' }, items: [ask('Karis gate-kjøkken'), ask('Karis torg-stand'), ask("Kari's gate code"), ask('Karis gate')] });
+  assert.deepEqual(brief.directives.map((row) => row.ask), ['kundens gate-kjøkken', 'kundens torg-stand', 'kundens gate code', 'Karis gate']);
+});
+
+test('a name stored with any mix of case is matched; only real particles are skipped', () => {
+  for (const stored of ['Kari fiktivsen', 'kari Fiktivsen', 'KARI fiktivsen', 'Kari FIKTIVSEN']) {
+    const brief = namesBrief({ cl: { contactPerson: stored }, items: [ask('Fiktivsen sender bilder'), ask('Fiktivsens salong'), ask('Kari ringer')] });
+    assert.deepEqual(brief.directives.map((row) => row.ask), ['kunden sender bilder', 'kundens salong', 'kunden ringer'], stored);
+  }
+  const brief = namesBrief({ cl: { contactPerson: 'Ludwig van Beethoven' }, items: [ask('Van og lastebil'), ask('Beethoven spiller'), ask('Ludwig van Beethoven kommer')] });
+  assert.deepEqual(brief.directives.map((row) => row.ask), ['Van og lastebil', 'kunden spiller', 'kunden kommer']);
+});
+
+test('a name stored surname first with a comma is matched in both orders', () => {
+  const brief = namesBrief({ cl: { contactPerson: 'Holt, Kristine' }, items: [ask('Kristine Holt sender bilder'), ask('Holt sender bilder'), ask('Holt Kristine ringer'), ask('Kristine sender')] });
+  assert.deepEqual(brief.directives.map((row) => row.ask), ['kunden sender bilder', 'kunden sender bilder', 'kunden ringer', 'kunden sender']);
+});
+
+test('a logo text whose words stand in the card brand name is kept; without it the owner name goes', () => {
+  let brief = namesBrief({ cl: { contactPerson: 'Kari Fiktivsen', businessName: 'Kari Fiktivsen Frisør' }, items: [fact('logo.wordmarkSpec.text', 'Kari Fiktivsen', 'workshop')] });
+  assert.equal(brief.facts.logo.wordmarkSpec.text, 'Kari Fiktivsen');
+  brief = namesBrief({ cl: { contactPerson: 'Kari Fiktivsen' }, bank: { generalInfo: { companyName: 'Kari Fiktivsen Frisør AS' } }, items: [fact('logo.wordmarkSpec.text', 'Kari Fiktivsen', 'workshop')] });
+  assert.equal(brief.facts.logo.wordmarkSpec.text, 'Kari Fiktivsen', 'a Kundedata brand counts too');
+  brief = namesBrief({ cl: { contactPerson: 'Kari Fiktivsen', businessName: 'Eksempel Salong AS' }, items: [fact('logo.wordmarkSpec.text', 'Kari Fiktivsen', 'workshop')] });
+  assert.equal(brief.facts.logo.wordmarkSpec.text, 'kunden');
+});
+
+test('in a comma list only the piece that holds the blocked number is replaced', () => {
+  const brief = namesBrief({ cl: { contactPhone: '+47 000 00 123' }, items: [ask('Numrene er 22 33 44 55, 000 00 123'), ask('Åpent 9-16, 000 00 123'), ask('Priser 450, 550, 650. Ring 000 00 123'), ask('Ring 000, 00, 123')] });
+  assert.deepEqual(brief.directives.map((row) => row.ask), ['Numrene er 22 33 44 55, [nummer]', 'Åpent 9-16, [nummer]', 'Priser 450, 550, 650. Ring [nummer]', 'Ring [nummer]']);
+});

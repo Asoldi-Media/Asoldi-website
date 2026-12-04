@@ -310,6 +310,30 @@ test('a brief step that stops on an unreadable internal store shows in loop heal
   assert.deepEqual(Object.keys(loopLib.readDirtyMarks({ fresh: true })), ['lead-1'], 'the client stays dirty for a later try');
 });
 
+test('a step result with keepDirty keeps a dirty-only client in scope, so it is tried again after a backoff', async () => {
+  resetData();
+  seed({ clients: [{ id: 'lead-1', product: 'asoldi', businessName: 'Lead AS', status: 'active', progression: { meetingHeld: true } }] });
+  setSettings({ delivery: { loop: { enabled: true, mode: 'shadow' } } });
+  loopLib.markDirty('lead-1', { now: T0 });
+  const seen = [];
+  let backoff = true;
+  // The brief step's backoff answer (lib/delivery-brief/index.js): no throw, keepDirty.
+  const steps = [{ name: 'brief-rebuild', scope: 'client', run: async (_ctx, client) => {
+    seen.push(client.id);
+    return backoff ? { wrote: false, status: 'backoff', keepDirty: true } : { wrote: false, status: 'built' };
+  } }];
+  const loop = makeLoop({ steps });
+  assert.equal((await loop.tick({ now: T0 })).errors, 0);
+  assert.deepEqual(Object.keys(loopLib.readDirtyMarks({ fresh: true })), ['lead-1'], 'the mark stays after a backoff tick');
+  await loop.tick({ now: T0 + 60_000 });
+  assert.deepEqual(seen, ['lead-1', 'lead-1'], 'the dirty-only client is tried again');
+  backoff = false;
+  await loop.tick({ now: T0 + 120_000 });
+  assert.deepEqual(loopLib.readDirtyMarks({ fresh: true }), {}, 'cleared once the step got through');
+  await loop.tick({ now: T0 + 180_000 });
+  assert.equal(seen.length, 3, 'out of scope again without the mark');
+});
+
 test('a restart loses no work: dirty marks and step schedules survive, failed clients stay dirty', async () => {
   resetData();
   seed({ clients: [{ id: 'lead-1', product: 'asoldi', businessName: 'Lead AS', status: 'active', progression: { meetingHeld: true } }] });
