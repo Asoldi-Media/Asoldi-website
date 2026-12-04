@@ -25,7 +25,7 @@ This table is the source of truth for `lib/workshop-guide/question-bank.json` an
 | `website.goal.url` | string (url, tel:, mailto: or path) | client-data-points `main-cta-url` (`mainCtaUrl`); QuickFill `mainCtaUrl` |
 | `website.domain.name` | string | `domainSetup.domain` first, then `websiteCreatorQuestions.websiteDomain` (as `BusinessCardSection.tsx:20`); `kundedataDomain` in `lib/workshop-needs.js`. Disagreement between the two is a conflict. Not in client-data-points on purpose |
 | `website.domain.ownership` | enum `owned` \| `buy` | `lib/domain-setup.js` `normalizeDomainSetup` ownership |
-| `website.domain.setup` | enum `''` \| `help-requested` \| `waiting-purchase` \| `nameservers-submitted` | `domainSetup` state (DomainSetupOverlay.tsx, server.js:11672). `''` means "ikke startet" and counts as filled once an admin confirms it |
+| `website.domain.setup` | enum `''` \| `help-requested` \| `waiting-purchase` \| `nameservers-submitted` | `domainSetup` state (DomainSetupOverlay.tsx, server.js:11672). `''` means "ikke startet" and counts as filled once an admin confirms it with an explicit `value: ''` |
 | `website.sections` | list of `{route, sectionKind, action keep\|drop\|custom, note}` | to QuickFill `customSections` (action custom); from brief directives scope=section (assemble.js) |
 | `website.pages.important` | list of route strings | from directives scope=page kind=keep/change; seeds client-data-points `wanted-pages` |
 | `website.pages.new` | list of `{title, route, cloneFrom}` | to QuickFill `wantedPages`; from directives scope=page kind=add |
@@ -56,7 +56,7 @@ Who can resolve what: refs the Maker must resolve are `facts.*` refs only. `{kun
 
 Exclusion: `business.*` refs do NOT use the `client.*` card fallbacks of the Kundedata lens (`lib/client-data-points.js` lines 10-11: `client.contactPhone`, `client.contactEmail`, `client.clientEmail`). Those hold the owner's or sales number and are treated as source `card`, ranked below every meeting.
 
-Source-based rule: phone values from the sales card, MyPhoner and the booker call never enter `business.*` or `facts.contact.*`. A value equal to `callNumber` is allowed there only when its factSource kind is `client` (Kundedata) or an admin review has set it. P1 test: build a brief where the `callNumber` exists ONLY on the sales card (`client.contactPhone`) and assert no string in the brief equals it.
+Source-based rule: phone values from the sales card, MyPhoner and the booker call never enter `business.*` or `facts.contact.*`, and a `tel:` or `mailto:` `website.goal.url` from a booker meeting is never a goal link or a conflict candidate. A meeting phone (or `tel:` goal link) is blocked when any of its phone-like digit runs ("000 00 123 eller 22 00 00 00") has a blocked 8-digit key, when a blocked key is inside its digits, or, when the internal store cannot be read, always. A value equal to `callNumber` is allowed there only when its factSource kind is `client` (Kundedata) or an admin review has set it. P1 test: build a brief where the `callNumber` exists ONLY on the sales card (`client.contactPhone`) and assert no string in the brief equals it.
 
 ### Domain mapping
 
@@ -112,7 +112,17 @@ Internal conflicts live in `conflicts` here only and never in the brief's `openQ
 
 ### Attendee names in meeting data
 
-speaker-to-role redaction maps `speaker` and `followUps[].who` to the roles `client` | `sales` | `developer` | `unknown`. Known person names in meeting free text (a quote, an ask, and the text or value of follow-ups, promises, requests, notes, directives, iterations and open questions, plus profile candidate quotes) are replaced with a role word (`kunden`, `selgeren` or `utvikleren`). Free text can still hold names we do not know.
+speaker-to-role redaction maps `speaker` and `followUps[].who` to the roles `client` | `sales` | `developer` | `unknown`. Names are compared without case; a first name alone that one staff member has is that staff role, unless a client-side person has the same first name (then `unknown`).
+
+Known person names (staff roster, `contactPerson`, `contactName`, meeting guests, internal `contactPersons` and the stored `internal.ownerName`) are replaced with a role word in the meeting free text the brief carries: quotes, asks, areas, the text of follow-ups, promises, requests, notes, directives, iterations and open questions, the project document's todos, open decisions and out-of-scope rows, free-text fact values from meetings (not `identity.*`, `contact.email`, `contact.phone`, `socials.*`, URLs, domains or the logo text; addresses get full names only), profile candidate quotes and page titles. Text and names are compared in Unicode NFC.
+
+- A full name (two or more parts) is replaced without regard to case, also in the genitive ("Per Fiktivsens" -> "kundens").
+- A single name part (also each part of a hyphenated name) is replaced only when it is written Capitalised as in the name (or in capitals), has at least 3 letters, is not a common word that is also a name (per, dag, hans, strand, weekdays, months, ...), is not joined to `@ . / : _ -` (emails, URLs, handles and file names stay), and is not a word of the brand name, legal name or domain. A brand or legal name written in full stays.
+- Role words: `kunden`/`kundens` (client side), `selgeren`/`selgerens`, `utvikleren`/`utviklerens`. A part shared by a client-side name and a staff name becomes `personen`.
+- A page title the name pass changed never gives a route made from the role word: a given `target.route` stays; otherwise the route is made from the title without the role words.
+- Numbers: a phone-like digit run whose 8-digit key is a blocked number becomes `[nummer]`. When the internal store cannot be read (block list `*`), every phone-like run of 8 or more digits in meeting free text becomes `[nummer]`. Kundedata and admin values are not changed.
+
+Free text can still hold names we do not know, and single name parts that are common words stay as written (precision first: the brief is also the Maker's build instruction).
 
 ## fieldStatus
 
@@ -143,10 +153,10 @@ Every field in the table has a status; a missing key means `open`. Status is der
 
 ## Merge precedence
 
-Order follows `compareByPrecedence` in `reduce.js`: purpose rank, then meeting time, then confidence, then id. Ranks: iteration 4 > workshop 3 > demo 2 > sales 1 > booker 0.5 > unknown/`card`/`template` 0. Admin review sits above all. Portal/Kundedata (kind `client`) ranks above meetings ONLY for BUSINESS fields. For WEBSITE fields the portal value ranks 0.25: below booker (0.5) and every meeting, above `card`/`template` seeds (0). A website disagreement between portal and a meeting is still a conflict (J-125).
+Order follows `compareByPrecedence` in `reduce.js`: purpose rank, then meeting time, then confidence, then id. Ranks: iteration 4 > workshop 3 > demo 2 > sales 1 > booker 0.5 > unknown/`card`/`template` 0. Admin review sits above all. Portal/Kundedata (kind `client`) ranks above meetings ONLY for BUSINESS fields. For WEBSITE fields the portal value ranks 0.25: below booker (0.5) and every meeting, above `card`/`template` seeds (0). The business card's goal (`bank.businessCard.websiteGoal`) is a portal seed for `website.goal.text`: it ranks 0.2 (under the CTA question), has its own candidate id and never raises a conflict. A website disagreement between portal and a meeting is still a conflict (J-125).
 
 - The losing value is kept with status `superseded`.
-- If the values disagree materially, the field becomes `fieldStatus=conflict` and an `openQuestion{path, candidates}` is added, always, also when a winner is picked (owner decision J-125, below). An admin review closes the question.
+- If the values disagree materially, the field becomes `fieldStatus=conflict` and an `openQuestion{path, candidates}` is added, always, also when a winner is picked (owner decision J-125, below). An admin review closes the question. An accept without a value confirms the current winner: the hub stores the sha256 of that winner's normalized value (`confirmedHash`), and the field stays closed (`setBy admin:<id>`) only while the winner still has that hash; a new, different winner re-opens the conflict. A confirm right after a reject keeps the rejected value out and never turns it into the value.
 - `template` and `card` seeds rank below `booker`. They are replaced and do not raise a conflict.
 - Disagreement is judged per field with the existing word-Jaccard 0.7 rule for text, and by exact match for enums, urls and domains.
 

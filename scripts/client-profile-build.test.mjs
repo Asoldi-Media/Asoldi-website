@@ -9,7 +9,7 @@ import express from 'express';
 import { validateJson } from '../packages/suite/core/llm/json.js';
 import { assembleBrief, fitBriefSize } from '../lib/delivery-brief/assemble.js';
 import { deliveryBriefSchema } from '../lib/delivery-brief/facts-contract.js';
-import { buildProfile, phoneDigitsKey, speakerRole } from '../lib/delivery-brief/profile.js';
+import { buildProfile, phoneDigitsKey, profileValueHash, speakerRole } from '../lib/delivery-brief/profile.js';
 import { buildInternalProfile } from '../lib/internal-profile/index.js';
 import { storedBytes } from '../lib/delivery-brief/store.js';
 
@@ -223,7 +223,7 @@ test('a portal website goal disagrees with a meeting as a conflict, and a card s
   const portal = buildProfile({
     items: [webFact('website.goal.text', 'Bestill time', 'booker')],
     sources: {
-      bank: { businessCard: { websiteGoal: 'Ring oss' } },
+      bank: { websiteCreatorQuestions: { mainCtaText: 'Ring oss' } },
       promptHash: 'abcdef1234567890',
     },
   });
@@ -525,7 +525,7 @@ test('a value-less accept confirms the winner and an explicit empty setup is the
       webFact('website.goal.category', 'quote', 'workshop'),
       webFact('website.goal.category', 'contact', 'sales'),
     ],
-    reviews: { profile: { 'website.goal.category': { status: 'accepted', by: 'anna' } } },
+    reviews: { profile: { 'website.goal.category': { status: 'accepted', by: 'anna', confirmedHash: profileValueHash('website.goal.category', 'quote') } } },
     sources: { promptHash: 'abcdef1234567890' },
   });
   assert.equal(confirmed.website.goal.category, 'quote');
@@ -535,7 +535,7 @@ test('a value-less accept confirms the winner and an explicit empty setup is the
 
   const kept = buildProfile({
     client: { domainSetup: { domain: 'fiktiv.example', ownership: 'owned', status: 'help-requested' } },
-    reviews: { profile: { 'website.domain.setup': { status: 'accepted', by: 'anna' } } },
+    reviews: { profile: { 'website.domain.setup': { status: 'accepted', by: 'anna', confirmedHash: profileValueHash('website.domain.setup', 'help-requested') } } },
   });
   assert.equal(kept.website.domain.setup, 'help-requested');
   assert.equal(kept.setBy['website.domain.setup'], 'admin:anna');
@@ -702,4 +702,196 @@ test('the profile review route rejects internal and unknown paths and records an
     await new Promise((resolve) => server.close(resolve));
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// ---------------------------------------------------------------- P1 review round 3
+
+const BRIEF_LOG = { warn() {}, info() {}, log() {}, error() {} };
+
+function briefDeps(dir, bank) {
+  return {
+    dataDir: dir,
+    staff: [],
+    readArchivedTranscripts: () => [],
+    readStoredMeeting: () => null,
+    offer: () => ({ offer: null, offerHash: '' }),
+    sites: () => [],
+    profiles: () => [{ businessId: 'biz-h1', clientDataBank: bank }],
+    gate: () => null,
+    mediaManifest: () => [],
+    agreedKeywords: () => null,
+    cmsSetup: () => null,
+    featureKeys: [],
+    noFeatureAvailability: true,
+  };
+}
+
+test('a value-less confirm after a reject confirms the current winner, never the rejected value', async () => {
+  const { reviewBriefProfile } = await import('../lib/delivery-brief/index.js');
+  const { readLatestBrief, readReviews, writeExtraction } = await import('../lib/delivery-brief/store.js');
+  const dir = mkdtempSync(join(tmpdir(), 'asoldi-confirm-after-reject-'));
+  try {
+    const bank = { websiteCreatorQuestions: { mainCtaText: 'Bestill time' }, generalInfo: { companyPhone: '+47 000 00 777' } };
+    const client = { id: 'syn-h1', businessName: 'Eksempel AS', portalBusinessId: 'biz-h1', meetings: [] };
+    const opts = { dataDir: dir, deps: briefDeps(dir, bank), log: BRIEF_LOG };
+    writeExtraction(client.id, {
+      items: [
+        { ...webFact('website.goal.text', 'Ring oss', 'workshop'), id: 'f-00000000a001' },
+        { ...webFact('contact.phone', '+47 000 00 888', 'workshop'), id: 'f-00000000a002' },
+      ],
+      meetings: [],
+    }, { dataDir: dir });
+
+    await reviewBriefProfile(client, 'website.goal.text', { status: 'rejected', value: 'Ring oss', by: 'anna' }, opts);
+    let brief = readLatestBrief(client.id, { dataDir: dir });
+    assert.equal(brief.profile.website.goal.text, 'Bestill time');
+    await reviewBriefProfile(client, 'website.goal.text', { status: 'accepted', by: 'anna' }, opts);
+    brief = readLatestBrief(client.id, { dataDir: dir });
+    let stored = readReviews(client.id, { dataDir: dir }).profile['website.goal.text'];
+    assert.equal(brief.profile.website.goal.text, 'Bestill time');
+    assert.equal(brief.profile.fieldStatus['website.goal.text'], 'filled');
+    assert.equal(brief.profile.setBy['website.goal.text'], 'admin:anna');
+    assert.equal(stored.value, undefined, 'the rejected value is not carried as the confirmed value');
+    assert.equal(stored.rejected, 'Ring oss');
+    assert.equal(stored.confirmedHash, profileValueHash('website.goal.text', 'Bestill time'));
+
+    await reviewBriefProfile(client, 'business.phone', { status: 'rejected', value: '+47 000 00 888', by: 'anna' }, opts);
+    await reviewBriefProfile(client, 'business.phone', { status: 'accepted', by: 'anna' }, opts);
+    brief = readLatestBrief(client.id, { dataDir: dir });
+    const reviews = readReviews(client.id, { dataDir: dir });
+    stored = reviews.profile['business.phone'];
+    assert.equal(brief.facts.contact.phone, '+47 000 00 777');
+    assert.equal(reviews.facts?.['contact.phone'], undefined, 'the rejected phone never becomes an admin fact');
+    assert.equal(stored.value, undefined);
+    assert.equal(stored.confirmedHash, profileValueHash('business.phone', '+47 000 00 777'));
+    assert.equal(brief.profile.fieldStatus['business.phone'], 'filled');
+    assert.equal(brief.profile.setBy['business.phone'], 'admin:anna');
+    assert.equal(JSON.stringify(brief.facts).includes('000 00 888'), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a confirm holds only while the winner keeps the confirmed value hash; a new different winner re-opens the conflict', () => {
+  const review = { status: 'accepted', by: 'anna', at: '2026-12-01T10:00:00.000Z', confirmedHash: profileValueHash('website.goal.text', 'Ring oss') };
+  const same = buildProfile({
+    items: [webFact('website.goal.text', 'Ring  OSS', 'workshop'), webFact('website.goal.text', 'Send en melding', 'sales')],
+    reviews: { profile: { 'website.goal.text': review } },
+    sources: { promptHash: 'abcdef1234567890' },
+  });
+  assert.equal(same.fieldStatus['website.goal.text'], 'filled');
+  assert.equal(same.setBy['website.goal.text'], 'admin:anna');
+  assert.equal(same.openQuestions.length, 0);
+
+  const later = buildProfile({
+    items: [webFact('website.goal.text', 'Ring oss', 'workshop'), webFact('website.goal.text', 'Bestill online nå', 'iteration')],
+    reviews: { profile: { 'website.goal.text': review } },
+    sources: { promptHash: 'abcdef1234567890' },
+  });
+  assert.equal(later.website.goal.text, 'Bestill online nå');
+  assert.equal(later.fieldStatus['website.goal.text'], 'conflict');
+  assert.notEqual(later.setBy['website.goal.text'], 'admin:anna');
+  assert.equal(later.openQuestions.some((row) => row.path === 'website.goal.text'), true);
+
+  const noHash = buildProfile({
+    items: [webFact('website.goal.text', 'Ring oss', 'workshop'), webFact('website.goal.text', 'Send en melding', 'sales')],
+    reviews: { profile: { 'website.goal.text': { status: 'accepted', by: 'anna' } } },
+    sources: { promptHash: 'abcdef1234567890' },
+  });
+  assert.equal(noHash.fieldStatus['website.goal.text'], 'conflict', 'a confirm without a hash confirms nothing');
+});
+
+test('the business card goal is a portal seed with its own id and never raises a conflict', async () => {
+  const { websiteSeeds } = await import('../lib/delivery-brief/profile.js');
+  const seeds = websiteSeeds({ websiteCreatorQuestions: { mainCtaText: 'Ring oss' }, businessCard: { websiteGoal: 'Bestill time' } }).filter((seed) => seed.path === 'website.goal.text');
+  assert.equal(seeds.length, 2);
+  assert.notEqual(seeds[0].id, seeds[1].id);
+  assert.ok(seeds.every((seed) => seed.kind === 'client'));
+
+  const both = buildProfile({ sources: { bank: { websiteCreatorQuestions: { mainCtaText: 'Ring oss' }, businessCard: { websiteGoal: 'Bestill time' } } } });
+  assert.equal(both.website.goal.text, 'Ring oss');
+  assert.equal(both.fieldStatus['website.goal.text'], 'filled');
+  assert.equal(both.openQuestions.length, 0);
+
+  const meeting = buildProfile({
+    items: [webFact('website.goal.text', 'Ring oss', 'workshop')],
+    sources: { bank: { businessCard: { websiteGoal: 'Bestill time' } }, promptHash: 'abcdef1234567890' },
+  });
+  assert.equal(meeting.fieldStatus['website.goal.text'], 'filled');
+  assert.equal(meeting.openQuestions.length, 0);
+
+  const alone = buildProfile({ sources: { bank: { businessCard: { websiteGoal: 'Bestill time' } } } });
+  assert.equal(alone.website.goal.text, 'Bestill time');
+  assert.equal(alone.setBy['website.goal.text'], 'client');
+});
+
+test('a lone first name shared by the client side and a staff member is unknown, compared without case', () => {
+  const staff = [{ name: 'Kari Selgersen', role: 'sales' }];
+  assert.equal(speakerRole('kari', staff), 'sales');
+  assert.equal(speakerRole('KARI', staff, new Set(['kari'])), 'unknown');
+  assert.equal(speakerRole('Kari Selgersen', staff, new Set(['kari'])), 'sales');
+  const brief = assembleBrief({
+    client: { id: 'syn-shared-first', contactPerson: 'Kari Fiktivsen' },
+    sources: { meetings: [], parts: { meetings: [] }, bank: {}, media: [], seo: {}, cmsSetup: null, changeRequests: [], projectDocument: null, staff },
+    extraction: { items: [{ id: 'rq-1', type: 'request', kind: 'content', text: 'Ny tekst', quote: 'Ny tekst', speaker: 'kari', meetingId: 'm1', purpose: 'workshop', status: 'active' }] },
+    reviews: {},
+    now: new Date('2026-12-04T00:00:00.000Z'),
+  });
+  assert.equal(brief.requests[0].speaker, 'unknown');
+});
+
+test('a call number with extra digits or a second number is still blocked; an unrelated number is not', async () => {
+  const { blockedContactFact } = await import('../lib/delivery-brief/profile.js');
+  const client = { contactPhone: '+47 000 00 123' };
+  const phone = (value) => ({ path: 'contact.phone', value, purpose: 'workshop', kind: 'transcript' });
+  for (const value of ['000 00 123 eller 22 00 00 00', '000 00 123 (mobil 2)', '+47 000 00 123 / 22 00 00 00', '22 00 00 00, 000-00-123', '0000012322000000']) {
+    assert.equal(blockedContactFact(phone(value), client, []), true, value);
+  }
+  assert.equal(blockedContactFact(phone('22 00 00 00'), client, []), false);
+  assert.equal(blockedContactFact(phone('+47 22 00 00 00 eller 23 00 00 00'), client, []), false);
+  assert.equal(blockedContactFact({ ...phone('000 00 123 eller 22 00 00 00'), kind: 'client' }, client, []), false);
+  const profile = buildProfile({ items: [webFact('contact.phone', '000 00 123 (mobil 2)', 'workshop')], client, sources: { promptHash: 'abcdef1234567890' } });
+  assert.equal(profile.fieldStatus['business.phone'], 'open');
+});
+
+test('a tel: goal link with a blocked number, or any tel:/mailto: goal link from a booker meeting, is dropped (also as a candidate)', async () => {
+  const { blockedContactFact } = await import('../lib/delivery-brief/profile.js');
+  const client = { contactPhone: '+47 000 00 123' };
+  const goal = (value, purpose = 'sales', extra = {}) => ({ ...webFact('website.goal.url', value, purpose), ...extra });
+  assert.equal(blockedContactFact(goal('tel:+4700000123'), client, []), true);
+  assert.equal(blockedContactFact(goal('tel:000 00 123'), client, ['00000999']), true);
+  assert.equal(blockedContactFact(goal('tel:+4722000000'), client, []), false);
+  assert.equal(blockedContactFact(goal('tel:+4722000000'), client, ['*']), true, 'any number when the internal store is unreadable');
+  assert.equal(blockedContactFact(goal('tel:+4722000000', 'booker'), client, []), true);
+  assert.equal(blockedContactFact(goal('mailto:post@kunde.example', 'booker'), client, []), true);
+  assert.equal(blockedContactFact(goal('mailto:post@kunde.example', 'sales'), client, []), false);
+  assert.equal(blockedContactFact(goal('https://kunde.example/bestill', 'booker'), client, []), false);
+  assert.equal(blockedContactFact(goal('tel:+4700000123', 'sales', { kind: 'client' }), client, []), false);
+
+  const profile = buildProfile({
+    items: [goal('tel:+4700000123', 'sales'), goal('tel:+4722000099', 'booker'), goal('mailto:eier@kunde.example', 'booker')],
+    client,
+    sources: { promptHash: 'abcdef1234567890' },
+  });
+  assert.equal(profile.website.goal?.url, undefined);
+  assert.equal(profile.fieldStatus['website.goal.url'], 'open');
+  assert.equal(JSON.stringify(profile).includes('00000123'), false);
+
+  const portal = buildProfile({
+    items: [goal('tel:+4700000123', 'sales')],
+    client,
+    sources: { bank: { websiteCreatorQuestions: { mainCtaUrl: 'tel:+4700000123' } }, promptHash: 'abcdef1234567890' },
+  });
+  assert.equal(portal.website.goal.url, 'tel:+4700000123', 'Kundedata keeps its own tel: link');
+  assert.equal(portal.fieldStatus['website.goal.url'], 'filled');
+  assert.equal(portal.openQuestions.length, 0, 'the blocked meeting link is never a conflict candidate');
+
+  const brief = assembleBrief({
+    client: { id: 'syn-goal-tel', ...client },
+    sources: { meetings: [], parts: { meetings: [] }, bank: {}, media: [], seo: {}, cmsSetup: null, changeRequests: [], projectDocument: null },
+    extraction: { items: [goal('tel:+47 000 00 123', 'sales')] },
+    reviews: {},
+    now: new Date('2026-12-04T00:00:00.000Z'),
+  });
+  assert.equal(JSON.stringify(brief).replace(/\D/g, '').includes('00000123'), false);
 });

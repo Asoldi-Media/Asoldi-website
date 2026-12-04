@@ -218,3 +218,140 @@ test('business.address is never a lone visibility or service-area ref', () => {
   assert.ok(!ref.includes('addressVisibility'), ref);
   assert.ok(!ref.includes('serviceArea'), ref);
 });
+
+// ---------------------------------------------------------------- names and numbers in free text
+
+const BASE = { meetingId: 'm-ws', purpose: 'workshop', startedAt: '2026-11-20T09:00:00Z', status: 'active', confidence: 0.9, speaker: 'Kunde' };
+let nseq = 0;
+const followUp = (text) => ({ ...BASE, id: `fu-${String(++nseq).padStart(12, '0')}`, type: 'followUp', text, who: 'x', quote: text });
+const ask = (text, extra = {}) => ({ ...BASE, id: `dir-n${String(++nseq).padStart(11, '0')}`, type: 'directive', kind: 'change', scope: 'element', area: 'hero', ask: text, quote: text, ...extra });
+function namesBrief({ cl = {}, items = [], extra = {}, bank = {} } = {}) {
+  return assembleBrief({
+    client: { id: 'syn-names', ...cl },
+    sources: { ...sources(bank), ...extra },
+    extraction: { items },
+    reviews: {},
+    now: new Date('2026-12-04T03:00:00Z'),
+  });
+}
+
+test('known names and the call number are replaced in meeting text, project documents and free-text fact values', () => {
+  let brief = namesBrief({ cl: { contactPhone: '+47 000 00 123' }, items: [followUp('Ring kunden på 000 00 123 i morgen')] });
+  assert.equal(brief.followUps[0].text, 'Ring kunden på [nummer] i morgen');
+  assert.equal(brief.followUps[0].quote, 'Ring kunden på [nummer] i morgen');
+
+  brief = namesBrief({
+    items: [followUp('Torleif sender logo til Torleif Fiktivsens kontor'), { ...ask('Torleif vil ha blå knapp'), quote: 'Torleif: blå knapp' }],
+    extra: {
+      knownNames: [{ name: 'Torleif Fiktivsen', role: 'client' }, { name: 'Sara Selgesen', role: 'sales' }],
+      phoneBlockKeys: ['00000321'],
+      projectDocument: { todos: [
+        { id: 't1', category: 'Innhold', title: 'Torleif sender logo', detail: 'Ring Torleif på 000 00 321, Sara følger opp' },
+        { id: 't2', category: 'Utenfor scope', title: 'Torleif vil ha nettbutikk senere' },
+        { id: 't3', category: 'Åpne beslutninger', title: 'Skal Torleif ha egen side?' },
+      ] },
+    },
+  });
+  assert.equal(brief.followUps[0].text, 'kunden sender logo til kundens kontor');
+  assert.equal(brief.directives[0].ask, 'kunden vil ha blå knapp');
+  assert.equal(brief.directives[0].quote, 'kunden: blå knapp');
+  assert.deepEqual(brief.todos.map((row) => [row.title, row.detail]), [['kunden sender logo', 'Ring kunden på [nummer], selgeren følger opp']]);
+  assert.equal(brief.outOfScope[0].title, 'kunden vil ha nettbutikk senere');
+  assert.equal(brief.openDecisions[0].title, 'Skal kunden ha egen side?');
+  assert.deepEqual(brief.profile.website.outOfScope, ['kunden vil ha nettbutikk senere']);
+
+  brief = namesBrief({
+    cl: { contactPerson: 'Per Fiktiv' },
+    items: [fact('positioning.story', 'Per Fiktiv startet kafeen i 1990', 'workshop'), fact('website.goal.text', 'Ring Per Fiktiv', 'workshop')],
+  });
+  assert.equal(brief.facts.positioning.story, 'kunden startet kafeen i 1990');
+  assert.equal(brief.profile.website.goal.text, 'Ring kunden');
+  assert.equal(JSON.stringify(brief).includes('Fiktiv'), false);
+
+  brief = namesBrief({ cl: { contactPerson: 'Kari Fiktivsen' }, items: [followUp('Karis salong trenger ny logo; Fiktivsens bil står ute')] });
+  assert.equal(brief.followUps[0].text, 'kundens salong trenger ny logo; kundens bil står ute');
+
+  brief = namesBrief({
+    cl: { contactPerson: 'Kari Fiktivsen' },
+    extra: { staff: [{ name: 'Kari Selgersen', role: 'sales' }] },
+    items: [followUp('Kari sender logoen fredag')],
+  });
+  assert.equal(brief.followUps[0].text, 'personen sender logoen fredag');
+
+  brief = namesBrief({ cl: { contactPerson: 'Åse Fiktiv' }, items: [followUp(`${'Åse'.normalize('NFD')} ringer`), followUp('Anne ringer')] });
+  assert.equal(brief.followUps[0].text, 'kunden ringer');
+
+  brief = namesBrief({ cl: { contactPerson: 'Anne-Lise Fiktiv' }, items: [followUp('Anne-Lise ringer, Lise også, Anne også')] });
+  assert.equal(brief.followUps[0].text, 'kunden ringer, kunden også, kunden også');
+});
+
+test('the admin-set owner name is replaced in follow-ups and quotes', async () => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { gatherBriefSources } = await import('../lib/delivery-brief/sources.js');
+  const { saveInternalProfilePatch } = await import('../lib/internal-profile/store.js');
+  const dir = mkdtempSync(join(tmpdir(), 'asoldi-owner-name-'));
+  try {
+    const cl = { id: 'syn-owner', businessName: 'Eksempel AS', meetings: [] };
+    saveInternalProfilePatch(cl.id, { path: 'internal.ownerName', value: 'Torleif Fiktivsen' }, { by: 'anna', dataDir: dir });
+    const deps = { dataDir: dir, staff: [], readArchivedTranscripts: () => [], readStoredMeeting: () => null, offer: () => ({ offer: null, offerHash: '' }), sites: () => [], profiles: () => [], gate: () => null, mediaManifest: () => [], agreedKeywords: () => null, cmsSetup: () => null, featureKeys: [], noFeatureAvailability: true };
+    const gathered = await gatherBriefSources(cl, { deps, log: { warn() {}, info() {}, log() {} } });
+    assert.deepEqual(gathered.knownNames, [{ name: 'Torleif Fiktivsen', role: 'client' }]);
+    const brief = assembleBrief({ client: cl, sources: gathered, extraction: { items: [{ ...followUp('Torleif sender logo'), quote: 'Torleif sa han sender logo', speaker: 'Torleif' }] }, reviews: {}, now: new Date('2026-12-04T03:00:00Z') });
+    assert.equal(JSON.stringify(brief).includes('Torleif'), false);
+    assert.equal(brief.followUps[0].text, 'kunden sender logo');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('ordinary words, the brand name, emails and links stay as written', () => {
+  let brief = namesBrief({ cl: { contactPerson: 'Per Fiktiv' }, items: [ask('Vis pris per time og per måned'), ask('Åpent hver dag')] });
+  assert.deepEqual(brief.directives.map((row) => row.ask), ['Vis pris per time og per måned', 'Åpent hver dag']);
+  brief = namesBrief({ cl: { contactPerson: 'Dag Strand' }, items: [ask('Åpent hver dag, bilde av strand'), ask('Hans bilder øverst, åpent mandag')] });
+  assert.deepEqual(brief.directives.map((row) => row.ask), ['Åpent hver dag, bilde av strand', 'Hans bilder øverst, åpent mandag']);
+  brief = namesBrief({
+    cl: { contactPerson: 'Ola Hansen' },
+    bank: { generalInfo: { companyName: 'Hansen Rør AS' } },
+    items: [ask('Skriv Hansen Rør i logoen'), ask('Bytt e-post til ola@hansenror.example og lenke til facebook.com/ola.hansen'), ask('Ola Hansen vil ha blått')],
+  });
+  assert.deepEqual(brief.directives.map((row) => row.ask), ['Skriv Hansen Rør i logoen', 'Bytt e-post til ola@hansenror.example og lenke til facebook.com/ola.hansen', 'kunden vil ha blått']);
+  assert.deepEqual(brief.profile.website.edits.map((row) => row.ask).slice(0, 2), ['Skriv Hansen Rør i logoen', 'Bytt e-post til ola@hansenror.example og lenke til facebook.com/ola.hansen']);
+  brief = namesBrief({ cl: { contactPerson: 'Kari Fiktiv' }, items: [followUp('Send til kari.fiktiv@firma.example og Kari.Fiktiv@firma.example, bilde Kari-portrett.jpg')] });
+  assert.equal(brief.followUps[0].text, 'Send til kari.fiktiv@firma.example og Kari.Fiktiv@firma.example, bilde Kari-portrett.jpg');
+  brief = namesBrief({ cl: { contactPerson: 'Kari Fiktiv' }, items: [fact('identity.brandName', 'Kari Fiktiv Frisør', 'workshop'), fact('contact.email', 'kari@fiktiv.example', 'workshop')] });
+  assert.equal(brief.facts.identity.brandName, 'Kari Fiktiv Frisør');
+  assert.equal(brief.facts.contact.email, 'kari@fiktiv.example');
+});
+
+test('a page named after a person never gets a route made from the role word', () => {
+  const brief = namesBrief({
+    cl: { contactPerson: 'Torleif Fiktivsen' },
+    items: [
+      ask('Om Torleif Fiktivsen', { kind: 'add', scope: 'page', area: 'page:om' }),
+      ask('Torleif', { kind: 'add', scope: 'page', area: 'page:x', route: '/om-meg' }),
+      ask('Om Torleif', { kind: 'keep', scope: 'page', area: 'page:Om Torleif' }),
+    ],
+  });
+  const pages = brief.profile.website.pages;
+  assert.deepEqual(pages.new.map((row) => row.title), ['Om kunden', 'kunden']);
+  assert.equal(pages.new[0].route, '/om');
+  assert.equal(pages.new[1].route, '/om-meg', 'a given route stays');
+  assert.deepEqual(pages.important, ['/om']);
+  assert.equal(JSON.stringify(pages).includes('/om-kunden'), false);
+  assert.equal(JSON.stringify(brief).includes('Torleif'), false);
+});
+
+test('with an unreadable internal store every phone-like run in meeting text is replaced, Kundedata stays', () => {
+  const brief = namesBrief({
+    extra: { phoneBlockKeys: ['*'] },
+    bank: { generalInfo: { companyPhone: '+47 22 00 00 01' }, websiteCreatorQuestions: { businessStory: 'Ring 22 00 00 01' } },
+    items: [followUp('Ring 41 00 00 00 eller 22 00 00 02 i 2026'), followUp('Lansering 01.12.2026 eller 2026-12-04, åpent 08.00-16.00'), fact('contact.phone', '41 00 00 00', 'workshop'), fact('identity.orgNumber', '000000000', 'workshop')],
+  });
+  assert.equal(brief.followUps[0].text, 'Ring [nummer] eller [nummer] i 2026');
+  assert.equal(brief.followUps[1].text, 'Lansering 01.12.2026 eller 2026-12-04, åpent 08.00-16.00');
+  assert.equal(brief.facts.contact.phone, '+47 22 00 00 01');
+  assert.equal(brief.facts.positioning.story, 'Ring 22 00 00 01');
+  assert.equal(brief.facts.identity.orgNumber, '000000000');
+});

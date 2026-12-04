@@ -137,3 +137,72 @@ test('the sales client JSON serializer does not add an internal profile key', ()
   assert.match(slice, /\.\.\.client/);
   assert.equal(slice.includes('internalProfile'), false);
 });
+
+test('the strict internal store reader throws on a file it cannot read or parse; a missing file is empty', async () => {
+  const { chmodSync, mkdirSync, writeFileSync } = await import('node:fs');
+  const { readInternalProfileStoreStrict } = await import('../lib/internal-profile/store.js');
+  const dir = mkdtempSync(join(tmpdir(), 'asoldi-internal-strict-'));
+  try {
+    assert.deepEqual(readInternalProfileStoreStrict('syn-missing', { dataDir: dir }).fields, {});
+    mkdirSync(join(dir, 'internal-profiles'));
+    writeFileSync(join(dir, 'internal-profiles', 'syn-corrupt.json'), '{"fields": {"internal.callNumber": {"value": "+47 000 00 1');
+    assert.throws(() => readInternalProfileStoreStrict('syn-corrupt', { dataDir: dir }), (error) => error.code === 'internal-profile-unreadable');
+    writeFileSync(join(dir, 'internal-profiles', 'syn-list.json'), '[1,2]');
+    assert.throws(() => readInternalProfileStoreStrict('syn-list', { dataDir: dir }), (error) => error.code === 'internal-profile-unreadable');
+    if (process.getuid?.() !== 0) {
+      writeFileSync(join(dir, 'internal-profiles', 'syn-locked.json'), JSON.stringify({ fields: {} }));
+      chmodSync(join(dir, 'internal-profiles', 'syn-locked.json'), 0o000);
+      assert.throws(() => readInternalProfileStoreStrict('syn-locked', { dataDir: dir }), (error) => error.code === 'internal-profile-unreadable');
+      chmodSync(join(dir, 'internal-profiles', 'syn-locked.json'), 0o600);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+async function briefWithInternalFile(name, content, { lock = false } = {}) {
+  const { chmodSync, mkdirSync, writeFileSync } = await import('node:fs');
+  const { gatherBriefSources } = await import('../lib/delivery-brief/sources.js');
+  const { assembleBrief } = await import('../lib/delivery-brief/assemble.js');
+  const dir = mkdtempSync(join(tmpdir(), `asoldi-internal-${name}-`));
+  const file = join(dir, 'internal-profiles', `syn-${name}.json`);
+  try {
+    mkdirSync(join(dir, 'internal-profiles'));
+    writeFileSync(file, content);
+    if (lock) chmodSync(file, 0o000);
+    const client = { id: `syn-${name}`, businessName: 'Eksempel AS', meetings: [] };
+    const bank = { generalInfo: { companyPhone: '+47 22 00 00 01' } };
+    const deps = { dataDir: dir, staff: [], readArchivedTranscripts: () => [], readStoredMeeting: () => null, offer: () => ({ offer: null, offerHash: '' }), sites: () => [], profiles: () => [{ businessId: 'biz-ip', clientDataBank: bank }], gate: () => null, mediaManifest: () => [], agreedKeywords: () => null, cmsSetup: () => null, featureKeys: [], noFeatureAvailability: true };
+    const sources = await gatherBriefSources({ ...client, portalBusinessId: 'biz-ip' }, { deps, log: { warn() {}, info() {}, log() {} } });
+    const base = { meetingId: 'm-ws', purpose: 'workshop', startedAt: '2026-11-20T09:00:00Z', status: 'active', confidence: 0.9, speaker: 'Kunde', type: 'fact', path: 'contact.phone' };
+    const items = [
+      { ...base, id: 'f-0000000000c1', value: '+47 000 00 999', quote: 'nummeret er 000 00 999' },
+      { ...base, id: 'f-0000000000c2', value: '41 00 00 00', quote: 'eller 41 00 00 00', purpose: 'iteration', meetingId: 'm-it' },
+      { ...base, id: 'f-0000000000c3', type: 'followUp', path: undefined, text: 'Ring 000 00 999', quote: 'Ring 000 00 999' },
+    ];
+    const brief = assembleBrief({ client, sources, extraction: { items }, reviews: {}, now: new Date('2026-12-04T03:00:00Z') });
+    return { sources, brief };
+  } finally {
+    if (lock) chmodSync(file, 0o600);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('an internal store that cannot be parsed keeps every meeting phone out of the brief, the Kundedata phone stays', async () => {
+  const { sources, brief } = await briefWithInternalFile('corrupt', '{"fields": {"internal.callNumber": {"value": "+47 000 00 9');
+  assert.ok(sources.phoneBlockKeys.includes('*'));
+  const digits = JSON.stringify(brief).replace(/\D/g, '');
+  assert.equal(digits.includes('00000999'), false);
+  assert.equal(digits.includes('41000000'), false);
+  assert.equal(brief.facts.contact.phone, '+47 22 00 00 01');
+  assert.equal(brief.followUps[0].text, 'Ring [nummer]');
+});
+
+test('an internal store that cannot be read (no permission) keeps every meeting phone out of the brief', { skip: process.getuid?.() === 0 ? 'root can read any file' : false }, async () => {
+  const { sources, brief } = await briefWithInternalFile('locked', JSON.stringify({ fields: { 'internal.callNumber': { value: '+4700000999' } } }), { lock: true });
+  assert.ok(sources.phoneBlockKeys.includes('*'));
+  const digits = JSON.stringify(brief).replace(/\D/g, '');
+  assert.equal(digits.includes('00000999'), false);
+  assert.equal(digits.includes('41000000'), false);
+  assert.equal(brief.facts.contact.phone, '+47 22 00 00 01');
+});
