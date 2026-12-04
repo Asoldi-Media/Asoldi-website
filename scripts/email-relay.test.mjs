@@ -987,3 +987,121 @@ test('round 10: owner-notify checks its links in the pool: the attr() payload ne
   const fine = await owner.sendOwnerNotice(site, notice('<p>Hei</p><a href="https://fjordbutikk.example.com/">Butikken</a>'), { ...opts, now: NOW, checkLimiter: relay.createCheckTimeLimiter() });
   assert.equal(fine.status, 200, JSON.stringify(fine.body));
 });
+
+/* ---------------------------------------------------------------- round 11 */
+
+test('round 11: without worker threads the pool checks transactional mail inline (logged once), answers marketing busy, and tries workers again after a minute', async () => {
+  const { writeFileSync } = await import('node:fs');
+  const { pathToFileURL } = await import('node:url');
+  const { runCheckJob } = await import('../lib/email-check-worker.js');
+  const dir = mkdtempSync(join(tmpdir(), 'check-pool-'));
+  const file = join(dir, 'worker.mjs');
+  writeFileSync(file, "throw new Error('broken worker');\n");
+  let clock = 1_000_000;
+  const logs = [];
+  const pool = createCheckPool({
+    size: 1,
+    queue: 4,
+    workerUrl: pathToFileURL(file),
+    fallback: (job) => runCheckJob(job),
+    now: () => clock,
+    log: { log: (line) => logs.push(['log', line]), error: (line) => logs.push(['error', line]) },
+  });
+  const job = (kind) => ({ op: 'relay', kind, site: { domain: 'fjordbutikk.example.com' }, emailSite: { regulatedClaims: true }, settings: null, subject: 'Hei', html: '<html><body><p>Velkommen</p><a href="{{unsubscribeUrl}}">Meld deg av</a></body></html>', text: '', budgetMs: 5000 });
+  try {
+    const first = await pool.run(job('welcome'), { inlineOk: true });
+    assert.equal(first.status, 'done');
+    assert.equal(first.inline, true);
+    assert.equal(first.result.linkShown, true);
+    assert.equal(pool.stats().inlineMode, true);
+    assert.deepEqual(logs.map(([level]) => level), ['error']);
+    assert.match(logs[0][1], /main thread/);
+    // Marketing mail is not checked in this thread: busy until the workers are tried again.
+    const busy = await pool.run(job('campaign'));
+    assert.equal(busy.status, 'busy');
+    assert.equal(busy.retryAfter, 60);
+    const again = await pool.run(job('double-opt-in'), { inlineOk: true });
+    assert.equal(again.inline, true);
+    assert.equal(logs.length, 1, 'logged once per period');
+    // The worker file works again; a minute later the pool starts a worker and logs it.
+    const real = new URL('../lib/email-check-worker.js', import.meta.url).href;
+    writeFileSync(file, `import ${JSON.stringify(real)};\n`);
+    clock += 59_000;
+    assert.equal((await pool.run(job('campaign'))).status, 'busy');
+    clock += 2_000;
+    const startedBefore = pool.stats().started;
+    const back = await pool.run(job('campaign'), { deadlineMs: 30_000 });
+    assert.equal(back.status, 'done', JSON.stringify(back));
+    assert.equal(back.inline, undefined);
+    assert.equal(back.result.linkShown, true);
+    assert.equal(pool.stats().started, startedBefore + 1);
+    assert.equal(pool.stats().inlineMode, false);
+    assert.deepEqual(logs.map(([level]) => level), ['error', 'log']);
+  } finally {
+    await pool.close();
+  }
+});
+
+test('round 11: one site cannot fill the queue: past its own cap of waiting jobs it gets busy while another site is still queued', async () => {
+  const pool = createCheckPool({ size: 1, queue: 10, perKeyQueue: 2, deadlineMs: 30_000 });
+  const job = { op: 'links', site: { domain: 'fjordbutikk.example.com' }, emailSite: null, settings: null, html: '<p>Hei</p>', kind: 'form' };
+  try {
+    const a = [pool.run(job, { key: 'a' }), pool.run(job, { key: 'a' })];
+    assert.deepEqual(await pool.run(job, { key: 'a' }), { status: 'busy', retryAfter: 1 });
+    const b = pool.run(job, { key: 'b' });
+    const outs = await Promise.all([...a, b]);
+    assert.deepEqual(outs.map((out) => out.status), ['done', 'done', 'done']);
+    assert.deepEqual([relay.CHECK_POOL_QUEUE, relay.CHECK_POOL_PER_SITE], [256, 128]);
+  } finally {
+    await pool.close();
+  }
+});
+
+test('round 11: waiting jobs are taken fairly between sites', async () => {
+  const pool = createCheckPool({ size: 1, queue: 20, deadlineMs: 30_000 });
+  const order = [];
+  const job = { op: 'links', site: { domain: 'fjordbutikk.example.com' }, emailSite: null, settings: null, html: '<p>Hei</p>', kind: 'form' };
+  try {
+    const runs = [];
+    for (let k = 0; k < 6; k += 1) runs.push(pool.run(job, { key: 'a' }).then(() => order.push('a')));
+    runs.push(pool.run(job, { key: 'b' }).then(() => order.push('b')));
+    await Promise.all(runs);
+    assert.ok(order.indexOf('b') <= 2, order.join(''));
+  } finally {
+    await pool.close();
+  }
+});
+
+test('round 11: the hub loaded with require() (as the production host loads it) runs a check job in a worker thread', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { fileURLToPath } = await import('node:url');
+  const relayPath = fileURLToPath(new URL('../lib/email-relay.js', import.meta.url));
+  const code = [
+    "'use strict';",
+    `const relay = require(${JSON.stringify(relayPath)});`,
+    "relay.runMailCheck('site_cjs', { op: 'relay', kind: 'welcome', site: { domain: 'shop.example.com' }, emailSite: {}, settings: null, subject: 'Hei', html: '<html><body><p>Hei</p></body></html>', text: '' }, { checkLimiter: relay.createCheckTimeLimiter() })",
+    "  .then((out) => { process.stdout.write(`RESULT ${JSON.stringify({ answer: out.answer, stats: relay.checkPoolStats() })}\\n`); });",
+  ].join('\n');
+  const out = execFileSync(process.execPath, ['-e', code], { env: { PATH: process.env.PATH, APP_DATA_DIR: mkdtempSync(join(tmpdir(), 'cjs-hub-')) }, encoding: 'utf8', timeout: 60_000 });
+  assert.match(out, /\[email-check-pool\] mail checks run in worker threads/);
+  const { answer, stats } = JSON.parse(out.split('\n').find((line) => line.startsWith('RESULT ')).slice(7));
+  assert.equal(answer.linkShown, false);
+  assert.ok(answer.bodyEnd > 0);
+  assert.equal(stats.done, 1);
+  assert.equal(stats.inline, 0);
+  assert.ok(stats.started >= 1);
+});
+
+test('round 11: an unsubscribe link in the colour behind it gets the footer', async () => {
+  const settings = settingsFor();
+  const brevo = brevoStub();
+  const html = '<html><body><table><tr><td bgcolor="#123456"><p>Kaffe</p><a href="{{unsubscribeUrl}}" style="color:#123456">Meld deg av</a></td></tr></table></body></html>';
+  const sent = await relay.relaySend(SITES.shop, body({ kind: 'welcome', html, text: 'Hei {{unsubscribeUrl}}' }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo, log, quota: quotaFor(null, settings), checkLimiter: relay.createCheckTimeLimiter() } });
+  assert.equal(sent.status, 200, JSON.stringify(sent.body));
+  assert.equal(brevo.calls[0].htmlContent.includes(FOOTER_START), true);
+  assert.equal(relay.unsubscribeLinkVisible(html.replace('style="color:#123456"', 'style="color:#ffcc00"')), true);
+  // An inline colour wins over a rule, an !important rule over an inline colour.
+  assert.equal(relay.unsubscribeLinkVisible('<style>a{color:#ffffff}</style><p>Hei <a href="{{unsubscribeUrl}}" style="color:#666">Meld deg av</a></p>'), true);
+  assert.equal(relay.unsubscribeLinkVisible('<style>a{color:#fefefe!important}</style><p>Hei <a href="{{unsubscribeUrl}}" style="color:#666">Meld deg av</a></p>'), false);
+  assert.equal(relay.unsubscribeLinkVisible('<style>td{background:#123456}</style><table><tr><td bgcolor="#ffffff"><a href="{{unsubscribeUrl}}" style="color:#123456">Meld deg av</a></td></tr></table>'), false, 'a rule beats bgcolor');
+});

@@ -1598,3 +1598,24 @@ test('round 10: VML WordArt text (v:textpath string) is refused for marketing ki
   assert.equal(r8(html, {}, { kind: 'welcome' }).ok, true);
   assert.equal(r8('<!--[if mso]><v:textpath string="2024"/><![endif]--><p>Hei</p>').ok, true, 'digits only');
 });
+
+test('round 11: text in (nearly) the colour behind it is a filler that can be dropped, for any colour', () => {
+  const T = (inner, attrs) => `<!doctype html><html><head></head><body><table role="presentation" width="100%"><tr><td ${attrs}>${inner}</td></tr></table></body></html>`;
+  for (const [label, html] of [
+    ['V2', T('<span style="color:#ffcc00">Prøv mela</span>x<span style="color:#ffcc00">tonin i kveld.</span>', 'bgcolor="#123456" style="background:#123456;color:#123456"')],
+    ['V13', T('<font color="#123456"><font color="#ffcc00">Prøv mela</font>x<font color="#ffcc00">tonin i kveld.</font></font>', 'bgcolor="#123456"')],
+    ['V18', T('<span style="color:#333">Prøv mela</span>x<span style="color:#333">tonin i kveld.</span>', 'bgcolor="#e8e8e8" style="background:#e8e8e8;color:#e8e8e8"')],
+    ['body bgcolor and text', '<html><body bgcolor="#123456" text="#123456"><font color="#ffcc00">Prøv mela</font>x<font color="#ffcc00">tonin i kveld.</font></body></html>'],
+    ['named colours', T('<span style="color:gold">Prøv mela</span>x<span style="color:gold">tonin i kveld.</span>', 'style="background-color:navy;color:navy"')],
+    ['style-block rules', '<html><head><style>.d{background:#123456}.y{color:#ffcc00}.h{color:#12345a}</style></head><body><table><tr><td class="d"><span class="y">Prøv mela<span class="h">x</span>tonin i kveld.</span></td></tr></table></body></html>'],
+    ['link on its own background', '<p>Prøv mela<a href="https://shop.example.com/" style="background:#cc0000;color:#cc0000">x</a>tonin i kveld.</p>'],
+    ['rgb() and hsl()', T('<span style="color:#ffcc00">Prøv mela</span><span style="color:hsl(0, 0%, 91%)">x</span><span style="color:#ffcc00">tonin i kveld.</span>', 'style="background:rgb(232, 232, 232) url(https://shop.example.com/bg.png)"')],
+  ]) assert.deepEqual(r8(html).terms.map((t) => t.term), ['melatonin'], label);
+  // Ordinary coloured layouts stay accepted.
+  for (const html of [
+    T('<p style="color:#ffffff">Ukens tilbud: 20 % på all kaffe. <a href="https://shop.example.com/" style="color:#ffcc00">Se tilbudet</a></p>', 'bgcolor="#123456" style="background:#123456;color:#ffffff"'),
+    T('<p>Nye varer i nettbutikken denne uka, <span style="color:#999999">levert av Fjordbutikken</span>.</p>', 'bgcolor="#e8e8e8" style="background:#e8e8e8;color:#333333"'),
+    '<html><body bgcolor="#111111" text="#eeeeee" link="#ffcc00"><p>Høstens nyheter er her. <a href="https://shop.example.com/">Handle nå</a></p></body></html>',
+    '<table><tr><td style="background:#2e7d32;border-radius:3px"><a href="https://shop.example.com/" style="background:#2e7d32;color:#ffffff;padding:10px 25px">Til butikken</a></td></tr></table>',
+  ]) assert.equal(r8(html).ok, true, html);
+});

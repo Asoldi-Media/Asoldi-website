@@ -343,6 +343,10 @@ test('the admin card shows campaign sends today per site, and yesterday rolls of
   }
   const today = await statusAt(DAY0);
   assert.equal(today.quota.bySite[SITE.id].p3, 1);
+  // The mail-check pool is shown too (the send above ran in it).
+  assert.equal(today.checkPool.inlineMode, false);
+  assert.ok(today.checkPool.done >= 1, JSON.stringify(today.checkPool));
+  assert.deepEqual([today.checkPool.size, today.checkPool.queue, today.checkPool.perKeyQueue], [2, 256, 128]);
   const tomorrow = await statusAt(Date.parse('2026-11-03T23:30:00Z'));
   assert.equal(tomorrow.quota.bySite[SITE.id]?.p3 || 0, 0);
   assert.equal(today.quota.bySite[SITE.id].campaigns, 1);
