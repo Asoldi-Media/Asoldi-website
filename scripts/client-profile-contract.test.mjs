@@ -571,10 +571,10 @@ test('names stored surname first, without a space after the comma or in reverse 
   assert.equal(brief.directives[0].ask, 'kunden ringer');
 });
 
-test('every Unicode space and dash joins a call number; a number split by commas after a copy goes too', () => {
+test('every Unicode space and dash joins a call number; a copy split by commas goes too', () => {
   const variants = ['000 00 123', '000 00 123', '000—00—123', '000 00\n123', '000 00 123', '000 00 123'];
   const brief = namesBrief({ cl: { contactPhone: '+47 000 00 123' }, items: [...variants.map((row) => ask(`Ring ${row} i dag`)), ask('Tlf 000 00 123, 000, 00, 123')] });
-  assert.deepEqual(brief.directives.map((row) => row.ask), [...variants.map(() => 'Ring [nummer] i dag'), 'Tlf [nummer]']);
+  assert.deepEqual(brief.directives.map((row) => row.ask), [...variants.map(() => 'Ring [nummer] i dag'), 'Tlf [nummer], [nummer]']);
 });
 
 const SEPARATED = {
@@ -781,7 +781,7 @@ test('a newline ends a phone run: list lines and opening hours stay, only the nu
   const redactor = buildRedactor(opts);
   const stop = createBackstop(opts);
   const both = (text) => stop.clean(redactor.text(text));
-  assert.equal(both('1. 490\n2. 990\n3. 400 00 123'), '1. 490\n2. 990\n[nummer]');
+  assert.equal(both('1. 490\n2. 990\n3. 400 00 123'), '1. 490\n2. 990\n3. [nummer]');
   assert.equal(both('Åpent 10-16\n22 00 00 00'), 'Åpent 10-16\n[nummer]');
   assert.equal(both('Priser:\n- 490\n- 990\nRing 400 00 123'), 'Priser:\n- 490\n- 990\nRing [nummer]');
   assert.equal(stop.clean('1. 490\n2. 990\n3. 400 00 123'), '1. 490\n2. 990\n3. [nummer]');
@@ -817,4 +817,26 @@ test('a string the backstop changes nothing in keeps its exact form and is not c
   const brief = { facts: { media: { manifest: [{ id: 'a', fileName: nfd }] } }, seo: { agreedKeywords: [{ keyword: 'frisør i ås', status: 'approved' }] }, stats: {} };
   assert.equal(backstopBrief(brief, { names: [{ name: 'Kari Fiktivsen', role: 'client' }], phoneBlockKeys: ['40000123'] }), 0);
   assert.equal(brief.facts.media.manifest[0].fileName, nfd);
+});
+
+test('the per-field pass replaces only the blocked key and the separators inside it; other digit groups stay', () => {
+  const redactor = buildRedactor({ names: [], brandValues: [], phoneBlockKeys: ['40000123', '00000123'] });
+  const cases = [
+    ['kl. 10.00 - 16.00 / 400 00 123', 'kl. 10.00 - 16.00 / [nummer]'],
+    ['Man-fre 09-17 (400 00 123)', 'Man-fre 09-17 ([nummer])'],
+    ['Tlf 000 00 123, 000, 00, 123', 'Tlf [nummer], [nummer]'],
+    ['000 00 123 eller 22 00 00 00', '[nummer] eller 22 00 00 00'],
+    ['1. 490\n2. 990\n3. 400 00 123', '1. 490\n2. 990\n3. [nummer]'],
+    ['Åpent 10–16 400 00 123', 'Åpent 10–16 [nummer]'],
+    ['22 33 44 55, 000 00 123', '22 33 44 55, [nummer]'],
+    // The country code and digits glued to the key belong to the number.
+    ['Ring +47 000 00 123', 'Ring [nummer]'],
+    ['Ring 0047 400 00 123', 'Ring [nummer]'],
+    ['Ring 4700000123', 'Ring [nummer]'],
+    ['+47 (000) -00. 123', '[nummer]'],
+    ['Kr 400 001 230', 'Kr [nummer]'],
+  ];
+  for (const [text, expected] of cases) assert.equal(redactor.text(text), expected, text);
+  const brief = r8Brief({ cl: { contactPhone: '400 00 123' }, items: [ask('Åpent kl. 10.00 - 16.00 / 400 00 123'), ask('Man-fre 09-17 (400 00 123)')] });
+  assert.deepEqual(brief.directives.map((row) => row.ask), ['Åpent kl. 10.00 - 16.00 / [nummer]', 'Man-fre 09-17 ([nummer])']);
 });
