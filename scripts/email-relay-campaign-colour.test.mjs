@@ -183,9 +183,10 @@ test('a background the model cannot parse hides a filler; a text colour it canno
     assert.equal(sent.result.status, 422, `${value}: ${JSON.stringify(sent.result.body)}`);
     assert.equal(termHit(sent.result.body, 'melatonin'), true, value);
   }
-  // A parsable colour next to var() is that colour, not an unknown background.
+  // A colour next to var() does not make the background known (the browser may never paint it), but
+  // text on it without a claim split by a filler is still delivered.
   const withToken = page(cell('style="background:var(--x), #00aa00;color:#222222"', '<p>Ukens tilbud er klart.</p>'));
-  assert.equal(sameColourElement(withToken, 'Ukens tilbud'), '');
+  assert.equal(relay.backgroundColour('var(--x), #00aa00'), -1);
   const tokenSent = await send(mail({ html: withToken }));
   assert.equal(tokenSent.result.status, 200, JSON.stringify(tokenSent.result.body));
 
@@ -308,4 +309,123 @@ test('many translucent rules over nested cells are resolved once per distinct ba
   const ms = performance.now() - started;
   assert.equal(typeof seen, 'boolean');
   assert.ok(ms < 800, `${ms.toFixed(0)} ms`);
+});
+
+test('an unknown function inside rgb(), hsl() or a gradient makes the whole background any colour', async () => {
+  const black = ' bgcolor="#000000" style="background:#000000"';
+  const attacks = [
+    ['rgba with var() alpha', pageWith(cell('style="background:rgba(255,255,255,var(--a));color:#000000"'), '', black)],
+    ['rgba with var() alpha and :root --a:0', pageWith(cell('style="background:rgba(255,255,255,var(--a));color:#000000"'), '<style>:root{--a:0}</style>', black)],
+    ['rgb with calc() alpha', pageWith(cell('style="background:rgb(255 255 255 / calc(0));color:#000000"'), '', black)],
+    ['rgba with min() alpha', pageWith(cell('style="background:rgba(255,255,255,min(1,0));color:#000000"'), '', black)],
+    ['hsl with var() alpha', pageWith(cell('style="background:hsl(0 0% 100% / var(--a));color:#000000"'), '', black)],
+    ['gradient with a var() stop', pageWith(cell('style="background:linear-gradient(var(--c,#808080) 0 99%,#ffffff 99%);color:#808080"'))],
+    ['gradient with var() first', pageWith(cell('style="background:linear-gradient(var(--c,#808080),#ffffff);color:#808080"'))],
+    ['var() before a colour', pageWith(`<table bgcolor="#808080" style="background:#808080"><tr><td style="background:var(--nope) #ffffff;color:#808080">${HALVES}</td></tr></table>`)],
+    ['var() after a colour', pageWith(`<table bgcolor="#808080" style="background:#808080"><tr><td style="background:#ffffff var(--nope);color:#808080">${HALVES}</td></tr></table>`)],
+    ['unknown function before a colour', pageWith(`<table bgcolor="#808080" style="background:#808080"><tr><td style="background:foo(1) #ffffff;color:#808080">${HALVES}</td></tr></table>`)],
+    ['unknown word after a colour', pageWith(`<table bgcolor="#808080" style="background:#808080"><tr><td style="background:#ffffff bogus;color:#808080">${HALVES}</td></tr></table>`)],
+  ];
+  for (const [label, html] of attacks) {
+    const sent = await send(mail({ html }));
+    assert.equal(sent.result.status, 422, `${label}: ${JSON.stringify(sent.result.body)}`);
+    assert.equal(termHit(sent.result.body, 'melatonin'), true, label);
+    assert.equal(sent.brevo.calls.length, 0, label);
+  }
+  for (const value of ['rgba(255,255,255,var(--a))', 'rgb(255 255 255 / calc(0))', 'rgba(255,255,255,min(1,0))', 'hsl(0 0% 100% / var(--a))',
+    'linear-gradient(var(--c,#808080) 0 99%,#ffffff 99%)', 'var(--nope) #ffffff', '#ffffff var(--nope)', 'foo(1) #ffffff', '#ffffff bogus', 'rgb (255,255,255)']) {
+    assert.equal(relay.backgroundColour(value), -1, value);
+  }
+});
+
+test('a hue with a trailing dot is not a colour: the earlier text colour and an unread background count', async () => {
+  const navy = (attrs) => page(`<table bgcolor="#123456" style="background:#123456"><tr><td style="color:#ffcc00"><div ${attrs}>${HALVES}</div></td></tr></table>`);
+  const attacks = [
+    ['text', navy('style="color:#123456;color:hsl(45. 100% 50%)"')],
+    ['background', navy('style="background:hsl(45. 100% 50%);color:#123456"')],
+  ];
+  for (const [label, html] of attacks) {
+    const sent = await send(mail({ html }));
+    assert.equal(sent.result.status, 422, `${label}: ${JSON.stringify(sent.result.body)}`);
+    assert.equal(sent.brevo.calls.length, 0, label);
+  }
+  assert.equal(relay.backgroundColour('hsl(45. 100% 50%)'), -1);
+  assert.equal(relay.backgroundColour('hsl(45 100% 50%)'), 0xffbf00);
+  assert.equal(relay.styleColours('color:#123456;color:hsl(45. 100% 50%)').fg, 0x123456);
+});
+
+test('a sign or an exponent in rgb() channels and hsl() percentages is read; a trailing dot is not', async () => {
+  const navy = (attrs) => page(`<table bgcolor="#123456" style="background:#123456"><tr><td style="color:#ffcc00"><div ${attrs}>${HALVES}</div></td></tr></table>`);
+  for (const colour of ['rgb(+18 +52 +86)', 'rgb(1.8e1 5.2e1 8.6e1)', 'hsl(210 +65% +20%)']) {
+    const sent = await send(mail({ html: navy(`style="color:${colour}"`) }));
+    assert.equal(sent.result.status, 422, `${colour}: ${JSON.stringify(sent.result.body)}`);
+    assert.equal(sent.brevo.calls.length, 0, colour);
+  }
+  assert.equal(relay.backgroundColour('rgb(+18 +52 +86)'), 0x123456);
+  assert.equal(relay.backgroundColour('rgb(1.8e1 5.2e1 8.6e1)'), 0x123456);
+  assert.equal(relay.backgroundColour('rgb(18. 52 86)'), -1);
+  assert.equal(relay.styleColours('color:#222222;color:rgb(18. 52 86)').fg, 0x222222);
+  assert.equal(relay.styleColours('color:#222222;color:rgba(18,52,86,x)').fg, 0x222222, 'an alpha the browser cannot read drops the colour');
+});
+
+test('a vendor-prefixed gradient is read like the plain one', () => {
+  assert.equal(relay.backgroundColour('-webkit-linear-gradient(#ffffff,#eeeeee)'), 0xffffff);
+  assert.equal(relay.backgroundColour('-moz-radial-gradient(#808080,#eeeeee)'), 0x808080);
+  assert.equal(relay.backgroundColour('-webkit-repeating-linear-gradient(top,#123456,#eeeeee)'), 0x123456);
+});
+
+test('a page background the model cannot read gets the relay footer and is delivered, for campaign and welcome mail', async () => {
+  const body = (bodyStyle, button = '#e4007c') => `<html><head></head><body style="${bodyStyle}"><table role="presentation" width="100%" style="max-width:600px;margin:0 auto"><tr><td style="padding:24px;color:#222222;font-family:Arial,sans-serif"><h1 style="color:#222222">Ukens nyheter</h1><p>Hei! Denne uken har vi <b>20 % rabatt</b> på kaffebønner.</p><p><a href="https://farge.example.com/kasse" style="display:inline-block;padding:12px 24px;background:${button};color:#ffffff;text-decoration:none">Se tilbud</a></p><p style="color:#666666;font-size:12px"><a href="https://farge.example.com/kasse">Til butikken</a> · <a href="{{unsubscribeUrl}}" style="color:#666666">Meld deg av</a></p></td></tr></table></body></html>`;
+  const shapes = [
+    ['progressive enhancement', body('background:#f4f4f4;background:var(--page,#f4f4f4)'), true],
+    ['var() with a fallback', body('background:var(--page,#f4f4f4)'), true],
+    ['color-mix()', body('background:color-mix(in srgb,#e4007c 5%,white)'), true],
+    ['image with a calc() position', body('background:url(https://farge.example.com/bg.png) calc(50% - 10px) 0 no-repeat'), true],
+    ['Tailwind opacity variable', body('--tw-bg-opacity:1;background-color:rgb(243 244 246 / var(--tw-bg-opacity))'), true],
+    ['button background from var()', body('background:#ffffff', 'var(--brand,#e4007c)'), false],
+  ];
+  for (const kind of ['campaign', 'welcome']) {
+    for (const [label, html, footer] of shapes) {
+      const sent = await send(mail({ kind, html }));
+      assert.equal(sent.result.status, 200, `${kind} ${label}: ${JSON.stringify(sent.result.body)}`);
+      assert.equal(sent.brevo.calls.length, 1, `${kind} ${label}`);
+      const out = sent.brevo.calls[0].htmlContent || sent.brevo.calls[0].html || '';
+      assert.equal(/margin-top:24px;padding-top:12px[^"]*background:#ffffff/.test(out), footer, `${kind} ${label}: relay footer`);
+    }
+  }
+  // The footer itself is seen on such a page, its own link included.
+  const probe = relay.withFooterHtml(body('background:var(--page,#f4f4f4)'), relay.footerProbeHtml({ kind: 'campaign', sender: SENDER }));
+  assert.equal(relay.unsubscribeLinkVisible(probe.replace('<a href="{{unsubscribeUrl}}" style="color:#666666">Meld deg av</a>', '')), true);
+});
+
+test('the colour memo lives with one scan and stays bounded across many mails', () => {
+  const before = relay.colourMemoStats();
+  const hex = (n) => `#${(n & 0xffffff).toString(16).padStart(6, '0')}`;
+  let previous = null;
+  let most = 0;
+  for (let k = 0; k < 300; k += 1) {
+    let html = '<html><body>';
+    for (let e = 0; e < 40; e += 1) html += `<div style="background:${hex(k * 7919 + e * 104729)};color:rgba(${e},${k % 256},9,0.5)"><p>Hei ${e}</p><span style="color:${hex(k * 31 + e)}">kaffe</span></div>`;
+    html += '<p><a href="{{unsubscribeUrl}}">Meld deg av</a></p></body></html>';
+    const scanned = relay.scanMarkup(html);
+    relay.claimStreams(scanned);
+    relay.unsubscribeLinkVisible(html, { scanned });
+    const memo = scanned.model.colourMemo;
+    // Each scan has its own memo (the readings of that scan share it), so nothing carries over.
+    assert.notEqual(memo, previous);
+    previous = memo;
+    most = Math.max(most, memo.pairs, memo.ids.size);
+  }
+  // A mail of 40 coloured blocks files a couple of hundred answers, however many mails came before.
+  assert.ok(most <= 250, `${most}`);
+  const after = relay.colourMemoStats();
+  assert.equal(after.made - before.made, 300);
+  // A mail where every element is a new pair stops at the cap.
+  let wide = '<html><body>';
+  for (let e = 0; e < 6000; e += 1) wide += `<b style="color:${hex(e * 2654435761)}">a</b>`;
+  const scanned = relay.scanMarkup(`${wide}</body></html>`);
+  relay.claimStreams(scanned);
+  assert.ok(scanned.model.colourMemo.pairs <= after.cap);
+  assert.ok(scanned.model.colourMemo.ids.size <= after.cap);
+  assert.ok(relay.colourMemoStats().largest <= after.cap);
 });
