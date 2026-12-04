@@ -955,11 +955,16 @@ test('an admin review of the logo text leaves no meeting quote in the logo sourc
   assert.equal(validateDeliveryBrief(brief).valid, true, JSON.stringify(validateDeliveryBrief(brief).errors));
 });
 
-test('a plain "domain" key skips the name pass only for a contact or identity domain', () => {
+test('a plain "domain" key is no address key; a one-token address value keeps a name only when it looks like an address', () => {
   const opts = { names: [{ name: 'Kari Fiktivsen', role: 'client' }], phoneBlockKeys: ['40000123'] };
-  const brief = { facts: { claims: { regulated: { domain: 'Kari-Fiktivsen' } }, contact: { domain: 'Kari-Fiktivsen' } }, cmsSetup: { productionDomain: 'Kari-Fiktivsen' } };
+  const brief = {
+    facts: { claims: { regulated: { domain: 'Kari-Fiktivsen' } }, contact: { email: 'Kari-Fiktivsen' } },
+    cmsSetup: { productionDomain: 'kari-fiktivsen.example' },
+    seo: { url: 'Fiktivsen,Kari', handle: 'kari-fiktivsen' },
+  };
   backstopBrief(brief, opts);
   assert.equal(brief.facts.claims.regulated.domain, 'kunden');
-  assert.equal(brief.facts.contact.domain, 'Kari-Fiktivsen');
-  assert.equal(brief.cmsSetup.productionDomain, 'Kari-Fiktivsen');
+  assert.equal(brief.facts.contact.email, 'kunden', 'a capitalised one-token name at an e-mail key is a name');
+  assert.equal(brief.cmsSetup.productionDomain, 'kari-fiktivsen.example');
+  assert.equal(brief.seo.url, 'kunden');
 });
