@@ -993,3 +993,45 @@ test('the profile is trimmed before directives and media: a brief that fits with
     assert.ok(storedBytes(brief) <= MAX_BRIEF_BYTES, 'the brief fits the store limit');
   }
 });
+
+test('out-of-scope rows from meeting facts and the project document together are meeting text and fully redacted', () => {
+  const NOW = new Date('2026-12-04T03:00:00Z');
+  let seq = 0;
+  const fact = (path, value, purpose) => {
+    seq += 1;
+    return {
+      id: `f-${String(seq).padStart(12, '0')}`, type: 'fact', path, value, quote: String(value).slice(0, 40), speaker: 'Kari Fiktivsen',
+      meetingId: `m-${purpose}`, purpose, startedAt: { sales: '2026-11-05T09:00:00Z', workshop: '2026-11-20T09:00:00Z' }[purpose], status: 'active', confidence: 0.9,
+    };
+  };
+  const brief = assembleBrief({
+    client: { id: 'syn-scope-union', contactPerson: 'Kari Fiktivsen', contactPhone: '+47 000 00 123', businessName: 'Eksempel Salong AS' },
+    sources: {
+      meetings: [], parts: { meetings: [] }, bank: {}, media: [], seo: {}, cmsSetup: null, changeRequests: [],
+      projectDocument: {
+        todos: [
+          { id: 't1', category: 'Utenfor scope', title: 'Ingen SMS-varsling til 000·00·123', detail: 'Kari Fiktivsen ringer 00000123' },
+          { id: 't2', category: 'Utenfor scope', title: 'Ikke egen side for Kari Fiktivsen', detail: 'y' },
+        ],
+      },
+    },
+    extraction: {
+      items: [
+        fact('website.outOfScope', 'Kari Fiktivsen vil ha SMS-varsling til 000 00 123', 'workshop'),
+        fact('website.outOfScope', 'Egen app for Kari på 000-00-123', 'sales'),
+      ],
+    },
+    reviews: {},
+    now: NOW,
+  });
+  const json = JSON.stringify(brief);
+  const md = renderBriefMarkdown(brief);
+  assert.equal(/Fiktivsen/i.test(json), false, 'no surname in the brief');
+  assert.equal(/Fiktivsen/i.test(md), false, 'no surname in the markdown');
+  assert.equal(json.replace(/[^0-9]/g, '').includes('00000123'), false, 'no call number in the brief');
+  assert.ok(brief.profile.website.outOfScope.length >= 3);
+  assert.equal(brief.profile.website.outOfScope.some((row) => /\bKari\b/.test(row)), false);
+  const kind = brief.profile.factSources['website.outOfScope']?.kind;
+  assert.ok(kind !== 'client' && kind !== 'admin', `out-of-scope kind ${kind} must be meeting text`);
+  assert.equal(validateDeliveryBrief(brief).valid, true);
+});
