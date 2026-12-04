@@ -840,3 +840,106 @@ test('the per-field pass replaces only the blocked key and the separators inside
   const brief = r8Brief({ cl: { contactPhone: '400 00 123' }, items: [ask('Åpent kl. 10.00 - 16.00 / 400 00 123'), ask('Man-fre 09-17 (400 00 123)')] });
   assert.deepEqual(brief.directives.map((row) => row.ask), ['Åpent kl. 10.00 - 16.00 / [nummer]', 'Man-fre 09-17 ([nummer])']);
 });
+
+// Round 9: names inside e-mail addresses, URLs and domains, hyphenated brands, ø/æ in names, admin sources.
+test('a name inside an e-mail address, URL or domain is never changed, in meeting facts, the CMS setup or Kundedata', () => {
+  const MBASE = { meetingId: 'm-sales', purpose: 'sales', startedAt: '2026-11-10T09:00:00Z', status: 'active', confidence: 0.9, speaker: 'Kunde' };
+  const brief = assembleBrief({
+    client: { id: 'syn-mtg', contactPerson: 'Kari Fiktivsen', businessName: 'Eksempel Salong AS', phone: '400 00 123' },
+    sources: { ...sources({}), cmsSetup: { siteId: 's1', productionDomain: 'kari-fiktivsen.example', seller: { legalName: '', orgNumber: '' }, approval: { clientApprovedAt: '' } }, phoneBlockKeys: ['40000123'], knownNames: [{ name: 'Kari Fiktivsen', role: 'client' }] },
+    extraction: { items: [
+      { ...MBASE, id: 'f-000000000001', type: 'fact', path: 'contact.email', value: 'kari-fiktivsen@mail.example', quote: 'mailen er kari-fiktivsen@mail.example' },
+      { ...MBASE, id: 'f-000000000002', type: 'fact', path: 'socials.instagram', value: 'https://instagram.example/kari-fiktivsen', quote: 'instagram kari-fiktivsen' },
+      { ...MBASE, id: 'f-000000000003', type: 'fact', path: 'importantLinks', value: 'https://kari-fiktivsen.example/booking', quote: 'booking på kari-fiktivsen.example' },
+      { ...MBASE, id: 'f-000000000004', type: 'fact', path: 'positioning.story', value: 'Kari Fiktivsen ringer, se kari-fiktivsen.example', quote: 'Kari Fiktivsen ringer' },
+    ] },
+    reviews: {},
+    now: R8_NOW,
+  });
+  assert.equal(brief.facts.contact.email, 'kari-fiktivsen@mail.example');
+  assert.equal(brief.facts.socials.instagram, 'https://instagram.example/kari-fiktivsen');
+  assert.equal(brief.facts.importantLinks[0].url, 'https://kari-fiktivsen.example/booking');
+  assert.equal(brief.facts.importantLinks[0].label, 'https://kari-fiktivsen.example/booking');
+  assert.equal(brief.facts.importantLinks[0].quote, 'booking på kari-fiktivsen.example');
+  assert.equal(brief.cmsSetup.productionDomain, 'kari-fiktivsen.example');
+  assert.equal(brief.facts.positioning.story, 'kunden ringer, se kari-fiktivsen.example');
+  assert.equal(validateDeliveryBrief(brief).valid, true, JSON.stringify(validateDeliveryBrief(brief).errors));
+});
+
+test('Kundedata addresses, a hyphenated brand and published fields keep their names; free text does not (A/B case)', () => {
+  const MBASE = { meetingId: 'm-sales', purpose: 'sales', startedAt: '2026-11-10T09:00:00Z', status: 'active', confidence: 0.9, speaker: 'Kunde' };
+  const brief = assembleBrief({
+    client: { id: 'syn-ab', contactPerson: 'Kari Fiktivsen', businessName: 'Fiktivsen Foto AS', legalName: 'Fiktivsen Foto AS', phone: '400 00 123', orgNumber: '912345678', language: 'no' },
+    sources: {
+      ...sources({
+        generalInfo: { companyName: 'Fiktivsen Foto', companyPhone: '400 00 123', companyEmail: 'post@kari-fiktivsen.example', companyAddress: 'Storgata 1, 0155 Oslo', extraLinks: [{ name: 'Bestill time hos Kari Fiktivsen', url: 'https://kari-fiktivsen.example/booking' }] },
+        websiteCreatorQuestions: { businessWhat: 'Kari Fiktivsen tar portretter. Ring 400 00 123.', businessStory: 'Startet i 1999.', mainCtaText: 'Ring Kari Fiktivsen', mainCtaUrl: 'tel:+4740000123' },
+      }),
+      media: [{ id: 'a1', source: 'portal', bucket: 'gallery', fileName: 'Kari Fiktivsen portrett.jpg', credit: 'Foto: Kari Fiktivsen', mime: 'image/jpeg', bytes: 1000, sha256: 'b'.repeat(64), url: 'https://hub.example/m/a1?exp=1733312345678&sig=ab12' }],
+      seo: { agreedKeywords: [{ keyword: 'fotograf kari fiktivsen', status: 'approved', source: 'sales' }, { keyword: 'portrett oslo', status: 'approved', source: 'sales' }] },
+      cmsSetup: { siteId: 's1', productionDomain: 'kari-fiktivsen.example', seller: { legalName: '', orgNumber: '' }, approval: { clientApprovedAt: '' } },
+      changeRequests: [{ id: 'c1', type: 'text', title: 'Bytt navn til Kari Fiktivsen på om-siden', status: 'open' }],
+      projectDocument: { todos: [{ id: 't1', category: 'Sider og innhold', title: 'Om-side for Kari Fiktivsen', detail: 'Kunden vil ha portrett' }] },
+      phoneBlockKeys: ['40000123'],
+      knownNames: [{ name: 'Kari Fiktivsen', role: 'client' }, { name: 'Torleif Selgersen', role: 'sales' }],
+    },
+    extraction: { items: [{ ...MBASE, id: 'd-000000000001', type: 'directive', kind: 'change', scope: 'element', area: 'hero', ask: 'Bytt bildet i heroen', quote: 'bytt bildet' }] },
+    reviews: {},
+    now: R8_NOW,
+  });
+  assert.equal(brief.cmsSetup.productionDomain, 'kari-fiktivsen.example');
+  assert.equal(brief.facts.contact.email, 'post@kari-fiktivsen.example');
+  assert.equal(brief.facts.importantLinks[0].url, 'https://kari-fiktivsen.example/booking');
+  assert.deepEqual(brief.seo.agreedKeywords.map((row) => row.keyword), ['portrett oslo']);
+  assert.equal(brief.facts.media.manifest[0].credit, '');
+  assert.equal(brief.facts.media.manifest[0].fileName, 'kunden portrett.jpg');
+  assert.equal(brief.changeRequests[0].title, 'Bytt navn til kunden på om-siden');
+  assert.equal(brief.todos[0].title, 'Om-side for kunden');
+  const strings = textStrings(brief).filter((value) => /kunden\.example|kunden@|\/kunden(?![\p{L}])/u.test(value));
+  assert.deepEqual(strings, []);
+});
+
+test('the name passes skip e-mail addresses, URLs, domains and a hyphenated brand, but not free text', () => {
+  const plain = { names: [{ name: 'Kari Fiktivsen', role: 'client' }], brandValues: ['Eksempel Salong AS', 'eksempel.no'], phoneBlockKeys: ['40000123'] };
+  const branded = { ...plain, brandValues: ['Kari-Fiktivsen AS', 'kari-fiktivsen.example'] };
+  const both = (opts, text) => [buildRedactor(opts).text(text), createBackstop(opts).clean(text)];
+  for (const text of ['kari-fiktivsen@mail.example', 'https://www.facebook.example/kari-fiktivsen', 'https://kari-fiktivsen.example/booking', 'instagram.example/kari-fiktivsen', 'Se kari-fiktivsen.example', 'post@kari-fiktivsen.example', 'www.kari-fiktivsen.example', '(kari.fiktivsen@example.no)']) {
+    assert.deepEqual(both(plain, text), [text, text], text);
+  }
+  assert.deepEqual(both(branded, 'Velkommen til Kari-Fiktivsen'), ['Velkommen til Kari-Fiktivsen', 'Velkommen til Kari-Fiktivsen']);
+  assert.deepEqual(both(branded, 'Kari-Fiktivsen AS leverer'), ['Kari-Fiktivsen AS leverer', 'Kari-Fiktivsen AS leverer']);
+  // Free text is still replaced, also next to an address; a file name is text.
+  assert.deepEqual(both(plain, 'Kari Fiktivsen ringer'), ['kunden ringer', 'kunden ringer']);
+  assert.deepEqual(both(plain, 'Kari-Fiktivsen ringer'), ['kunden ringer', 'kunden ringer']);
+  assert.deepEqual(both(plain, 'Kari Fiktivsen,post@kari-fiktivsen.example'), ['kunden,post@kari-fiktivsen.example', 'kunden,post@kari-fiktivsen.example']);
+  assert.deepEqual(both(plain, 'kari-fiktivsen.jpg'), ['kunden.jpg', 'kunden.jpg']);
+  // The number pass still applies inside URLs.
+  assert.deepEqual(both(plain, 'https://wa.me/4740000123'), ['https://wa.me/[nummer]', 'https://wa.me/[nummer]']);
+  const stop = createBackstop(plain);
+  assert.equal(stop.clean('tel:+47 400 00 123'), 'tel:+47 [nummer]');
+});
+
+test('ø, æ, å and other letters without a mark match their plain form in full names, both ways', () => {
+  const run = (stored, text) => {
+    const opts = { names: [{ name: stored, role: 'client' }], brandValues: [], phoneBlockKeys: [] };
+    return [buildRedactor(opts).text(text), createBackstop(opts).clean(text)];
+  };
+  assert.deepEqual(run('Marit Bjørnstad', 'Marit Bjornstad ringer'), ['kunden ringer', 'kunden ringer']);
+  assert.deepEqual(run('Marit Bjornstad', 'Marit Bjørnstad ringer'), ['kunden ringer', 'kunden ringer']);
+  assert.deepEqual(run('Kjell Kjæråsen', 'Kjell Kjaerasen ringer'), ['kunden ringer', 'kunden ringer']);
+  assert.deepEqual(run('Kjell Kjaerasen', 'KJELL KJÆRÅSEN ringer'), ['kunden ringer', 'kunden ringer']);
+  assert.deepEqual(run('Hans Weiß', 'Hans Weiss ringer'), ['kunden ringer', 'kunden ringer']);
+});
+
+test('an admin review value drops the meeting quote, speaker and meeting from its source and keeps the fact id', () => {
+  const item = fact('positioning.toneOfVoice', 'Som en venn', 'workshop');
+  const brief = r8Brief({
+    items: [item],
+    reviews: { facts: { 'positioning.toneOfVoice': { status: 'accepted', value: 'Varm og rolig', by: 'anna', at: '2026-12-01T10:00:00.000Z' } } },
+  });
+  const source = brief.factSources['positioning.toneOfVoice'];
+  assert.equal(source.kind, 'admin');
+  assert.equal(source.factId, item.id);
+  for (const key of ['quote', 'speaker', 'meetingId', 'quoteVerified', 'purpose', 'confidence']) assert.equal(key in source, false, key);
+  assert.equal(validateDeliveryBrief(brief).valid, true, JSON.stringify(validateDeliveryBrief(brief).errors));
+});
