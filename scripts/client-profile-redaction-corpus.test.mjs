@@ -267,6 +267,10 @@ const ROWS = [
   { id: 'ø domain from a meeting', field: 'fact:website.domain.name', input: 'bjørnstad.no', expect: 'bjørnstad.no' },
   { id: 'surname compound with a lower-case word', field: 'fact:positioning.story', input: 'Fiktivsen-familien har drevet salongen siden 1985', expect: 'kunden-familien har drevet salongen siden 1985' },
   { id: 'first name before a slash', field: 'todo', input: 'Send korrektur til Kari/Ola', expect: 'Send korrektur til kunden/Ola' },
+  { id: 'two known contact persons joined by a slash', internal: ['Ola Nordmann'], field: 'ask', input: 'Kari/Ola sender bilder innen fredag', expect: 'kunden/kunden sender bilder innen fredag' },
+  { id: 'first name after a slash', internal: ['Ola Nordmann'], field: 'ask', input: 'Ola/Kari', expect: 'kunden/kunden' },
+  { id: 'surnames joined by a slash', internal: ['Ola Nordmann'], field: 'todo', input: 'Fiktivsen/Nordmann', expect: 'kunden/kunden' },
+  { id: 'v/ before a first name', field: 'todo', input: 'Faktura til Eksempel Salong AS v/Kari', expect: 'Faktura til Eksempel Salong AS v/kunden' },
   { id: 'capital TLD after a hyphenated name', field: 'ask', input: 'Se Kari-Fiktivsen.NO', expect: 'Se kunden.NO' },
   { id: 'country code in brackets', field: 'ask', input: 'Ring (+47) 400 00 123', match: /^Ring \(?\[nummer\]\)?$/ },
 
