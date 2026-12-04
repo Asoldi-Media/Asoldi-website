@@ -1,0 +1,195 @@
+// Profile contract checks written apart from the builder (intakemgr). They pin the contract, not the implementation.
+// Contract: docs/contracts/client-profile.md (P0 f3da78d2). Fictional data only.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { assembleBrief } from '../lib/delivery-brief/assemble.js';
+import { PURPOSE_RANK } from '../lib/delivery-brief/reduce.js';
+import { validateDeliveryBrief } from '../lib/delivery-brief/facts-contract.js';
+
+const BANK_PATH = new URL('../lib/workshop-guide/question-bank.json', import.meta.url);
+const BANK = JSON.parse(readFileSync(BANK_PATH, 'utf8'));
+const PROFILE_PATHS = new Set(BANK.entries.filter((e) => e.dataSet !== 'internal').map((e) => e.fieldPath));
+const SET_BY_RE = /^(ai:[a-z0-9-]+@[0-9a-f]{4,64}|admin:.+|client)$/;
+const ROLES = new Set(['client', 'sales', 'developer', 'unknown', '']);
+
+const CALL_NUMBER = '+4700000099';
+const OWNER = 'Ola Fiktivsen';
+const SALES_READ = 'Prisbevisst og litt utålmodig, liker korte svar';
+const CONTACT_EMAIL = 'ola.privat@fiktiv.example';
+
+let seq = 0;
+function fact(path, value, purpose, extra = {}) {
+  seq += 1;
+  return { id: `f-${String(seq).padStart(12, '0')}`, type: 'fact', path, value, quote: `${value}`.slice(0, 40), speaker: 'Kari Kunde', meetingId: `m-${purpose}`, purpose, startedAt: { booker: '2026-11-01T09:00:00Z', sales: '2026-11-05T09:00:00Z', workshop: '2026-11-20T09:00:00Z', iteration: '2026-11-25T09:00:00Z' }[purpose], status: 'active', confidence: 0.9, ...extra };
+}
+function directive(kind, scope, area, ask, purpose, extra = {}) {
+  seq += 1;
+  return { id: `dir-${String(seq).padStart(12, '0')}`, type: 'directive', kind, scope, area, ask, route: extra.route || null, sectionKind: extra.sectionKind || null, quote: ask.slice(0, 40), speaker: OWNER, meetingId: `m-${purpose}`, purpose, startedAt: '2026-11-20T09:00:00Z', status: 'active', confidence: 0.9, priority: 'should' };
+}
+function sources(bank = {}) {
+  return { meetings: [], parts: { meetings: [] }, bank, media: [], seo: {}, cmsSetup: null, changeRequests: [], projectDocument: null };
+}
+function client(extra = {}) {
+  return { id: 'syn-p1-hidden', businessName: 'Rørlegger Fiktiv AS', contactPhone: CALL_NUMBER, contactName: OWNER, contactEmail: CONTACT_EMAIL, clientEmail: CONTACT_EMAIL, notes: SALES_READ, ...extra };
+}
+function build({ items = [], bank = {}, cl = client(), reviews = {} } = {}) {
+  return assembleBrief({ client: cl, sources: sources(bank), extraction: { items }, reviews, now: new Date('2026-12-04T03:00:00Z') });
+}
+function strings(value, out = []) {
+  if (typeof value === 'string') out.push(value);
+  else if (Array.isArray(value)) value.forEach((v) => strings(v, out));
+  else if (value && typeof value === 'object') Object.values(value).forEach((v) => strings(v, out));
+  return out;
+}
+function keysDeep(value, out = []) {
+  if (Array.isArray(value)) value.forEach((v) => keysDeep(v, out));
+  else if (value && typeof value === 'object') for (const [k, v] of Object.entries(value)) { out.push(k); keysDeep(v, out); }
+  return out;
+}
+function speakers(value, out = []) {
+  if (Array.isArray(value)) value.forEach((v) => speakers(v, out));
+  else if (value && typeof value === 'object') for (const [k, v] of Object.entries(value)) { if (k === 'speaker' || k === 'who') out.push(v); speakers(v, out); }
+  return out;
+}
+
+test('booker rank is 0.5, between sales and unknown', () => {
+  assert.equal(PURPOSE_RANK.booker, 0.5);
+  assert.ok(PURPOSE_RANK.sales > PURPOSE_RANK.booker);
+});
+
+test('empty input: brief validates, profile present, no internal anywhere, statuses only for profile paths', () => {
+  const brief = build();
+  assert.equal(validateDeliveryBrief(brief).valid, true, JSON.stringify(validateDeliveryBrief(brief).errors));
+  assert.ok(brief.profile, 'profile block present');
+  assert.equal(brief.profile.schema, 'asoldi.brief.profile/1');
+  assert.ok(!('internalProfile' in brief));
+  assert.ok(!keysDeep(brief.profile).includes('internal'));
+  for (const [key, status] of Object.entries(brief.profile.fieldStatus || {})) {
+    assert.ok(PROFILE_PATHS.has(key), `fieldStatus key ${key} is a bank website/business path`);
+    assert.ok(['filled', 'open', 'conflict'].includes(status));
+  }
+  assert.ok(!('connected' in (brief.profile.website?.domain || {})), 'hub never writes domain.connected');
+});
+
+test('card-only call number, owner name and sales read never reach the brief (M3/M4)', () => {
+  const items = [fact('identity.brandName', 'Rørlegger Fiktiv', 'sales'), directive('add', 'page', 'page:priser', 'Lag en egen side med priser', 'workshop')];
+  const brief = build({ items });
+  const all = strings(brief);
+  for (const secret of [CALL_NUMBER, '00000099', OWNER, SALES_READ, CONTACT_EMAIL]) {
+    assert.ok(!all.some((s) => s.includes(secret)), `brief must not contain ${secret}`);
+  }
+  for (const value of speakers(brief)) assert.ok(ROLES.has(value), `speaker/who is a role, got ${JSON.stringify(value)}`);
+});
+
+test('a Kundedata phone equal to the call number is allowed (source-based rule)', () => {
+  const brief = build({ bank: { generalInfo: { companyPhone: CALL_NUMBER } } });
+  assert.equal(brief.facts.contact.phone, CALL_NUMBER);
+  assert.deepEqual(brief.profile.business.phone, { ref: 'facts.contact.phone' });
+});
+
+test('website.* fact paths never land in brief.facts', () => {
+  const items = [fact('website.goal.category', 'call', 'workshop'), fact('website.domain.name', 'fiktiv.example', 'sales')];
+  const brief = build({ items });
+  assert.ok(!('website' in brief.facts));
+  assert.ok(!JSON.stringify(brief.facts).includes('website.goal'));
+  assert.equal(brief.profile.website.goal.category, 'call');
+  assert.equal(brief.profile.website.domain.name, 'fiktiv.example');
+});
+
+test('workshop beats sales on goal.category, still a conflict question with the winner first (J-125)', () => {
+  const items = [fact('website.goal.category', 'contact', 'sales', { status: 'superseded' }), fact('website.goal.category', 'call', 'workshop')];
+  // reduce marks one of them superseded; the profile must still see both candidates.
+  const brief = build({ items });
+  assert.equal(brief.profile.website.goal.category, 'call');
+  assert.equal(brief.profile.fieldStatus['website.goal.category'], 'conflict');
+  const q = (brief.profile.openQuestions || []).find((x) => x.path === 'website.goal.category');
+  assert.ok(q, 'open question for the conflict');
+  assert.equal(q.candidates[0].value, 'call');
+  assert.ok(q.candidates.some((c) => c.value === 'contact'));
+  assert.match(brief.profile.setBy['website.goal.category'], SET_BY_RE);
+  assert.ok(brief.profile.setBy['website.goal.category'].includes('workshop'));
+  assert.equal(validateDeliveryBrief(brief).valid, true);
+});
+
+test('admin profile review closes the conflict and sets setBy admin', () => {
+  const items = [fact('website.goal.category', 'contact', 'sales'), fact('website.goal.category', 'call', 'workshop')];
+  const reviews = { profile: { 'website.goal.category': { value: 'book', status: 'accepted', by: 'anna', at: '2026-12-01T10:00:00Z' } } };
+  const brief = build({ items, reviews });
+  assert.equal(brief.profile.website.goal.category, 'book');
+  assert.equal(brief.profile.fieldStatus['website.goal.category'], 'filled');
+  assert.equal(brief.profile.setBy['website.goal.category'], 'admin:anna');
+  assert.ok(!(brief.profile.openQuestions || []).some((x) => x.path === 'website.goal.category'));
+});
+
+test('portal CTA text loses to the workshop for WEBSITE data, as a conflict (M1)', () => {
+  const items = [fact('website.goal.text', 'Ring oss i dag for befaring', 'workshop')];
+  const brief = build({ items, bank: { websiteCreatorQuestions: { mainCtaText: 'Kontakt oss' } } });
+  assert.equal(brief.profile.website.goal.text, 'Ring oss i dag for befaring');
+  assert.equal(brief.profile.fieldStatus['website.goal.text'], 'conflict');
+});
+
+test('portal CTA text alone fills goal.text with setBy client', () => {
+  const brief = build({ bank: { websiteCreatorQuestions: { mainCtaText: 'Bestill time' } } });
+  assert.equal(brief.profile.website.goal.text, 'Bestill time');
+  assert.equal(brief.profile.fieldStatus['website.goal.text'], 'filled');
+  assert.equal(brief.profile.setBy['website.goal.text'], 'client');
+});
+
+test('Kundedata email beats a meeting email for BUSINESS data, as a conflict (J-125)', () => {
+  const items = [fact('contact.email', 'annen@fiktiv.example', 'workshop')];
+  const brief = build({ items, bank: { generalInfo: { companyEmail: 'post@fiktiv.example' } } });
+  assert.equal(brief.facts.contact.email, 'post@fiktiv.example');
+  assert.deepEqual(brief.profile.business.email, { ref: 'facts.contact.email' });
+  assert.equal(brief.profile.fieldStatus['business.email'], 'conflict');
+});
+
+test('domain: casing/www differences agree; a different domain is a conflict', () => {
+  const same = build({ cl: client({ domainSetup: { domain: 'WWW.Fiktiv.example', ownership: 'owned' } }), bank: { websiteCreatorQuestions: { websiteDomain: 'fiktiv.example' } } });
+  assert.equal(same.profile.website.domain.name, 'fiktiv.example');
+  assert.equal(same.profile.fieldStatus['website.domain.name'], 'filled');
+  assert.equal(same.profile.website.domain.ownership, 'owned');
+  const diff = build({ cl: client({ domainSetup: { domain: 'fiktiv.example' } }), bank: { websiteCreatorQuestions: { websiteDomain: 'annet-navn.example' } } });
+  assert.equal(diff.profile.fieldStatus['website.domain.name'], 'conflict');
+});
+
+test('directives map to sections, pages and edits; superseded ones do not count', () => {
+  const items = [
+    directive('remove', 'section', 'reviews', 'Fjern anmeldelsene på forsiden', 'workshop', { route: '/', sectionKind: 'reviews' }),
+    directive('add', 'section', 'faq', 'Legg til en FAQ-seksjon', 'workshop', { route: '/tjenester', sectionKind: 'faq' }),
+    directive('add', 'page', 'page:priser', 'Ny side for priser', 'workshop', { route: '/priser' }),
+    directive('keep', 'page', 'page:tjenester', 'Tjenestesiden er viktig', 'sales', { route: '/tjenester' }),
+    directive('change', 'element', 'hero image', 'Bytt hero-bildet til bilde av bilen', 'workshop', { route: '/' }),
+    { ...directive('remove', 'section', 'team', 'Fjern teamet', 'sales', { route: '/om-oss', sectionKind: 'team' }), status: 'superseded', supersededBy: 'x' },
+  ];
+  const { website } = build({ items }).profile;
+  const action = (kind) => website.sections.find((s) => s.sectionKind === kind)?.action;
+  assert.equal(action('reviews'), 'drop');
+  assert.equal(action('faq'), 'custom');
+  assert.equal(action('team'), undefined, 'superseded directive ignored');
+  assert.ok(website.pages.new.some((p) => p.route === '/priser'));
+  assert.ok(website.pages.important.includes('/tjenester'));
+  assert.ok(website.edits.some((e) => e.kind === 'media'));
+});
+
+test('admin "none" for a list marks it filled and empty', () => {
+  const brief = build({ reviews: { profile: { 'website.outOfScope': { status: 'none', by: 'anna', at: '2026-12-01T10:00:00Z' } } } });
+  assert.deepEqual(brief.profile.website.outOfScope, []);
+  assert.equal(brief.profile.fieldStatus['website.outOfScope'], 'filled');
+});
+
+test('deterministic: same input gives identical profile JSON', () => {
+  const items = [fact('website.goal.category', 'contact', 'sales'), fact('website.goal.category', 'call', 'workshop'), directive('add', 'page', 'page:priser', 'Ny side for priser', 'workshop', { route: '/priser' })];
+  const a = JSON.stringify(build({ items: structuredClone(items) }).profile);
+  const b = JSON.stringify(build({ items: structuredClone(items) }).profile);
+  assert.equal(a, b);
+});
+
+test('every setBy value matches the schema pattern', () => {
+  const items = [fact('website.goal.category', 'call', 'workshop'), fact('website.goal.url', 'tel:+4700000001', 'sales')];
+  const brief = build({ items, bank: { websiteCreatorQuestions: { mainCtaText: 'Ring oss' } } });
+  for (const [k, v] of Object.entries(brief.profile.setBy || {})) {
+    assert.ok(PROFILE_PATHS.has(k), k);
+    assert.match(v, SET_BY_RE, `${k}=${v}`);
+  }
+});
