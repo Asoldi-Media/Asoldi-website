@@ -93,11 +93,11 @@ While the platform is off they answer `404 {"code":"disabled"}` like every other
 | `GET /api/hub/email/quota` | | the site's own quota view, `campaigns {allowed, reason}`, `paused`, `suspended`; nothing about other sites |
 | `GET /api/hub/email/suppressions` | `?since=<ISO>` | `{items:[{email, scope, source, at, updatedAt}], next}` |
 | `GET /api/hub/email/stats` | `?campaignId=` or `?kind=&from=&to=` or `?refs=a,b` | `{byRef, totals}` for the site's own messages |
-| `POST /api/hub/email/lint` | `{subject, html, text, kind}` | `{claims:[{kind, term, id}], claimsChecked:true, links:[…]}` when the text is clean; `422 {code:'regulated_claim', terms}` when a regulated claim is present (no links in that answer) |
+| `POST /api/hub/email/lint` | `{subject, html, text, kind}` | `{claims:[{kind, term, id}], claimsChecked:true, links:[…]}` when the text is clean; `422 {code:'regulated_claims', terms}` when a regulated claim is present (no links in that answer) |
 | `GET /api/hub/email/owner-recipients` | | `[{email, status}]` |
 | `PUT /api/hub/email/owner-recipients` | `{emails:[≤3], actor:{username, rank:"owner"}}` | the new list `[{email, status}]`; owner-rank only, new addresses pending until confirmed (`docs/email-owner-notify.md`) |
 | `POST /api/hub/email/owner-notify` | `{kind, subject, text, html?, dedupeKey}` | `{ok}`: a notice to the confirmed owners (`docs/email-owner-notify.md`) |
-| `POST /api/hub/email/campaigns`, `…/campaigns/:id/recipients`, `…/start`, `…/cancel`, `GET …/campaigns/:id` | | `501 {"code":"not_available"}` until that part of the platform is built |
+| `POST /api/hub/email/campaigns`, `…/campaigns/:id/recipients`, `…/start`, `…/cancel`, `GET …/campaigns/:id` | | `501 {"code":"not_available"}`. Sending a campaign goes through `POST /api/hub/email/send` |
 
 `POST /api/hub/email/brevo-webhook/:token` is the one `/api/hub/email/` route that takes another
 credential: the hub's Brevo webhook token, in the path and in the `x-asoldi-webhook` header. Any
@@ -243,12 +243,46 @@ the path, query or fragment (raw or percent-decoded twice), a path that starts w
 value or fragment that starts with two slashes or backslashes (raw or percent-encoded, such as
 `?to=%2F%2Fother.example`).
 
-**Footer.** The relay adds its unsubscribe footer (with the sender block) unless the template shows
-the link itself: `{{unsubscribeUrl}}` must be the `href` of an `<a>` in rendered markup, not in a
-comment or an Outlook conditional comment, not in the head, title or a template, and not under an
-element with a `hidden` attribute or a `display:none`, `visibility:hidden` or `mso-hide:all`
-style. In every other case the footer is added, right before the last `</body>` the tokenizer reads
-as markup (never one inside a comment), or at the end.
+**Footer.** The relay adds its unsubscribe footer (with the sender block) to every HTML body,
+whatever unsubscribe link of its own the template has, right before the last `</body>` the
+tokenizer reads as markup (never one inside a comment), or at the end. `{{unsubscribeUrl}}` links of
+the template's own are filled in as well. A plain-text part gets the footer text unless it holds
+`{{unsubscribeUrl}}` itself.
+
+What is checked: the footer's style pins its colours, size, box, layout, text effects and visibility
+with inline `!important`, so the mail's style rules cannot change them. A mail is refused with
+`unsubscribe_hidden` when markup left open before `</body>` (or a rule on `body` / `html`) would
+still hide the footer: a hidden, tiny, zero-height or clipped element, an Outlook hide window, a
+template, a filter, a transform other than the identity, scale, translate, rotate, zoom, clip-path,
+mask, blend mode, content-visibility, an animation, position absolute or fixed, a far relative
+offset, a large negative margin or a huge padding or border, a wide text stroke, or a height limit
+with overflow hidden (overflow auto or scroll counts too, except on `html` and `body`). A mail with
+a second `<html>` or `<body>` start tag anywhere in a reading (also after `</html>`, but not inside a
+`<template>` or a comment) is refused the same way, since a browser puts that tag's attributes on
+the real element. A check that fails with an error refuses the mail for every kind: a send answers
+`422 check_failed`, a lint answers `regulated_claims` with reason `check_failed`, and an owner
+notice answers `link_not_allowed` with reason `check_failed`.
+
+Not checked (documented limits): an element of the mail laid over the footer (an absolutely placed
+or negative-margin box, a `::before` / `::after` overlay, a `z-index` that puts it under a white
+block), a footer pushed far down by generated content or a huge height, a height limit and an
+overflow set in different blocks (or one inline and one by a rule), offsets and margins below
+1000px, in units other than px (em, rem, pt and the like are converted; `calc()`, `%` and viewport
+units are not), set through logical properties (`margin-inline` / `margin-block`, `inset-*` other
+than the start sides), or a position set in a rule with the offset inline, other ways to clip a
+box (`block-size`, `aspect-ratio`, grid rows, or `width:1px` with overflow hidden), an unclosed
+`<details>`, `<dialog>` or `<datalist>`, a negative `outline-offset`, a thick `line-through`, hiding
+properties not in the list above, and whether every mail client honours inline `!important`. The `List-Unsubscribe` header (one-click) remains the recipient's
+unsubscribe path in any case.
+
+**Claims text.** Combining accent marks (`a` + U+0301) and narrow spaces between letters (U+2000 to
+U+200A, U+202F, U+205F, U+3000) do not split a term. Visibly accented spellings written with
+precomposed letters (`melátonin`) are not read as the term, so French and Nordic words keep their
+meaning. Text is judged per reading: browsers draw letters in `-webkit-text-fill-color` and take a
+colourless background (`none`, `transparent`, a reset, an image alone) as clearing `bgcolor`; the
+Outlook reading uses `color` and keeps `bgcolor` and earlier colours under such a reset. A filler of
+four or more letters is judged by the colour model, whose gaps (colours from
+`var()`, `color-mix()` or `light-dark()`, among others) are not covered.
 
 **Duplicates and the ref.** `siteId:kind:ref:step` is checked against the message log and reserved
 in `email-relay-inflight.json` under a file lock until the message's log line is written, so two

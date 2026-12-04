@@ -6,12 +6,13 @@ type EmailSite = { siteId: string; name: string; domain: string; suspended: { re
 type EmailAlert = { kind: string; siteId: string; key: string; stopped?: boolean };
 type DnsCheck = { id: string; status: 'pass' | 'warn' | 'fail'; detail: string };
 type Warmup = { siteId: string; name: string; day: number | null; cap: number | null };
+type SiteQuota = { campaigns?: number };
 type EmailStatus = {
   enabled: boolean;
   rollout?: { mode?: string };
   killSwitch: boolean;
   brevo?: { sandbox?: boolean; keySource?: 'env' | 'secrets' | null; keyLast4?: string };
-  quota?: { total?: number; limit?: number; pool?: { status?: string }; unavailable?: boolean } | null;
+  quota?: { total?: number; limit?: number; pool?: { status?: string }; unavailable?: boolean; bySite?: Record<string, SiteQuota> } | null;
   sites?: EmailSite[];
   alerts?: EmailAlert[];
   testRecipients?: string[];
@@ -30,6 +31,21 @@ function warmupText(row: Warmup) {
   if (row.day == null) return 'ingen (ikke eget domene)';
   const cap = row.cap == null ? 'ingen tak' : String(row.cap);
   return `dag ${row.day}, tak ${cap}`;
+}
+
+/** Marketing sends counted toward the daily cap (`campaigns`), one line per site. The ledger day is Oslo. */
+function campaignSentToday(data: EmailStatus) {
+  const bySite = data.quota?.bySite || {};
+  const names = new Map((data.sites || []).map((site) => [site.siteId, site.name || site.domain || site.siteId]));
+  const ids = [...names.keys()];
+  for (const id of Object.keys(bySite)) {
+    if (!names.has(id) && Number(bySite[id]?.campaigns) > 0) ids.push(id);
+  }
+  return ids.map((siteId) => ({
+    siteId,
+    name: names.get(siteId) || siteId,
+    sent: Math.max(0, Math.floor(Number(bySite[siteId]?.campaigns) || 0)),
+  }));
 }
 
 /**
@@ -152,6 +168,7 @@ export function EmailCard() {
   const quotaLine = !quota || quota.unavailable
     ? 'utilgjengelig'
     : `${quota.total ?? 0} av ${quota.limit ?? 0}${quota.pool?.status ? ` (${quota.pool.status})` : ''}`;
+  const campaignsToday = data && !quota?.unavailable ? campaignSentToday(data) : [];
   const keySource = data?.brevo?.keySource || 'ingen';
   const keyLast4 = data?.brevo?.keyLast4 || '';
 
@@ -183,6 +200,16 @@ export function EmailCard() {
             {data.testRecipients?.length ? <span className="text-white"> · {data.testRecipients.join(', ')}</span> : null}
           </p>
           <p className="text-gray-300">Kvote: <span className="text-white">{quotaLine}</span></p>
+          <div>
+            <p className="text-gray-400 text-xs mb-1">Kampanjer i dag</p>
+            {quota?.unavailable && <p className="text-gray-500 text-sm">Utilgjengelig.</p>}
+            {!quota?.unavailable && campaignsToday.length === 0 && <p className="text-gray-500 text-sm">Ingen nettsteder.</p>}
+            {campaignsToday.map((row) => (
+              <p key={row.siteId} className="text-gray-300">
+                {row.name}: <span className="text-white">{row.sent}</span>
+              </p>
+            ))}
+          </div>
           <button type="button" disabled={busy} onClick={() => void toggleKill()} className={`${button} ${data.killSwitch ? 'bg-red-500/20 text-red-300' : 'bg-white/10 text-white'}`}>
             {data.killSwitch ? 'Nødstopp er på' : 'Nødstopp'}
           </button>

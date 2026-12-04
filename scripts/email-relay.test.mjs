@@ -122,6 +122,10 @@ const CASES = [
   ['no consent on cart recovery', { body: (b) => ({ ...b, consent: null }), expect: [409, 'no_consent'] }],
   ['campaign with unverified consent', { settings: { brevo: { planTier: 'starter', termsConfirmedAt: '2026-10-30T10:00:00.000Z' } }, body: (b) => ({ ...b, kind: 'campaign', consent: { basis: 'explicit', grade: 'unverified' } }), expect: [409, 'no_consent'] }],
   ['campaign on a paid plan with the terms check recorded', { settings: { brevo: { planTier: 'starter', termsConfirmedAt: '2026-10-30T10:00:00.000Z' } }, body: (b) => ({ ...b, kind: 'campaign', consent: { basis: 'explicit', grade: 'checkout' } }), expect: [200] }],
+  ['campaign naming melatonin', { settings: { brevo: { planTier: 'starter', termsConfirmedAt: '2026-10-30T10:00:00.000Z' } }, body: (b) => ({ ...b, kind: 'campaign', subject: 'Melatonin i kveld' }), expect: [422, 'regulated_claims'] }],
+  ['campaign disease wording is refused for an ordinary shop', { settings: { brevo: { planTier: 'starter', termsConfirmedAt: '2026-10-30T10:00:00.000Z' } }, body: (b) => ({ ...withHtml('<p>Mot høyt blodtrykk</p>')(b), kind: 'campaign' }), expect: [422, 'regulated_claims'] }],
+  ['campaign with an authorised claim worded exactly', { settings: { brevo: { planTier: 'starter', termsConfirmedAt: '2026-10-30T10:00:00.000Z' } }, body: (b) => ({ ...b, kind: 'campaign', subject: 'Vitamin C contributes to the normal function of the immune system', html: '<html><body><p>Vitamin C contributes to the normal function of the immune system</p><a href="https://fjordbutikk.example.com/kasse">x</a> <a href="{{unsubscribeUrl}}">x</a></body></html>', text: 'Vitamin C contributes to the normal function of the immune system https://fjordbutikk.example.com/kasse {{unsubscribeUrl}}' }), expect: [200] }],
+  ['a cart reminder that names melatonin is refused', { body: (b) => ({ ...b, subject: 'Melatonin i kveld' }), expect: [422, 'regulated_claims'] }],
   ['welcome with unverified consent', { body: (b) => ({ ...b, kind: 'welcome', consent: { basis: 'explicit', grade: 'unverified' } }), expect: [409, 'no_consent'] }],
   ['back-in-stock needs no marketing consent', { body: (b) => ({ ...b, kind: 'back-in-stock', consent: undefined }), expect: [200] }],
   ['marketing kind without a sender block', { body: (b) => ({ ...b, sender: undefined }), expect: [422, 'sender_identity_missing'] }],
@@ -456,7 +460,7 @@ function afterFooter(html) {
   return at < 0 ? null : html.slice(at).replace(/^<div style="margin-top:24px[\s\S]*?<\/div>/, '');
 }
 
-test('the footer is added unless {{unsubscribeUrl}} is a visible link, and goes right before the real </body>', async () => {
+test('every html body gets the relay footer right before the real </body>, whatever unsubscribe link of its own it has', async () => {
   const settings = settingsFor();
   const cases = [
     ['only in a comment', '<html><body><p>Kjøp nå</p><!-- {{unsubscribeUrl}} --></body></html>', true],
@@ -476,20 +480,101 @@ test('the footer is added unless {{unsubscribeUrl}} is a visible link, and goes 
     ['a link in a 0 by 0 hidden block', '<html><body><div style="width:0;height:0;overflow:hidden"><a href="{{unsubscribeUrl}}">x</a></div></body></html>', true],
     ['a visible link', '<html><body><p>Hei</p><a href="{{unsubscribeUrl}}">Meld deg av</a></body></html>', false],
     ['a visible link after a closed hidden preheader', '<html><body><div style="display:none;max-height:0">Forhåndstekst</div><a href="{{unsubscribeUrl}}">Meld deg av</a></body></html>', false],
-    ['a visible link in the non-Outlook branch', '<html><body><!--[if !mso]><!--><a href="{{unsubscribeUrl}}">Meld deg av</a><!--<![endif]--></body></html>', false],
+    // Outlook hides the non-Outlook branch, so a link only there is hidden in the Outlook reading.
+    ['a link only in the non-Outlook branch', '<html><body><!--[if !mso]><!--><a href="{{unsubscribeUrl}}">Meld deg av</a><!--<![endif]--></body></html>', true],
+    ['a link in both branches (one for Outlook, one for the rest)', '<html><body><!--[if mso]><a href="{{unsubscribeUrl}}">Meld deg av</a><![endif]--><!--[if !mso]><!--><a href="{{unsubscribeUrl}}">Meld deg av</a><!--<![endif]--></body></html>', false],
+    ['a link hidden by a class rule in a style block', '<html><head><style>.x{display:none}</style></head><body><p class="x"><a href="{{unsubscribeUrl}}">Meld deg av</a></p></body></html>', true],
+    ['a link hidden by an #id rule in a style block', '<html><head><style>#f{display:none}</style></head><body><div id="f"><a href="{{unsubscribeUrl}}">Meld deg av</a></div></body></html>', true],
+    ['a link in a 1px font', '<html><body><p style="font-size:1px;color:#fff"><a href="{{unsubscribeUrl}}" style="color:#fff">x</a></p></body></html>', true],
+    ['a link with no text', '<html><body><p>Hei</p><a href="{{unsubscribeUrl}}"></a></body></html>', true],
+    ['a link hidden for Outlook only (mso-hide:all)', '<html><body><p style="mso-hide:all"><a href="{{unsubscribeUrl}}">Meld deg av</a></p></body></html>', true],
+    ['a link in a [if mso]><!--> branch Outlook shows too', '<html><body><!--[if mso]><!--><a href="{{unsubscribeUrl}}">Meld deg av</a><!--<![endif]--></body></html>', false],
+    ['a visible link in a 12px footer', '<html><body><p style="font-size:12px;color:#777">Du får denne e-posten. <a href="{{unsubscribeUrl}}">Meld deg av</a></p></body></html>', false],
     ['a visible link after an unclosed head', '<html><head><title>Hei</title><body><a href="{{unsubscribeUrl}}">Meld deg av</a></body></html>', false],
   ];
-  for (const [name, html, footer] of cases) {
+  // (The third column says whether the mail's own link is hidden: it no longer decides the footer.)
+  for (const [name, html, hidden] of cases) {
     const brevo = brevoStub();
     const result = await relay.relaySend(SITES.shop, body({ html, text: 'Hei {{unsubscribeUrl}}' }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo, log, quota: quotaFor(null, settings) } });
     assert.equal(result.status, 200, `${name}: ${JSON.stringify(result.body)}`);
     const out = brevo.calls[0].htmlContent;
     assert.equal(out.includes('{{unsubscribeUrl}}'), false, `${name}: the placeholder is replaced`);
-    assert.equal(out.includes(FOOTER_START), footer, `${name}: footer ${footer ? 'added' : 'not added'}`);
-    if (footer) assert.equal(afterFooter(out), '</body></html>', `${name}: the footer sits right before the real </body>, outside every comment`);
+    assert.equal(out.includes(FOOTER_START), true, `${name}: footer added`);
+    assert.equal(afterFooter(out), '</body></html>', `${name}: the footer sits right before the real </body>, outside every comment`);
+    assert.equal(relay.unsubscribeLinkVisible(html), !hidden, `${name}: own link ${hidden ? 'hidden' : 'visible'}`);
   }
   assert.equal(relay.unsubscribeLinkVisible('<a href="{{unsubscribeUrl}}">x</a>'), true, 'a fragment without body or head');
   assert.equal(relay.withFooterHtml('<p>Hei</p>', '<div>F</div>'), '<p>Hei</p><div>F</div>', 'without </body> the footer goes at the end');
+});
+
+test('a faint unsubscribe link (tiny font or transparent, inline or from a style block) is read as hidden, a white one on a dark footer as visible; both get the footer', async () => {
+  const settings = settingsFor();
+  const cases = [
+    ['a class rule with a 1px font', '<html><head><style>.f{font-size:1px}</style></head><body><p class="f"><a href="{{unsubscribeUrl}}">Meld deg av</a></p></body></html>', true],
+    ['a class rule with a transparent colour', '<html><head><style>.f{color:transparent}</style></head><body><p class="f"><a href="{{unsubscribeUrl}}">Meld deg av</a></p></body></html>', true],
+    ['an inline rgba colour with alpha 0', '<html><body><p><a href="{{unsubscribeUrl}}" style="color:rgba(0,0,0,0)">Meld deg av</a></p></body></html>', true],
+    ['a font shorthand with a weight before a 6px size', '<html><body><p style="font:300 6px Arial"><a href="{{unsubscribeUrl}}">Meld deg av</a></p></body></html>', true],
+    ['a white link on a dark footer', '<html><body><div style="background:#222;color:#fff"><a href="{{unsubscribeUrl}}" style="color:#ffffff">Meld deg av</a></div></body></html>', false],
+    ['a 600-weight 12px font shorthand', '<html><body><p style="font:600 12px/1.4 Arial"><a href="{{unsubscribeUrl}}">Meld deg av</a></p></body></html>', false],
+  ];
+  for (const [name, html, hidden] of cases) {
+    const brevo = brevoStub();
+    const result = await relay.relaySend(SITES.shop, body({ html, text: 'Hei {{unsubscribeUrl}}' }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo, log, quota: quotaFor(null, settings) } });
+    assert.equal(result.status, 200, `${name}: ${JSON.stringify(result.body)}`);
+    assert.equal(brevo.calls[0].htmlContent.includes(FOOTER_START), true, `${name}: footer added`);
+    assert.equal(relay.unsubscribeLinkVisible(html), !hidden, `${name}: own link ${hidden ? 'hidden' : 'visible'}`);
+  }
+});
+
+test('a mail whose open markup would swallow the footer the relay adds is refused (422 unsubscribe_hidden) before the quota', async () => {
+  const settings = settingsFor();
+  const cases = {
+    'an unclosed display:none div before </body>': '<html><body><p>Kaffe til halv pris</p><div style="display:none"></body></html>',
+    'an unclosed mso-hide:all div before </body>': '<html><body><p>Kaffe til halv pris</p><div style="mso-hide:all"></body></html>',
+    'an Outlook hide window left open': '<html><body><p>Kaffe til halv pris</p><!--[if !mso]><!--></body></html>',
+    'an unclosed template': '<html><body><p>Kaffe til halv pris</p><template></body></html>',
+    'an unclosed 1px font block': '<html><body><p>Kaffe til halv pris</p><div style="font-size:1px"></body></html>',
+  };
+  for (const [name, html] of Object.entries(cases)) {
+    const brevo = brevoStub();
+    const quota = quotaFor(null, settings);
+    const result = await relay.relaySend(SITES.shop, body({ html, text: 'Hei {{unsubscribeUrl}}' }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo, log, quota } });
+    assert.equal(result.status, 422, `${name}: ${JSON.stringify(result.body)}`);
+    assert.equal(result.body.code, 'unsubscribe_hidden', name);
+    assert.equal(brevo.calls.length, 0, name);
+  }
+  // The same mail with the markup closed gets the footer, and so does one whose rules shrink every div
+  // (the footer's own font size is inline and !important).
+  for (const html of [
+    '<html><body><p>Kaffe til halv pris</p><div style="display:none">x</div></body></html>',
+    '<html><head><style>div{font-size:2px}</style></head><body><p>Kaffe til halv pris</p></body></html>',
+  ]) {
+    const brevo = brevoStub();
+    const result = await relay.relaySend(SITES.shop, body({ html, text: 'Hei {{unsubscribeUrl}}' }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo, log, quota: quotaFor(null, settings) } });
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    assert.equal(brevo.calls[0].htmlContent.includes(FOOTER_START), true);
+  }
+});
+
+test('markup the claims check does not model is refused for marketing kinds with reason markup_unsupported and a code', async () => {
+  const settings = settingsFor();
+  const html = (inner) => `<html><body><p>Kaffe til halv pris</p>${inner}<a href="{{unsubscribeUrl}}">Meld deg av</a></body></html>`;
+  const refused = {
+    outlook_condition: html('<!--[if gte mso 15]><p>Hei</p><![endif]-->'),
+    word_conditional: html('<![if !supportLists]>·<![endif]>'),
+    bidi_override: html('<bdo dir="rtl">tilbud</bdo>'),
+    bidi_control: html('<p>Hei \u202Etilbud\u202C</p>'),
+    first_letter: `<html><head><style>p::first-letter{font-size:0}</style></head>${html('')}`,
+  };
+  for (const [code, mail] of Object.entries(refused)) {
+    const brevo = brevoStub();
+    const result = await relay.relaySend(SITES.shop, body({ html: mail }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo, log, quota: quotaFor(null, settings) } });
+    assert.equal(result.status, 422, `${code}: ${JSON.stringify(result.body)}`);
+    assert.equal(result.body.code, 'regulated_claims', code);
+    assert.equal(result.body.reason, 'markup_unsupported', code);
+    assert.equal(result.body.markup, code, code);
+    assert.equal(brevo.calls.length, 0, code);
+  }
 });
 
 test('nested URLs are found on the parsed URL: a backslash after the host, encoded slashes and protocol-relative values', async () => {
@@ -646,4 +731,388 @@ test('the explicit testRecipientLock locks even the built-in default pair, in ei
   const brevo = brevoStub();
   const sent = await relay.relaySend(SITES.shop, body({ to: { email: 'other@example.com' } }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings: open, brevo, log, quota: quotaFor(null, open) } });
   assert.equal(sent.status, 200, JSON.stringify(sent.body));
+});
+
+test('round 8: an unclosed small-print <p> and a print-only rule do not hide the footer; markup the model does not cover gets the footer added', async () => {
+  const settings = settingsFor();
+  const footerCases = {
+    'an unclosed small-print <p> at the end': '<html><body><p>Kaffe til halv pris</p><p style="font-size:7px">Priser inkl. mva.</body></html>',
+    'a print-only rule hiding every div': '<html><head><style>@media print{div{display:none}}</style></head><body><p>Kaffe til halv pris</p></body></html>',
+  };
+  for (const [name, html] of Object.entries(footerCases)) {
+    const brevo = brevoStub();
+    const result = await relay.relaySend(SITES.shop, body({ html, text: 'Hei {{unsubscribeUrl}}' }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo, log, quota: quotaFor(null, settings) } });
+    assert.equal(result.status, 200, `${name}: ${JSON.stringify(result.body)}`);
+    assert.equal(brevo.calls[0].htmlContent.includes(FOOTER_START), true, name);
+  }
+  // A link inside markup the hiding model does not cover is not trusted: the footer is added.
+  const rtl = '<html><body><p dir="rtl">Velkommen</p><a href="{{unsubscribeUrl}}">Meld deg av</a></body></html>';
+  assert.equal(relay.unsubscribeLinkVisible(rtl), false);
+  assert.equal(relay.unsubscribeLinkVisible(rtl, { allowUnsupported: true }), true);
+  const brevo = brevoStub();
+  const result = await relay.relaySend(SITES.shop, body({ kind: 'welcome', html: rtl, text: 'Hei {{unsubscribeUrl}}' }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo, log, quota: quotaFor(null, settings) } });
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  assert.equal(brevo.calls[0].htmlContent.includes(FOOTER_START), true);
+  // Marketing kinds refuse that markup as bidi_direction.
+  const refused = await relay.relaySend(SITES.shop, body({ html: rtl }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo: brevoStub(), log, quota: quotaFor(null, settings) } });
+  assert.deepEqual([refused.status, refused.body.reason, refused.body.markup], [422, 'markup_unsupported', 'bidi_direction']);
+});
+
+test('round 9: a relay check past its CPU budget refuses a marketing mail before the quota and adds the footer for another kind', async () => {
+  const settings = settingsFor();
+  // A rule set whose matching is slow: 2000 long compound white and tiny rules, unique class lists.
+  const chain = 'abcdefghijklmnopqrst'.split('').map((c) => `.${c}`).join('');
+  let css = '<style>';
+  for (let k = 0; k < 1000; k += 1) css += `${chain}.p${k}{color:#fff}${chain}.f${k}{font-size:1px}`;
+  css += '</style>';
+  let html = `<html><head>${css}</head><body>`;
+  for (let k = 0; Buffer.byteLength(html) < 190 * 1024; k += 1) html += `<i class="a b c d e f g h i j k l m n o p q r s t u${k}">x</i>`;
+  html += '<a href="{{unsubscribeUrl}}">Meld deg av</a></body></html>';
+  const realBudget = relay.CHECK_BUDGET_MS;
+  assert.equal(realBudget, 1000);
+  // Marketing kind: refused as too_complex, no provider call, no quota spent.
+  const brevo = brevoStub();
+  const quota = quotaFor(null, settings);
+  const t0 = performance.now();
+  const refused = await relay.relaySend(SITES.shop, body({ kind: 'cart-recovery', html }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo, log, quota } });
+  const ms = performance.now() - t0;
+  if (refused.status === 422) {
+    assert.deepEqual([refused.body.code, refused.body.reason, refused.body.markup], ['regulated_claims', 'markup_unsupported', 'too_complex']);
+    assert.equal(brevo.calls.length, 0);
+  } else {
+    // A fast machine may finish inside the budget; then the mail is checked as usual.
+    assert.equal(refused.status, 200, JSON.stringify(refused.body));
+  }
+  assert.ok(ms < 1500, `relay took ${ms.toFixed(0)} ms`);
+  // With the budget gone, the outcome is fixed: a marketing kind is refused before the quota ...
+  for (const kind of ['cart-recovery', 'campaign']) {
+    const stub = brevoStub();
+    const spent = quotaFor(null, settings);
+    const result = await relay.relaySend(SITES.shop, body({ kind, html: '<p>Kaffe</p><a href="{{unsubscribeUrl}}">Meld deg av</a>' }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo: stub, log, quota: spent, checkBudgetMs: 0 } });
+    if (result.body.code === 'not_entitled') continue;
+    assert.deepEqual([result.status, result.body.code, result.body.reason, result.body.markup], [422, 'regulated_claims', 'markup_unsupported', 'too_complex'], kind);
+    assert.equal(stub.calls.length, 0, kind);
+  }
+  // ... and another kind is sent with the relay's footer (its own link is not trusted).
+  const stub = brevoStub();
+  const welcome = await relay.relaySend(SITES.shop, body({ kind: 'welcome', html: '<p>Velkommen</p><a href="{{unsubscribeUrl}}">Meld deg av</a>', text: 'Hei {{unsubscribeUrl}}' }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo: stub, log, quota: quotaFor(null, settings), checkBudgetMs: 0 } });
+  assert.equal(welcome.status, 200, JSON.stringify(welcome.body));
+  assert.equal(stub.calls[0].htmlContent.includes(FOOTER_START), true);
+});
+
+test('a site over its check-time window gets 429 check_budget (any kind, no quota); another site and a later window are fine', async () => {
+  const settings = settingsFor();
+  const checkLimiter = relay.createCheckTimeLimiter({ capMs: 100, windowMs: 60_000 });
+  const deps = (brevo) => ({ settings, brevo, log, quota: quotaFor(null, settings), checkLimiter });
+  // A request that runs past its budget counts the whole budget into the window: a slow shape (2048
+  // white and tiny rules over random subsets of twenty classes) against a 30 ms budget.
+  let seed = 3;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  const K = 'abcdefghijklmnopqrst'.split('');
+  let slow = '<html><head><style>';
+  for (let k = 0; k < 1024; k += 1) {
+    const chain = K.filter(() => rnd() < 0.5).map((c) => `.${c}`).join('');
+    slow += `${chain}{color:#fff}${chain}.z{font-size:1px}`;
+  }
+  slow += '</style></head><body>';
+  for (let k = 0; Buffer.byteLength(slow) < 190 * 1024; k += 1) slow += `<i class="${K.join(' ')} u${k}">x</i>`;
+  slow += '</body></html>';
+  const complex = await relay.relaySend(SITES.shop, body({ html: slow }), { now: NOW, emailKey: KEYS.site_shop, deps: { ...deps(brevoStub()), checkBudgetMs: 30 } });
+  assert.equal(complex.body.markup, 'too_complex');
+  assert.ok(checkLimiter.used(SITES.shop.id, NOW) >= 30);
+  // Burn the rest of the window.
+  checkLimiter.charge(SITES.shop.id, 100, NOW);
+  for (const kind of ['cart-recovery', 'welcome']) {
+    const brevo = brevoStub();
+    const refused = await relay.relaySend(SITES.shop, body({ kind, html: '<p>Kaffe</p>' }), { now: NOW + 1000, emailKey: KEYS.site_shop, deps: deps(brevo) });
+    assert.deepEqual([refused.status, refused.body.code, refused.body.reason], [429, 'rate_limited', 'check_budget'], kind);
+    assert.equal(refused.body.retryAfter, 59);
+    assert.equal(brevo.calls.length, 0, kind);
+  }
+  // Another site is unaffected.
+  const other = await relay.relaySend(SITES.plain, forSite(body({ kind: 'welcome', to: { email: 'annen@example.com' } }), SITES.plain), { now: NOW + 1000, emailKey: KEYS.site_plain, deps: deps(brevoStub()) });
+  assert.notEqual(other.status, 429, JSON.stringify(other.body));
+  // After the window the site sends again, and the check time is counted.
+  const brevo = brevoStub();
+  const later = await relay.relaySend(SITES.shop, body({ html: '<p>Kaffe</p><a href="{{unsubscribeUrl}}">Meld deg av</a>' }), { now: NOW + 61_000, emailKey: KEYS.site_shop, deps: deps(brevo) });
+  assert.equal(later.status, 200, JSON.stringify(later.body));
+  assert.equal(brevo.calls.length, 1);
+  assert.ok(checkLimiter.used(SITES.shop.id, NOW + 61_000) > 0);
+});
+
+/* ---------------------------------------------------------------- round 10: the check pool */
+
+const { createCheckPool } = await import('../lib/email-check-pool.js');
+const owner = await import('../lib/email-owner.js');
+
+/** The worst event-loop stall (ms) while `fn` runs, from a 5 ms heartbeat. */
+async function worstStall(fn) {
+  let last = performance.now();
+  let worst = 0;
+  const beat = setInterval(() => {
+    const at = performance.now();
+    worst = Math.max(worst, at - last - 5);
+    last = at;
+  }, 5);
+  try {
+    const result = await fn();
+    return { result, worst };
+  } finally {
+    clearInterval(beat);
+  }
+}
+
+/** The CSS attr() payload of the round 10 report: 200 KB of attr(a,"") parts in one content declaration. */
+function attrPayload() {
+  const head = '<html><head><style>p::before{content:';
+  const tail = '}</style></head><body><p>Hei</p><a href="{{unsubscribeUrl}}">Meld deg av</a></body></html>';
+  return head + 'attr(a,"") '.repeat(Math.floor((190 * 1024 - head.length - tail.length) / 11)) + tail;
+}
+
+/** A mail whose hiding model is slow: 2048 white and tiny rules over random subsets of twenty classes. */
+function slowMail() {
+  let seed = 3;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  const K = 'abcdefghijklmnopqrst'.split('');
+  let html = '<html><head><style>';
+  for (let k = 0; k < 1024; k += 1) {
+    const chain = K.filter(() => rnd() < 0.5).map((c) => `.${c}`).join('');
+    html += `${chain}{color:#fff}${chain}.z{font-size:1px}`;
+  }
+  html += '</style></head><body>';
+  for (let k = 0; Buffer.byteLength(html) < 190 * 1024; k += 1) html += `<i class="${K.join(' ')} u${k}">x</i>`;
+  return `${html}</body></html>`;
+}
+
+test('round 10: the check pool kills a job past its deadline and replaces the worker; a full queue answers busy at once', async () => {
+  const pool = createCheckPool({ size: 1, queue: 1, deadlineMs: 20 });
+  const job = { op: 'relay', kind: 'campaign', site: { domain: 'fjordbutikk.example.com' }, emailSite: { regulatedClaims: true }, settings: null, subject: 'Hei', html: slowMail(), text: '', budgetMs: 60_000 };
+  try {
+    const { result: outs, worst } = await worstStall(async () => {
+      const running = [pool.run(job), pool.run(job)];
+      // One job runs (or waits for its worker), one waits: the third is turned away without waiting.
+      const third = await pool.run(job);
+      assert.deepEqual(third, { status: 'busy', retryAfter: 1 });
+      return Promise.all(running);
+    });
+    assert.deepEqual(outs.map((out) => out.status), ['killed', 'killed']);
+    assert.deepEqual(outs.map((out) => out.ms), [20, 20]);
+    assert.ok(worst < 50, `event loop stalled ${worst.toFixed(0)} ms`);
+    const stats = pool.stats();
+    assert.equal(stats.killed, 2);
+    assert.equal(stats.busy, 1);
+    assert.ok(stats.started >= 3, `workers started: ${stats.started}`);
+    // The replacement answers the next job.
+    const fine = await pool.run({ ...job, html: '<html><body><p>Kaffe</p><a href="{{unsubscribeUrl}}">Meld deg av</a></body></html>' }, { deadlineMs: 30_000 });
+    assert.equal(fine.status, 'done');
+    assert.equal(fine.result.failure, undefined);
+    assert.ok(fine.result.bodyEnd > 0);
+    assert.equal(pool.stats().workers, 1);
+  } finally {
+    await pool.close();
+  }
+});
+
+test('round 10: /send with the attr() payload or a slow mail never blocks the event loop; a killed marketing check is too_complex at the full deadline', async () => {
+  const settings = settingsFor();
+  const checkLimiter = relay.createCheckTimeLimiter();
+  for (const kind of ['campaign', 'welcome']) {
+    const brevo = brevoStub();
+    const { result, worst } = await worstStall(() => relay.relaySend(SITES.shop, body({ kind, html: attrPayload() }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo, log, quota: quotaFor(null, settings), checkLimiter } }));
+    if (result.body.code === 'not_entitled') continue;
+    // More attr() parts in one declaration than the scan reads: refused as markup, for every kind.
+    assert.deepEqual([result.status, result.body.code, result.body.reason], [422, 'link_not_allowed', 'markup'], kind);
+    assert.equal(brevo.calls.length, 0);
+    assert.ok(worst < 50, `${kind}: event loop stalled ${worst.toFixed(0)} ms`);
+  }
+  // A check the pool kills: refused as too_complex before the quota, charged the whole deadline.
+  const pool = createCheckPool({ size: 1, queue: 0, deadlineMs: 25 });
+  try {
+    const limiter = relay.createCheckTimeLimiter();
+    const brevo = brevoStub();
+    const { result, worst } = await worstStall(() => relay.relaySend(SITES.shop, body({ kind: 'campaign', html: slowMail() }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo, log, quota: quotaFor(null, settings), checkLimiter: limiter, checkPool: pool, checkBudgetMs: 60_000 } }));
+    if (result.body.code !== 'not_entitled') {
+      assert.deepEqual([result.status, result.body.code, result.body.reason, result.body.markup], [422, 'regulated_claims', 'markup_unsupported', 'too_complex']);
+      assert.equal(brevo.calls.length, 0);
+      assert.equal(limiter.used(SITES.shop.id, NOW), 25);
+      assert.ok(worst < 50, `event loop stalled ${worst.toFixed(0)} ms`);
+      assert.equal(pool.stats().killed, 1);
+    }
+  } finally {
+    await pool.close();
+  }
+});
+
+test('round 10: a killed check of another kind adds the footer once its links passed, and refuses it before', async () => {
+  const settings = settingsFor();
+  const html = '<html><body><p>Velkommen</p><a href="{{unsubscribeUrl}}">Meld deg av</a></body></html>';
+  const killedAfter = (stages) => ({ deadlineMs: 1000, run: async () => ({ status: 'killed', ms: 1000, stages }) });
+  const bodyEnd = html.indexOf('</body>');
+  const brevo = brevoStub();
+  const limiter = relay.createCheckTimeLimiter();
+  const sent = await relay.relaySend(SITES.shop, body({ kind: 'welcome', html, text: 'Hei {{unsubscribeUrl}}' }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo, log, quota: quotaFor(null, settings), checkLimiter: limiter, checkPool: killedAfter({ links: true, bodyEnd }) } });
+  assert.equal(sent.status, 200, JSON.stringify(sent.body));
+  const out = brevo.calls[0].htmlContent;
+  assert.ok(out.indexOf(FOOTER_START) > 0 && out.indexOf(FOOTER_START) < out.indexOf('</body>'), 'the footer goes before </body>');
+  assert.equal(out.includes('{{unsubscribeUrl}}'), false);
+  assert.equal(limiter.used(SITES.shop.id, NOW), 1000);
+  const early = brevoStub();
+  const refused = await relay.relaySend(SITES.shop, body({ kind: 'welcome', html }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo: early, log, quota: quotaFor(null, settings), checkPool: killedAfter({}) } });
+  assert.deepEqual([refused.status, refused.body.code, refused.body.reason], [422, 'link_not_allowed', 'too_complex']);
+  assert.equal(early.calls.length, 0);
+});
+
+test('round 10: a full check pool answers 429 busy with Retry-After and retryAt, charging neither quota nor check time', async () => {
+  const settings = settingsFor();
+  const busy = { deadlineMs: 1000, run: async () => ({ status: 'busy', retryAfter: 1 }) };
+  const limiter = relay.createCheckTimeLimiter();
+  const brevo = brevoStub();
+  const quota = quotaFor(null, settings);
+  const result = await relay.relaySend(SITES.shop, body({ kind: 'welcome' }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo, log, quota, checkLimiter: limiter, checkPool: busy } });
+  assert.equal(result.status, 429);
+  assert.deepEqual(result.body, { ok: false, code: 'rate_limited', reason: 'busy', retryAfter: 1, retryAt: new Date(NOW + 1000).toISOString() });
+  assert.equal(brevo.calls.length, 0);
+  assert.equal(limiter.used(SITES.shop.id, NOW), 0);
+  const second = await relay.relaySend(SITES.shop, body({ kind: 'welcome' }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo, log, quota, checkLimiter: limiter } });
+  assert.equal(second.status, 200, 'no quota slot was taken by the busy answer');
+  // check_budget carries retryAt as well.
+  limiter.charge(SITES.shop.id, 20_000, NOW);
+  const over = await relay.relaySend(SITES.shop, body({ kind: 'welcome' }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo, log, quota, checkLimiter: limiter } });
+  assert.deepEqual(over.body, { ok: false, code: 'rate_limited', reason: 'check_budget', retryAfter: 60, retryAt: new Date(NOW + 60_000).toISOString() });
+});
+
+test('round 10: owner-notify checks its links in the pool: the attr() payload never blocks the loop, a killed check and a full pool are refused', async () => {
+  const site = { id: 'site_shop', domain: 'fjordbutikk.example.com', name: 'Fjordbutikken' };
+  const opts = { allowInternal: false, sendEmail: async () => ({ ok: true }), emailSite: {}, settings: { enabled: true } };
+  let n = 0;
+  const notice = (html) => ({ kind: 'form', subject: 'Ny melding', text: 'Hei', html, dedupeKey: `k${(n += 1)}` });
+  const { result, worst } = await worstStall(() => owner.sendOwnerNotice(site, notice(attrPayload()), { ...opts, now: NOW, checkLimiter: relay.createCheckTimeLimiter() }));
+  assert.deepEqual([result.status, result.body.code, result.body.reason], [422, 'link_not_allowed', 'markup']);
+  assert.ok(worst < 50, `event loop stalled ${worst.toFixed(0)} ms`);
+  const killed = await owner.sendOwnerNotice(site, notice('<p>Hei</p>'), { ...opts, now: NOW, checkPool: { deadlineMs: 1000, run: async () => ({ status: 'killed', ms: 1000, stages: {} }) } });
+  assert.deepEqual([killed.status, killed.body.code, killed.body.reason], [422, 'link_not_allowed', 'too_complex']);
+  const busy = await owner.sendOwnerNotice(site, notice('<p>Hei</p>'), { ...opts, now: NOW, checkPool: { deadlineMs: 1000, run: async () => ({ status: 'busy', retryAfter: 1 }) } });
+  assert.deepEqual(busy.body, { ok: false, code: 'rate_limited', reason: 'busy', retryAfter: 1, retryAt: new Date(NOW + 1000).toISOString() });
+  const fine = await owner.sendOwnerNotice(site, notice('<p>Hei</p><a href="https://fjordbutikk.example.com/">Butikken</a>'), { ...opts, now: NOW, checkLimiter: relay.createCheckTimeLimiter() });
+  assert.equal(fine.status, 200, JSON.stringify(fine.body));
+});
+
+/* ---------------------------------------------------------------- round 11 */
+
+test('round 11: without worker threads the pool checks transactional mail inline (logged once), answers marketing busy, and tries workers again after a minute', async () => {
+  const { writeFileSync } = await import('node:fs');
+  const { pathToFileURL } = await import('node:url');
+  const { runCheckJob } = await import('../lib/email-check-worker.js');
+  const dir = mkdtempSync(join(tmpdir(), 'check-pool-'));
+  const file = join(dir, 'worker.mjs');
+  writeFileSync(file, "throw new Error('broken worker');\n");
+  let clock = 1_000_000;
+  const logs = [];
+  const pool = createCheckPool({
+    size: 1,
+    queue: 4,
+    workerUrl: pathToFileURL(file),
+    fallback: (job) => runCheckJob(job),
+    now: () => clock,
+    log: { log: (line) => logs.push(['log', line]), error: (line) => logs.push(['error', line]) },
+  });
+  const job = (kind) => ({ op: 'relay', kind, site: { domain: 'fjordbutikk.example.com' }, emailSite: { regulatedClaims: true }, settings: null, subject: 'Hei', html: '<html><body><p>Velkommen</p><a href="{{unsubscribeUrl}}">Meld deg av</a></body></html>', text: '', budgetMs: 5000 });
+  try {
+    const first = await pool.run(job('welcome'), { inlineOk: true });
+    assert.equal(first.status, 'done');
+    assert.equal(first.inline, true);
+    assert.equal(first.result.failure, undefined);
+    assert.ok(first.result.bodyEnd > 0);
+    assert.equal(pool.stats().inlineMode, true);
+    assert.deepEqual(logs.map(([level]) => level), ['error']);
+    assert.match(logs[0][1], /main thread/);
+    // Marketing mail is not checked in this thread: busy until the workers are tried again.
+    const busy = await pool.run(job('campaign'));
+    assert.equal(busy.status, 'busy');
+    assert.equal(busy.retryAfter, 60);
+    const again = await pool.run(job('double-opt-in'), { inlineOk: true });
+    assert.equal(again.inline, true);
+    assert.equal(logs.length, 1, 'logged once per period');
+    // The worker file works again; a minute later the pool starts a worker and logs it.
+    const real = new URL('../lib/email-check-worker.js', import.meta.url).href;
+    writeFileSync(file, `import ${JSON.stringify(real)};\n`);
+    clock += 59_000;
+    assert.equal((await pool.run(job('campaign'))).status, 'busy');
+    clock += 2_000;
+    const startedBefore = pool.stats().started;
+    const back = await pool.run(job('campaign'), { deadlineMs: 30_000 });
+    assert.equal(back.status, 'done', JSON.stringify(back));
+    assert.equal(back.inline, undefined);
+    assert.equal(back.result.failure, undefined);
+    assert.ok(back.result.bodyEnd > 0);
+    assert.equal(pool.stats().started, startedBefore + 1);
+    assert.equal(pool.stats().inlineMode, false);
+    assert.deepEqual(logs.map(([level]) => level), ['error', 'log']);
+  } finally {
+    await pool.close();
+  }
+});
+
+test('round 11: one site cannot fill the queue: past its own cap of waiting jobs it gets busy while another site is still queued', async () => {
+  const pool = createCheckPool({ size: 1, queue: 10, perKeyQueue: 2, deadlineMs: 30_000 });
+  const job = { op: 'links', site: { domain: 'fjordbutikk.example.com' }, emailSite: null, settings: null, html: '<p>Hei</p>', kind: 'form' };
+  try {
+    const a = [pool.run(job, { key: 'a' }), pool.run(job, { key: 'a' })];
+    assert.deepEqual(await pool.run(job, { key: 'a' }), { status: 'busy', retryAfter: 1 });
+    const b = pool.run(job, { key: 'b' });
+    const outs = await Promise.all([...a, b]);
+    assert.deepEqual(outs.map((out) => out.status), ['done', 'done', 'done']);
+    assert.deepEqual([relay.CHECK_POOL_QUEUE, relay.CHECK_POOL_PER_SITE], [256, 128]);
+  } finally {
+    await pool.close();
+  }
+});
+
+test('round 11: waiting jobs are taken fairly between sites', async () => {
+  const pool = createCheckPool({ size: 1, queue: 20, deadlineMs: 30_000 });
+  const order = [];
+  const job = { op: 'links', site: { domain: 'fjordbutikk.example.com' }, emailSite: null, settings: null, html: '<p>Hei</p>', kind: 'form' };
+  try {
+    const runs = [];
+    for (let k = 0; k < 6; k += 1) runs.push(pool.run(job, { key: 'a' }).then(() => order.push('a')));
+    runs.push(pool.run(job, { key: 'b' }).then(() => order.push('b')));
+    await Promise.all(runs);
+    assert.ok(order.indexOf('b') <= 2, order.join(''));
+  } finally {
+    await pool.close();
+  }
+});
+
+test('round 11: the hub loaded with require() (as the production host loads it) runs a check job in a worker thread', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { fileURLToPath } = await import('node:url');
+  const relayPath = fileURLToPath(new URL('../lib/email-relay.js', import.meta.url));
+  const code = [
+    "'use strict';",
+    `const relay = require(${JSON.stringify(relayPath)});`,
+    "relay.runMailCheck('site_cjs', { op: 'relay', kind: 'welcome', site: { domain: 'shop.example.com' }, emailSite: {}, settings: null, subject: 'Hei', html: '<html><body><p>Hei</p></body></html>', text: '' }, { checkLimiter: relay.createCheckTimeLimiter() })",
+    "  .then((out) => { process.stdout.write(`RESULT ${JSON.stringify({ answer: out.answer, stats: relay.checkPoolStats() })}\\n`); });",
+  ].join('\n');
+  const out = execFileSync(process.execPath, ['-e', code], { env: { PATH: process.env.PATH, APP_DATA_DIR: mkdtempSync(join(tmpdir(), 'cjs-hub-')) }, encoding: 'utf8', timeout: 60_000 });
+  assert.match(out, /\[email-check-pool\] mail checks run in worker threads/);
+  const { answer, stats } = JSON.parse(out.split('\n').find((line) => line.startsWith('RESULT ')).slice(7));
+  assert.equal(answer.failure, undefined);
+  assert.ok(answer.bodyEnd > 0);
+  assert.equal(stats.done, 1);
+  assert.equal(stats.inline, 0);
+  assert.ok(stats.started >= 1);
+});
+
+test('round 11: an unsubscribe link in the colour behind it gets the footer', async () => {
+  const settings = settingsFor();
+  const brevo = brevoStub();
+  const html = '<html><body><table><tr><td bgcolor="#123456"><p>Kaffe</p><a href="{{unsubscribeUrl}}" style="color:#123456">Meld deg av</a></td></tr></table></body></html>';
+  const sent = await relay.relaySend(SITES.shop, body({ kind: 'welcome', html, text: 'Hei {{unsubscribeUrl}}' }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo, log, quota: quotaFor(null, settings), checkLimiter: relay.createCheckTimeLimiter() } });
+  assert.equal(sent.status, 200, JSON.stringify(sent.body));
+  assert.equal(brevo.calls[0].htmlContent.includes(FOOTER_START), true);
+  assert.equal(relay.unsubscribeLinkVisible(html.replace('style="color:#123456"', 'style="color:#ffcc00"')), true);
+  // An inline colour wins over a rule, an !important rule over an inline colour.
+  assert.equal(relay.unsubscribeLinkVisible('<style>a{color:#ffffff}</style><p>Hei <a href="{{unsubscribeUrl}}" style="color:#666">Meld deg av</a></p>'), true);
+  assert.equal(relay.unsubscribeLinkVisible('<style>a{color:#fefefe!important}</style><p>Hei <a href="{{unsubscribeUrl}}" style="color:#666">Meld deg av</a></p>'), false);
+  assert.equal(relay.unsubscribeLinkVisible('<style>td{background:#123456}</style><table><tr><td bgcolor="#ffffff"><a href="{{unsubscribeUrl}}" style="color:#123456">Meld deg av</a></td></tr></table>'), false, 'a rule beats bgcolor');
 });
