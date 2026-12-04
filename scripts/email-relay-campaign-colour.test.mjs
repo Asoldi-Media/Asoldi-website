@@ -581,7 +581,7 @@ test('-webkit-text-fill-color is the colour the letters are drawn in, inline and
 const TAIL_PAGE = '<table role="presentation" width="100%"><tr><td style="padding:24px"><p>Ukens tilbud: kaffe til halv pris.</p></td></tr></table>';
 const tailMail = (inner, head = '', bodyAttrs = '') => `<!doctype html><html><head>${head}</head><body${bodyAttrs}>${TAIL_PAGE}${inner}</body></html>`;
 
-test('a footer an open ancestor hides is refused, whatever unsubscribe link of its own the mail shows; the probe link cannot be forged', async () => {
+test('a footer an open ancestor hides is refused, whatever unsubscribe link of its own the mail shows; a probe link written into the mail does not count', async () => {
   for (const kind of ['campaign', 'welcome']) {
     // An open wrapper that scales its content to nothing (layoutTrick).
     const scaled = await send(mail({ kind, html: tailMail('<div style="transform:scale(0)">') }));
