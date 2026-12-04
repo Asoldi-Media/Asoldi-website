@@ -243,12 +243,14 @@ the path, query or fragment (raw or percent-decoded twice), a path that starts w
 value or fragment that starts with two slashes or backslashes (raw or percent-encoded, such as
 `?to=%2F%2Fother.example`).
 
-**Footer.** The relay adds its unsubscribe footer (with the sender block) unless the template shows
-the link itself: `{{unsubscribeUrl}}` must be the `href` of an `<a>` in rendered markup, not in a
-comment or an Outlook conditional comment, not in the head, title or a template, and not under an
-element with a `hidden` attribute or a `display:none`, `visibility:hidden` or `mso-hide:all`
-style. In every other case the footer is added, right before the last `</body>` the tokenizer reads
-as markup (never one inside a comment), or at the end.
+**Footer.** The relay adds its unsubscribe footer (with the sender block) to every HTML body,
+whatever unsubscribe link of its own the template has, right before the last `</body>` the
+tokenizer reads as markup (never one inside a comment), or at the end. The footer's style pins its
+colours, size, layout and visibility with inline `!important`, so the mail's style rules cannot hide
+it; a mail whose markup left open before `</body>` would still hide it (a hidden, tiny, clipped,
+moved, masked or scaled element, an Outlook hide window, a template) is refused with
+`unsubscribe_hidden`. `{{unsubscribeUrl}}` links of the template's own are filled in as well. A
+plain-text part gets the footer text unless it holds `{{unsubscribeUrl}}` itself.
 
 **Duplicates and the ref.** `siteId:kind:ref:step` is checked against the message log and reserved
 in `email-relay-inflight.json` under a file lock until the message's log line is written, so two

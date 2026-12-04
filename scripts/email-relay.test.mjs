@@ -460,7 +460,7 @@ function afterFooter(html) {
   return at < 0 ? null : html.slice(at).replace(/^<div style="margin-top:24px[\s\S]*?<\/div>/, '');
 }
 
-test('the footer is added unless {{unsubscribeUrl}} is a visible link, and goes right before the real </body>', async () => {
+test('every html body gets the relay footer right before the real </body>, whatever unsubscribe link of its own it has', async () => {
   const settings = settingsFor();
   const cases = [
     ['only in a comment', '<html><body><p>Kjøp nå</p><!-- {{unsubscribeUrl}} --></body></html>', true],
@@ -492,20 +492,22 @@ test('the footer is added unless {{unsubscribeUrl}} is a visible link, and goes 
     ['a visible link in a 12px footer', '<html><body><p style="font-size:12px;color:#777">Du får denne e-posten. <a href="{{unsubscribeUrl}}">Meld deg av</a></p></body></html>', false],
     ['a visible link after an unclosed head', '<html><head><title>Hei</title><body><a href="{{unsubscribeUrl}}">Meld deg av</a></body></html>', false],
   ];
-  for (const [name, html, footer] of cases) {
+  // (The third column says whether the mail's own link is hidden: it no longer decides the footer.)
+  for (const [name, html, hidden] of cases) {
     const brevo = brevoStub();
     const result = await relay.relaySend(SITES.shop, body({ html, text: 'Hei {{unsubscribeUrl}}' }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo, log, quota: quotaFor(null, settings) } });
     assert.equal(result.status, 200, `${name}: ${JSON.stringify(result.body)}`);
     const out = brevo.calls[0].htmlContent;
     assert.equal(out.includes('{{unsubscribeUrl}}'), false, `${name}: the placeholder is replaced`);
-    assert.equal(out.includes(FOOTER_START), footer, `${name}: footer ${footer ? 'added' : 'not added'}`);
-    if (footer) assert.equal(afterFooter(out), '</body></html>', `${name}: the footer sits right before the real </body>, outside every comment`);
+    assert.equal(out.includes(FOOTER_START), true, `${name}: footer added`);
+    assert.equal(afterFooter(out), '</body></html>', `${name}: the footer sits right before the real </body>, outside every comment`);
+    assert.equal(relay.unsubscribeLinkVisible(html), !hidden, `${name}: own link ${hidden ? 'hidden' : 'visible'}`);
   }
   assert.equal(relay.unsubscribeLinkVisible('<a href="{{unsubscribeUrl}}">x</a>'), true, 'a fragment without body or head');
   assert.equal(relay.withFooterHtml('<p>Hei</p>', '<div>F</div>'), '<p>Hei</p><div>F</div>', 'without </body> the footer goes at the end');
 });
 
-test('a faint unsubscribe link (tiny font or transparent, inline or from a style block) gets the footer; a white one does not', async () => {
+test('a faint unsubscribe link (tiny font or transparent, inline or from a style block) is read as hidden, a white one on a dark footer as visible; both get the footer', async () => {
   const settings = settingsFor();
   const cases = [
     ['a class rule with a 1px font', '<html><head><style>.f{font-size:1px}</style></head><body><p class="f"><a href="{{unsubscribeUrl}}">Meld deg av</a></p></body></html>', true],
@@ -515,11 +517,12 @@ test('a faint unsubscribe link (tiny font or transparent, inline or from a style
     ['a white link on a dark footer', '<html><body><div style="background:#222;color:#fff"><a href="{{unsubscribeUrl}}" style="color:#ffffff">Meld deg av</a></div></body></html>', false],
     ['a 600-weight 12px font shorthand', '<html><body><p style="font:600 12px/1.4 Arial"><a href="{{unsubscribeUrl}}">Meld deg av</a></p></body></html>', false],
   ];
-  for (const [name, html, footer] of cases) {
+  for (const [name, html, hidden] of cases) {
     const brevo = brevoStub();
     const result = await relay.relaySend(SITES.shop, body({ html, text: 'Hei {{unsubscribeUrl}}' }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo, log, quota: quotaFor(null, settings) } });
     assert.equal(result.status, 200, `${name}: ${JSON.stringify(result.body)}`);
-    assert.equal(brevo.calls[0].htmlContent.includes(FOOTER_START), footer, `${name}: footer ${footer ? 'added' : 'not added'}`);
+    assert.equal(brevo.calls[0].htmlContent.includes(FOOTER_START), true, `${name}: footer added`);
+    assert.equal(relay.unsubscribeLinkVisible(html), !hidden, `${name}: own link ${hidden ? 'hidden' : 'visible'}`);
   }
 });
 
@@ -902,7 +905,8 @@ test('round 10: the check pool kills a job past its deadline and replaces the wo
     // The replacement answers the next job.
     const fine = await pool.run({ ...job, html: '<html><body><p>Kaffe</p><a href="{{unsubscribeUrl}}">Meld deg av</a></body></html>' }, { deadlineMs: 30_000 });
     assert.equal(fine.status, 'done');
-    assert.equal(fine.result.linkShown, true);
+    assert.equal(fine.result.failure, undefined);
+    assert.ok(fine.result.bodyEnd > 0);
     assert.equal(pool.stats().workers, 1);
   } finally {
     await pool.close();
@@ -1017,7 +1021,8 @@ test('round 11: without worker threads the pool checks transactional mail inline
     const first = await pool.run(job('welcome'), { inlineOk: true });
     assert.equal(first.status, 'done');
     assert.equal(first.inline, true);
-    assert.equal(first.result.linkShown, true);
+    assert.equal(first.result.failure, undefined);
+    assert.ok(first.result.bodyEnd > 0);
     assert.equal(pool.stats().inlineMode, true);
     assert.deepEqual(logs.map(([level]) => level), ['error']);
     assert.match(logs[0][1], /main thread/);
@@ -1038,7 +1043,8 @@ test('round 11: without worker threads the pool checks transactional mail inline
     const back = await pool.run(job('campaign'), { deadlineMs: 30_000 });
     assert.equal(back.status, 'done', JSON.stringify(back));
     assert.equal(back.inline, undefined);
-    assert.equal(back.result.linkShown, true);
+    assert.equal(back.result.failure, undefined);
+    assert.ok(back.result.bodyEnd > 0);
     assert.equal(pool.stats().started, startedBefore + 1);
     assert.equal(pool.stats().inlineMode, false);
     assert.deepEqual(logs.map(([level]) => level), ['error', 'log']);
@@ -1090,7 +1096,7 @@ test('round 11: the hub loaded with require() (as the production host loads it) 
   const out = execFileSync(process.execPath, ['-e', code], { env: { PATH: process.env.PATH, APP_DATA_DIR: mkdtempSync(join(tmpdir(), 'cjs-hub-')) }, encoding: 'utf8', timeout: 60_000 });
   assert.match(out, /\[email-check-pool\] mail checks run in worker threads/);
   const { answer, stats } = JSON.parse(out.split('\n').find((line) => line.startsWith('RESULT ')).slice(7));
-  assert.equal(answer.linkShown, false);
+  assert.equal(answer.failure, undefined);
   assert.ok(answer.bodyEnd > 0);
   assert.equal(stats.done, 1);
   assert.equal(stats.inline, 0);

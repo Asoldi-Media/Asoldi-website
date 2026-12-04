@@ -14,6 +14,9 @@ delete process.env.BREVO_API_KEY;
 const store = await import('../data/email-store.js');
 const auth = await import('../lib/email-site-auth.js');
 const relay = await import('../lib/email-relay.js');
+const { lintEmailClaims } = await import('../lib/email-claims.js');
+/** The claims check of a campaign for a site with health claims on. */
+const lint = (html) => lintEmailClaims({ kind: 'campaign', subject: 'Hei', html }, { regulatedClaims: true });
 const { createEmailLog } = await import('../lib/email-log.js');
 const { createEmailQuota, memoryLedgerStore } = await import('../lib/email-quota.js');
 
@@ -374,7 +377,7 @@ test('a vendor-prefixed gradient is read like the plain one', () => {
   assert.equal(relay.backgroundColour('-webkit-repeating-linear-gradient(top,#123456,#eeeeee)'), 0x123456);
 });
 
-test('a page background the model cannot read gets the relay footer and is delivered, for campaign and welcome mail', async () => {
+test('a page background the model cannot read is delivered with the relay footer, for campaign and welcome mail (as is every mail)', async () => {
   const body = (bodyStyle, button = '#e4007c') => `<html><head></head><body style="${bodyStyle}"><table role="presentation" width="100%" style="max-width:600px;margin:0 auto"><tr><td style="padding:24px;color:#222222;font-family:Arial,sans-serif"><h1 style="color:#222222">Ukens nyheter</h1><p>Hei! Denne uken har vi <b>20 % rabatt</b> på kaffebønner.</p><p><a href="https://farge.example.com/kasse" style="display:inline-block;padding:12px 24px;background:${button};color:#ffffff;text-decoration:none">Se tilbud</a></p><p style="color:#666666;font-size:12px"><a href="https://farge.example.com/kasse">Til butikken</a> · <a href="{{unsubscribeUrl}}" style="color:#666666">Meld deg av</a></p></td></tr></table></body></html>`;
   const shapes = [
     ['progressive enhancement', body('background:#f4f4f4;background:var(--page,#f4f4f4)'), true],
@@ -382,7 +385,7 @@ test('a page background the model cannot read gets the relay footer and is deliv
     ['color-mix()', body('background:color-mix(in srgb,#e4007c 5%,white)'), true],
     ['image with a calc() position', body('background:url(https://farge.example.com/bg.png) calc(50% - 10px) 0 no-repeat'), true],
     ['Tailwind opacity variable', body('--tw-bg-opacity:1;background-color:rgb(243 244 246 / var(--tw-bg-opacity))'), true],
-    ['button background from var()', body('background:#ffffff', 'var(--brand,#e4007c)'), false],
+    ['button background from var()', body('background:#ffffff', 'var(--brand,#e4007c)'), true],
   ];
   for (const kind of ['campaign', 'welcome']) {
     for (const [label, html, footer] of shapes) {
@@ -522,12 +525,48 @@ test('the relay footer shows whatever the mail\'s style rules say about div and 
   assert.equal(refused.result.body.code, 'unsubscribe_hidden');
 });
 
-test('an inline !important colour or background beats an !important rule; an inline background reset beats bgcolor', () => {
-  assert.equal(relay.unsubscribeLinkVisible('<style>a{color:#fefefe!important}</style><p>Hei <a href="{{unsubscribeUrl}}" style="color:#666666!important">Meld deg av</a></p>'), true);
+test('an inline !important colour of the mail does not beat an !important rule (only the relay footer is trusted); only a known colourless background clears bgcolor', () => {
+  // Inline !important on a mail element: the rule's colour counts too (a browser drops an invalid inline value).
+  assert.equal(relay.unsubscribeLinkVisible('<style>a{color:#fefefe!important}</style><p>Hei <a href="{{unsubscribeUrl}}" style="color:#666666!important">Meld deg av</a></p>'), false);
   assert.equal(relay.unsubscribeLinkVisible('<style>a{color:#fefefe!important}</style><p>Hei <a href="{{unsubscribeUrl}}" style="color:#666666">Meld deg av</a></p>'), false);
-  assert.equal(relay.unsubscribeLinkVisible('<style>p{background:#666666!important}</style><p style="background:#ffffff!important">Hei <a href="{{unsubscribeUrl}}" style="color:#666666">Meld deg av</a></p>'), true);
-  assert.equal(relay.unsubscribeLinkVisible('<table><tr><td bgcolor="#666666" style="background:none"><a href="{{unsubscribeUrl}}" style="color:#666666">Meld deg av</a></td></tr></table>'), true);
+  assert.equal(relay.unsubscribeLinkVisible('<style>p{background:#666666!important}</style><p style="background:#ffffff!important">Hei <a href="{{unsubscribeUrl}}" style="color:#666666">Meld deg av</a></p>'), false);
+  // U3: a mail element with an invalid inline display:inlin!important is not shielded from display:none!important.
+  const SH = 'display:inlin!important;visibility:visible!important;opacity:1!important;font-size:12px!important;mso-hide:none!important;height:auto!important;max-height:none!important;width:auto!important;max-width:none!important;overflow:visible!important';
+  assert.equal(relay.unsubscribeLinkVisible(`<style>.u{display:none!important}</style><p>Hei <a class="u" href="{{unsubscribeUrl}}" style="${SH}">Meld deg av</a></p>`), false, 'U3');
+  // U5: float makes an inline link a block, so max-height:0 applies; no shield for mail elements.
+  const SH2 = 'display:inline!important;visibility:visible!important;opacity:1!important;font-size:12px!important;mso-hide:none!important';
+  assert.equal(relay.unsubscribeLinkVisible(`<style>.u{float:left!important;max-height:0!important;overflow:hidden!important}</style><p>Hei <a class="u" href="{{unsubscribeUrl}}" style="${SH2}">Meld deg av</a></p>`), false, 'U5');
+  // U7: a flex parent blockifies the link the same way.
+  assert.equal(relay.unsubscribeLinkVisible(`<style>.u{max-height:0!important;overflow:hidden!important}</style><div style="display:flex"><a class="u" href="{{unsubscribeUrl}}" style="${SH2}">Meld deg av</a></div>`), false, 'U7');
+  // Colourless backgrounds a browser takes (none, transparent, a reset keyword, an image alone) clear bgcolor and earlier colours.
+  for (const value of ['background:none', 'background:transparent', 'background-color:transparent', 'background:initial', 'background-color:unset', 'background:url(https://x.example.com/a.png)']) {
+    assert.equal(relay.unsubscribeLinkVisible(`<table><tr><td bgcolor="#666666" style="${value}"><a href="{{unsubscribeUrl}}" style="color:#666666">Meld deg av</a></td></tr></table>`), true, value);
+  }
+  // U9, U10, U11, U12: a value a browser drops (background-color:none, background:5, a stray word) leaves bgcolor / the earlier colour.
+  for (const [label, td] of [['U9', 'bgcolor="#666666" style="background-color:none"'], ['U10', 'style="background:#666666;background:5"'], ['U11', 'style="background:#666666;background:circle"'], ['U12', 'bgcolor="#666666" style="background:auto"']]) {
+    assert.equal(relay.unsubscribeLinkVisible(`<table><tr><td ${td}><a href="{{unsubscribeUrl}}" style="color:#666666">Meld deg av</a></td></tr></table>`), false, label);
+  }
   assert.equal(relay.unsubscribeLinkVisible('<table><tr><td bgcolor="#666666"><a href="{{unsubscribeUrl}}" style="color:#666666">Meld deg av</a></td></tr></table>'), false);
-  const colours = relay.styleColours('background:#000000;background:none');
-  assert.deepEqual(colours.bgs, []);
+  assert.deepEqual(relay.styleColours('background:#000000;background:none').bgs, []);
+  assert.equal(relay.styleColours('background:#000000;background:5').bgs.length, 1);
+  assert.equal(relay.styleColours('background-color:#000000;background-color:none').bgs.length, 1);
+});
+
+test('KB1/KB2: a four-letter filler on a background a browser keeps (an invalid colourless value after it) is read in that background', () => {
+  const page = (td) => `<html><body><table><tr><td ${td}><span style="color:#000">Prøv mela</span>wxyz<span style="color:#000">tonin i kveld.</span></td></tr></table></body></html>`;
+  assert.equal(lint(page('bgcolor="#808080" style="background-color:none;color:#808080"')).ok, false, 'KB1');
+  assert.equal(lint(page('style="background:#808080;background:5;color:#808080"')).ok, false, 'KB2');
+  assert.equal(lint(page('bgcolor="#808080" style="color:#808080"')).ok, false, 'control');
+  assert.equal(lint(page('bgcolor="#808080" style="background:none;color:#808080"')).ok, true, 'a real reset: the filler is drawn on white and seen');
+});
+
+test('-webkit-text-fill-color is the colour the letters are drawn in, inline and from rules', () => {
+  const P = '<p>Ukens tilbud: kaffe til halv pris.</p>';
+  assert.equal(relay.unsubscribeLinkVisible(`<html><body>${P}<p>Hei <a href="{{unsubscribeUrl}}" style="color:#333333;-webkit-text-fill-color:#ffffff">Meld deg av</a></p></body></html>`), false, 'inline fill = white page');
+  assert.equal(relay.unsubscribeLinkVisible(`<html><head><style>a{-webkit-text-fill-color:#ffffff}</style></head><body>${P}<p>Hei <a href="{{unsubscribeUrl}}" style="color:#333333">Meld deg av</a></p></body></html>`), false, 'rule fill = white page');
+  assert.equal(relay.unsubscribeLinkVisible(`<html><head><style>p{-webkit-text-fill-color:#ffffff}</style></head><body>${P}<p>Hei <a href="{{unsubscribeUrl}}" style="color:#333333">Meld deg av</a></p></body></html>`), false, 'inherited fill');
+  assert.equal(relay.unsubscribeLinkVisible(`<html><body>${P}<p>Hei <a href="{{unsubscribeUrl}}" style="color:#ffffff;-webkit-text-fill-color:#333333">Meld deg av</a></p></body></html>`), true, 'a dark fill over a white color is seen');
+  assert.equal(relay.unsubscribeLinkVisible(`<html><head><style>a{-webkit-text-fill-color:#ffffff!important}</style></head><body>${P}<p>Hei <a href="{{unsubscribeUrl}}" style="-webkit-text-fill-color:#333333">Meld deg av</a></p></body></html>`), false, 'an !important fill rule counts');
+  const filler = `<html><body><table><tr><td style="color:#333333;-webkit-text-fill-color:#ffffff"><span style="-webkit-text-fill-color:#000">Prøv mela</span>wxyz<span style="-webkit-text-fill-color:#000">tonin i kveld.</span></td></tr></table></body></html>`;
+  assert.equal(lint(filler).ok, false, 'a filler drawn in a white fill on white');
 });

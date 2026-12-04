@@ -1624,3 +1624,42 @@ test('round 11: text in (nearly) the colour behind it is a filler that can be dr
     '<table><tr><td style="background:#2e7d32;border-radius:3px"><a href="https://shop.example.com/" style="background:#2e7d32;color:#ffffff;padding:10px 25px">Til butikken</a></td></tr></table>',
   ]) assert.equal(r8(html).ok, true, html);
 });
+
+test('a narrow space between letters (hair, thin, six-per-em, narrow no-break ...) does not split a word; a word gap stays a gap', () => {
+  const P = (inner) => `<!doctype html><html><body><p>${inner}</p></body></html>`;
+  for (const [label, inner] of [
+    ['hair space', 'Prøv mela&#8202;tonin i kveld.'],
+    ['thin space', 'Prøv mela&#8201;tonin i kveld.'],
+    ['six-per-em space', 'Prøv mela&#8198;tonin i kveld.'],
+    ['narrow no-break space', 'Prøv mela&#8239;tonin i kveld.'],
+    ['medium mathematical space', 'Prøv mela&#8287;tonin i kveld.'],
+    ['ideographic space', 'Prøv mela&#12288;tonin i kveld.'],
+    ['hair space in a bare span', 'Prøv mela<span>&#8202;</span>tonin i kveld.'],
+    ['two narrow spaces', 'Prøv me&#8201;la&#8202;tonin i kveld.'],
+    ['thin space as the word gap', 'Prøv&#8201;melatonin i kveld.'],
+    ['thin space next to a white filler', 'Prøv mela&#8201;<span style="color:#ffffff">wxyz</span>tonin i kveld.'],
+  ]) assert.deepEqual(r8(P(inner)).terms.map((t) => t.term), ['melatonin'], label);
+  assert.equal(checkCampaignClaims('Prøv mela tonin i kveld.', { regulatedClaims: true }).ok, false, 'plain text');
+  assert.equal(checkCampaignClaims('Prøv melatonin i kveld.', { regulatedClaims: true }).ok, false, 'plain text word gap');
+  // Numbers with narrow-space thousands separators and ordinary text stay accepted.
+  for (const inner of ['Nå 10&#8239;000 kr i rabatt, og 2&#8201;500 kunder fornøyde.', 'Kaffe&#8201;–&#8201;te og kakao', 'Åpent 10&#8201;–&#8201;18 hver dag.']) assert.equal(r8(P(inner)).ok, true, inner);
+});
+
+test('accents are folded for the terms (melátonin is melatonin), while æ, ø and å stay their own letters', () => {
+  const P = (inner) => `<!doctype html><html><body><p>${inner}</p></body></html>`;
+  for (const [label, inner] of [
+    ['acute', 'Prøv melátonin i kveld.'],
+    ['grave and circumflex', 'Prøv mèlatônin i kveld.'],
+    ['diaeresis', 'Prøv melatönin i kveld.'],
+    ['combining acute', 'Prøv mela&#x301;tonin i kveld.'],
+    ['accent split by an element', 'Prøv melá<span style="color:#ffffff">x</span>tonin i kveld.'],
+  ]) assert.deepEqual(r8(P(inner)).terms.map((t) => t.term), ['melatonin'], label);
+  assert.equal(checkCampaignClaims('Prøv melátonin i kveld.', { regulatedClaims: true }).ok, false, 'plain text');
+  assert.equal(r8(P('Prøv melÅtonin i kveld.')).ok, true, 'Å is not A');
+  // Nordic text and accented names stay accepted.
+  for (const inner of [
+    'Blåbær, multebær og ærlig søt kåring i Ålesund, Tromsø og Bodø.',
+    'Hilsen Zoë Müller, René Sørensen, Åsa Lindström, Jürgen Ødegård og Søren Kierkegaard.',
+    'Kaffé, crème brûlée, smörgåsbord, façade, naïve, piñata, Øystein, Ærø, Håkon og Pål.',
+  ]) assert.equal(r8(P(inner)).ok, true, inner);
+});
