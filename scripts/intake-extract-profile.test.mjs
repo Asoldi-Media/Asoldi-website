@@ -40,7 +40,7 @@ test('prompts differ by purpose, carry the goal rules, and the hash follows the 
   assert.equal(taskForPurpose('booker'), 'brief.map');
   for (const prompt of [booker, sales, workshop]) {
     assert.match(prompt.system, /website\.goal\.category/);
-    assert.match(prompt.system, /contact \(write or a contact form\)/);
+    assert.match(prompt.system, /contact \(write or a contact form; kontaktskjema\)/);
     assert.match(prompt.system, /lead-capture/);
     assert.match(prompt.system, /never guessed/);
   }
@@ -99,9 +99,14 @@ test('a domain keeps unicode, and a mail address or a free-mail or agency host i
   for (const blocked of [
     'gmail.com', 'hotmail.com', 'outlook.com', 'live.no', 'online.no', 'yahoo.com', 'icloud.com',
     'asoldi.com', 'asoldi.no', 'www.gmail.com', 'post@verksted.example', 'navn@rorlegger.example',
+    'hotmail.no', 'live.com', 'gmail.no', 'mail.hotmail.no', '192.0.2.10', 'http://192.0.2.10/side',
+    '-rorlegger.example', 'rorlegger-.example', 'ror.-nord.example', 'ror.nord-.example',
   ]) {
     assert.deepEqual(kept(blocked), [], blocked);
   }
+  // Punycode and Unicode spellings of one host are the same value.
+  assert.deepEqual(kept('xn--rrlegger-nord-bnb.example'), ['rørlegger-nord.example']);
+  assert.deepEqual(kept('rørlegger-nord.example'), kept('xn--rrlegger-nord-bnb.example'));
 });
 
 test('nav and out-of-scope facts parse, and invalid ones are dropped', () => {
@@ -448,6 +453,62 @@ test('the booker transcript route follows the Maker guards, stores once, and nev
     assert.equal(JSON.stringify(readStoredFirefliesMeeting(salesId)), beforeSalesRecord);
     assert.equal(sales.getSalesClientById(otherClient.id).meetings.some((row) => row.meetingId === storeOnlyId), false);
     assert.equal(sales.getSalesClientById('syn-booker').meetings.some((row) => row.meetingId === storeOnlyId), false);
+
+    // startedAt: a value that is not a date is refused, a valid one is stored as an ISO string, none means now.
+    const badDate = await on.call('/api/maker/clients/syn-booker/booker-transcript', {
+      body: { provider: 'soniox', startedAt: 'not a date', transcript: 'Kunde: Bookerdato er feil.' },
+    });
+    assert.equal(badDate.status, 400);
+    assert.equal((await badDate.json()).code, 'bad-started-at');
+    const dated = await on.call('/api/maker/clients/syn-booker/booker-transcript', {
+      body: { provider: 'soniox', startedAt: '2026-09-01T10:00:00+02:00', transcript: 'Kunde: Bookerdato er riktig.' },
+    });
+    assert.equal(dated.status, 200);
+    assert.equal(readStoredFirefliesMeeting((await dated.json()).meetingId).startedAt, '2026-09-01T08:00:00.000Z');
+
+    // A booker post at the sales meeting's time never takes the sales action's recording.
+    const atTime = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    const actionClient = { id: 'syn-booker' };
+    fireflies.storeFirefliesMeeting({
+      meetingId: 'ff-syn-act-sales', purpose: 'sales', startedAt: atTime, title: 'Salgsmøte', summaryStatus: 'processed',
+      isLive: false, final: true, transcript: 'Selger: hei\nKunde: hei', sentenceCount: 2,
+    });
+    const moteAction = { id: 'act-1', goalKey: 'meetingHeld', presetKey: 'meeting', format: 'mote', dueAt: atTime, title: 'Salgsmøte' };
+    sales.updateSalesClient(actionClient.id, { meetingAt: atTime, agreedTime: true, nextActions: [{ ...moteAction, firefliesMeetingId: 'ff-syn-act-sales' }] });
+    sales.linkMeetingToSalesClient(actionClient.id, { meetingId: 'ff-syn-act-sales', purpose: 'sales', title: 'Salgsmøte', startedAt: atTime, hasTranscript: true, sentenceCount: 2 });
+    const sameTime = await on.call(`/api/maker/clients/${actionClient.id}/booker-transcript`, {
+      body: { provider: 'soniox', startedAt: atTime, transcript: 'Kunde: Bookeren ringer samtidig med salgsmøtet.' },
+    });
+    assert.equal(sameTime.status, 200);
+    const actionNow = sales.getSalesClientById(actionClient.id).nextActions.find((action) => action.id === 'act-1');
+    assert.equal(actionNow.firefliesMeetingId, 'ff-syn-act-sales');
+
+    // At most 5 booker rows per client: the 6th distinct transcript is refused with nothing stored.
+    const bookerRows = () => sales.getSalesClientById('syn-booker').meetings.filter((row) => row.purpose === 'booker').length;
+    const fill = [];
+    while (bookerRows() < 5) {
+      const n = fill.length;
+      const res = await on.call('/api/maker/clients/syn-booker/booker-transcript', {
+        body: { provider: 'soniox', transcript: `Kunde: Ekstra bookersamtale nummer ${n}.` },
+      });
+      assert.equal(res.status, 200);
+      fill.push(await res.json());
+      assert.ok(n < 10);
+    }
+    const sixthText = 'Kunde: Den sjette bookersamtalen.';
+    const sixthId = `booker-${sha256(sixthText).slice(0, 16)}`;
+    const sixth = await on.call('/api/maker/clients/syn-booker/booker-transcript', {
+      body: { provider: 'soniox', transcript: sixthText },
+    });
+    assert.equal(sixth.status, 429);
+    assert.equal((await sixth.json()).code, 'booker-limit');
+    assert.equal(readStoredFirefliesMeeting(sixthId), null);
+    assert.equal(bookerRows(), 5);
+    const dupe = await on.call('/api/maker/clients/syn-booker/booker-transcript', {
+      body: { provider: 'soniox', transcript: TRANSCRIPT },
+    });
+    assert.equal(dupe.status, 200);
+    assert.deepEqual(await dupe.json(), { stored: false, duplicate: true, meetingId });
 
     const logged = [...spy.lines, ...on.seen].join('\n');
     assert.equal(logged.includes(TOKEN), false);

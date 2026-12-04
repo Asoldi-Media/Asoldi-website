@@ -19026,6 +19026,10 @@ app.post('/api/admin/sales/:id/meetings/:meetingId/purpose', salesAuth, (req, re
 
 app.post('/api/admin/fireflies/meetings/:meetingId/refresh', salesAuth, async (req, res) => {
   if (!requireOfferAdmin(req, res)) return;
+  const refreshId = sanitizeText(req.params.meetingId);
+  if (/^booker-/.test(refreshId) || sanitizeText(readStoredFirefliesMeeting(refreshId)?.purpose) === 'booker') {
+    return res.status(409).json({ message: 'En bookersamtale ligger ikke hos Fireflies og kan ikke oppdateres.', code: 'booker-no-refresh' });
+  }
   try {
     const updated = await refreshFirefliesMeeting(req.params.meetingId);
     void persistFirefliesMediaInBackground(updated.meetingId);

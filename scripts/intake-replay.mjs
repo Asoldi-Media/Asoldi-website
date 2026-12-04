@@ -77,10 +77,12 @@ function maskTail(value) {
 }
 
 const EMAIL_RE = /[^\s@]+@[^\s@]+\.[^\s@]+/g;
-const PHONE_RE = /\+\d[\d\s().-]{6,}\d/g;
+const PHONE_RE = /(?:\+|\b)\d[\d\s().-]{6,}\d/g;
+const LINK_RE = /\b(?:tel|mailto):\S+/gi;
 
 function maskLookalikes(value) {
   return String(value ?? '')
+    .replace(LINK_RE, (match) => maskTail(match))
     .replace(EMAIL_RE, (match) => maskTail(match))
     .replace(PHONE_RE, (match) => maskTail(match));
 }

@@ -114,6 +114,15 @@ test('Fireflies URL and meet-link attach a recording to the matching action', ()
   assert.equal(attached.actions.find((action) => action.id === 'na-plan').firefliesMeetingId, 'ff-plan');
 });
 
+test('a booker call gets no Fireflies link and never takes an action\'s recording', () => {
+  assert.equal(firefliesUrlForMeeting({ meetingId: 'booker-0123456789abcdef', purpose: 'booker' }), '');
+  assert.equal(firefliesUrlForMeeting({ meetingId: 'booker-0123456789abcdef' }), '');
+  const actions = [{ id: 'na-sales', presetKey: 'meeting', format: 'mote', dueAt: PLANNING_AT, firefliesMeetingId: 'ff-sales-1' }];
+  const attached = attachFirefliesToMatchingAction(actions, { meetingId: 'booker-0123456789abcdef', purpose: 'booker', startedAt: PLANNING_AT });
+  assert.equal(attached.actionId, '');
+  assert.equal(attached.actions[0].firefliesMeetingId, 'ff-sales-1');
+});
+
 test('open offers seed every transcript and toggle membership', () => {
   const row = client();
   const seeded = seedOfferMeetingIds({ status: 'draft' }, row);

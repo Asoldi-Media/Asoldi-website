@@ -6,6 +6,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { maskStdoutValue } from './intake-replay.mjs';
 
 const repo = fileURLToPath(new URL('..', import.meta.url));
 const script = join(repo, 'scripts', 'intake-replay.mjs');
@@ -73,4 +74,12 @@ test('an --out directory inside the repository is refused', () => {
   assert.match(result.stderr, /refusing --out inside the repository/);
   assert.equal(existsSync(inside), false);
   assert.equal(`${result.stdout}${result.stderr}`.includes(sentence), false);
+});
+
+test('stdout masks phone numbers with and without a plus, and whole tel: and mailto: values', () => {
+  const shown = maskStdoutValue('website.goal.text', 'Ring 47000000111 eller +47 000 00 112 eller 000 00 113, tel:+4700000114, mailto:ola@firma.example');
+  for (const raw of ['47000000111', '000 00 112', '000 00 113', '+4700000114', 'ola@firma.example', 'firma.example']) {
+    assert.equal(shown.includes(raw), false, raw);
+  }
+  assert.equal(shown.includes('•••'), true);
 });

@@ -272,6 +272,24 @@ test('step: keyword talk an extraction did not quote is still sent to the second
   assert.equal(llm.calls.length, 1);
 });
 
+test('a booker call is no source for agreed keywords, in the extraction items or the second pass', async () => {
+  const transcript = 'Booker: Hva vil dere bli funnet på?\nKunde: Vi vil rangere på kajakkutleie Eksempelby, det er hovedsaken.';
+  const item = { type: 'agreedKeyword', phrase: 'kajakkutleie Eksempelby', quote: 'Vi vil rangere på kajakkutleie Eksempelby', speaker: 'Kunde', meetingId: 'booker-1', purpose: 'booker', chunkSha: 'x' };
+  assert.deepEqual(kw.proposalsFromExtraction([item], { brandName: 'Eksempel Padling AS' }).proposals, []);
+  const client = { id: 'syn-kw-booker', businessName: 'Eksempel Padling AS' };
+  const llm = stubLlm([{ keywords: [{ phrase: 'kajakkutleie Eksempelby', quote: 'Vi vil rangere på kajakkutleie Eksempelby', speaker: 'Kunde' }] }]);
+  const deps = {
+    readExtraction: () => ({ inputHash: 'hb', items: [item] }),
+    readTranscripts: () => [{ meetingId: 'booker-1', purpose: 'booker', transcript }],
+    llm,
+    isRegulated: () => false,
+  };
+  const result = await kw.runTranscriptKeywordStep(stepCtx({ settings: settingsWith({}, ['syn-kw-booker']), deps }), client);
+  assert.equal(llm.calls.length, 0);
+  assert.deepEqual(result.added || [], []);
+  assert.equal((record.readSeoRecord('syn-kw-booker')?.agreedKeywords || []).length, 0);
+});
+
 test('step: without a brief extraction the second pass reads the chunks with keyword talk; a halted pass keeps no hash', async () => {
   const fixture = fixtures['tea-shop'];
   const client = { id: 'syn-kw-tea', businessName: fixture.business.name };
