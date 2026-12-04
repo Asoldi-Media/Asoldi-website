@@ -460,8 +460,16 @@ test('the booker transcript route follows the Maker guards, stores once, and nev
     });
     assert.equal(badDate.status, 400);
     assert.equal((await badDate.json()).code, 'bad-started-at');
+    // Only an ISO instant with Z or an offset on a real calendar day counts; nothing is stored for the others.
+    for (const startedAt of ['1', '2026-02-30T10:00:00Z', '2026-09-01T10:00:00', '2026-09-01 (x)', 1767225600000]) {
+      const loose = await on.call('/api/maker/clients/syn-booker/booker-transcript', {
+        body: { provider: 'soniox', startedAt, transcript: 'Kunde: Bookerdato er løs.' },
+      });
+      assert.equal(loose.status, 400, String(startedAt));
+      assert.equal((await loose.json()).code, 'bad-started-at');
+    }
     const dated = await on.call('/api/maker/clients/syn-booker/booker-transcript', {
-      body: { provider: 'soniox', startedAt: '2026-09-01T10:00:00+02:00', transcript: 'Kunde: Bookerdato er riktig.' },
+      body: { provider: 'soniox', startedAt: ' 2026-09-01T10:00:00+02:00 ', transcript: 'Kunde: Bookerdato er riktig.' },
     });
     assert.equal(dated.status, 200);
     assert.equal(readStoredFirefliesMeeting((await dated.json()).meetingId).startedAt, '2026-09-01T08:00:00.000Z');

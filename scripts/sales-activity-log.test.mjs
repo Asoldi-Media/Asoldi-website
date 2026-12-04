@@ -117,6 +117,8 @@ test('Fireflies URL and meet-link attach a recording to the matching action', ()
 test('a booker call gets no Fireflies link and never takes an action\'s recording', () => {
   assert.equal(firefliesUrlForMeeting({ meetingId: 'booker-0123456789abcdef', purpose: 'booker' }), '');
   assert.equal(firefliesUrlForMeeting({ meetingId: 'booker-0123456789abcdef' }), '');
+  // A Fireflies recording an admin tagged as booker keeps its Fireflies link.
+  assert.equal(firefliesUrlForMeeting({ meetingId: '01JFAKEFFID0000', purpose: 'booker', transcriptUrl: 'https://app.fireflies.ai/view/01JFAKEFFID0000' }), 'https://app.fireflies.ai/view/01JFAKEFFID0000');
   const actions = [{ id: 'na-sales', presetKey: 'meeting', format: 'mote', dueAt: PLANNING_AT, firefliesMeetingId: 'ff-sales-1' }];
   const attached = attachFirefliesToMatchingAction(actions, { meetingId: 'booker-0123456789abcdef', purpose: 'booker', startedAt: PLANNING_AT });
   assert.equal(attached.actionId, '');
