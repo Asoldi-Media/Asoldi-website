@@ -344,7 +344,7 @@ test('a page named after a person never gets a route made from the role word', (
   assert.equal(JSON.stringify(brief).includes('Torleif'), false);
 });
 
-test("a '*' block list (defence in depth) still blocks meeting phones and phone links, and leaves free text, dates and Kundedata alone", () => {
+test("a '*' block list (defence in depth) blocks meeting phones, phone links and every 8+ digit run in meeting text; Kundedata stays", () => {
   const brief = namesBrief({
     extra: { phoneBlockKeys: ['*'] },
     bank: { generalInfo: { companyPhone: '+47 22 00 00 01' } },
@@ -355,7 +355,8 @@ test("a '*' block list (defence in depth) still blocks meeting phones and phone 
       fact('importantLinks', 'WhatsApp https://wa.me/4799999999', 'workshop'),
     ],
   });
-  assert.equal(brief.followUps[0].text, 'Kampanje 01.12.2026 - 15.12.2026, orgnr 923 456 789, pris kr 12 500 000, åpent 0800-1600');
+  // The brief-wide backstop takes every run of 8 or more digits out of meeting text while the store is unreadable.
+  assert.equal(brief.followUps[0].text, 'Kampanje [nummer], orgnr [nummer], pris kr [nummer], åpent [nummer]');
   assert.equal(brief.facts.contact.phone, '+47 22 00 00 01');
   assert.equal(brief.profile.website.goal?.url, undefined);
   assert.deepEqual(brief.facts.importantLinks, []);
@@ -534,4 +535,137 @@ test('a logo text whose words stand in the card brand name is kept; without it t
 test('in a comma list only the piece that holds the blocked number is replaced', () => {
   const brief = namesBrief({ cl: { contactPhone: '+47 000 00 123' }, items: [ask('Numrene er 22 33 44 55, 000 00 123'), ask('Åpent 9-16, 000 00 123'), ask('Priser 450, 550, 650. Ring 000 00 123'), ask('Ring 000, 00, 123')] });
   assert.deepEqual(brief.directives.map((row) => row.ask), ['Numrene er 22 33 44 55, [nummer]', 'Åpent 9-16, [nummer]', 'Priser 450, 550, 650. Ring [nummer]', 'Ring [nummer]']);
+});
+
+// ---------------------------------------------------------------- round 7: source fixes and the brief-wide backstop
+
+test('titles and descriptions after a stored name are no name parts', () => {
+  const cases = [
+    ['Ola Kundesen, daglig leder', ['Daglig leder skal ha eget bilde', 'Daglig drift vises på forsiden', 'Ola sender bilder'], ['Daglig leder skal ha eget bilde', 'Daglig drift vises på forsiden', 'kunden sender bilder']],
+    ['Ola Kundesen fra regnskap', ['Fra mandag skal siden være oppe', 'Regnskap og lønn som tjeneste'], ['Fra mandag skal siden være oppe', 'Regnskap og lønn som tjeneste']],
+    ['Kari Fiktivsen og mannen', ['Mannen bak disken', 'Kari sender bilder'], ['Mannen bak disken', 'kunden sender bilder']],
+    ['Torleif Selgersen - salgssjef', ['Salgssjef ringer', 'Torleif Selgersen ringer'], ['Salgssjef ringer', 'kunden ringer']],
+  ];
+  for (const [stored, asks, expected] of cases) {
+    const brief = namesBrief({ cl: { contactPerson: stored }, items: asks.map((row) => ask(row)) });
+    assert.deepEqual(brief.directives.map((row) => row.ask), expected, stored);
+  }
+});
+
+test('a stop-word surname or an apostrophe genitive as the next word still makes no street', () => {
+  let brief = namesBrief({ cl: { contactPerson: 'Anne Kari Berg' }, items: [ask('Kari Bergs plass i teamet'), ask('Kari Bergs vei til suksess')] });
+  assert.deepEqual(brief.directives.map((row) => row.ask), ['kunden Bergs plass i teamet', 'kunden Bergs vei til suksess']);
+  brief = namesBrief({ cl: { contactPerson: 'Anne Kristine Holt' }, items: [ask("Kristine Holt's plass i teamet"), ask('Kristine Holt’s plass i teamet')] });
+  assert.deepEqual(brief.directives.map((row) => row.ask), ['kundens plass i teamet', 'kundens plass i teamet']);
+});
+
+test('names stored surname first, without a space after the comma or in reverse order, are matched', () => {
+  let brief = namesBrief({ cl: { contactPerson: 'Holt,Kristine' }, items: [ask('Kristine sender bilder og Holt ringer; Kristine Holt kommer')] });
+  assert.equal(brief.directives[0].ask, 'kunden sender bilder og kunden ringer; kunden kommer');
+  brief = namesBrief({ cl: { contactPerson: 'Holt, Anne Kristine' }, items: [ask('anne holt ringer; Anne Holt ringer')] });
+  assert.equal(brief.directives[0].ask, 'kunden ringer; kunden ringer');
+  brief = namesBrief({ cl: { contactPerson: 'Fiktivsen Kari' }, items: [ask('kari fiktivsen ringer')] });
+  assert.equal(brief.directives[0].ask, 'kunden ringer');
+});
+
+test('every Unicode space and dash joins a call number; a number split by commas after a copy goes too', () => {
+  const variants = ['000 00 123', '000 00 123', '000—00—123', '000 00\n123', '000 00 123', '000 00 123'];
+  const brief = namesBrief({ cl: { contactPhone: '+47 000 00 123' }, items: [...variants.map((row) => ask(`Ring ${row} i dag`)), ask('Tlf 000 00 123, 000, 00, 123')] });
+  assert.deepEqual(brief.directives.map((row) => row.ask), [...variants.map(() => 'Ring [nummer] i dag'), 'Tlf [nummer]']);
+});
+
+const SEPARATED = {
+  thin: '000 00 123',
+  figure: '000 00 123',
+  nbsp: '000 00 123',
+  newline: '000 00\n123',
+  enDash: '000–00–123',
+  dots: '000.00.123',
+  colon: '000:00:123',
+  mixed: '+47 (000) -00. 123',
+  digits: '0 0 0 0 0 1 2 3',
+  glued: '4700000123',
+};
+const NAMES = ['Kari  Marie Fiktivsen', 'KARI FIKTIVSEN', 'kari fiktivsen', 'Fiktivsen Kari', 'Fiktivsen,\nKari', 'ｋａｒｉ ｆｉｋｔｉｖｓｅｎ'];
+
+function digitCollapsed(value) {
+  return String(value).replace(/(?<=\d)[^\p{L}\d]{1,4}(?=\d)/gu, '');
+}
+
+// Strings of the brief with their key; ids and hashes are machine values (a fact id is f-<12 hex>).
+function textStrings(value, key = '', out = []) {
+  if (typeof value === 'string') {
+    if (!['id', 'factId', 'meetingId', 'supersededBy', 'sha256', 'inputHash', 'promptHash'].includes(key)) out.push(value);
+  } else if (Array.isArray(value)) value.forEach((row) => textStrings(row, key, out));
+  else if (value && typeof value === 'object') Object.entries(value).forEach(([name, row]) => textStrings(row, name, out));
+  return out;
+}
+
+function folded(value) {
+  return String(value).normalize('NFKC').toLowerCase().replace(/[\s\p{Zs}]+/gu, ' ');
+}
+
+test('the brief-wide backstop: no blocked number in any digit-collapsed string and no known full name anywhere', () => {
+  const texts = [];
+  for (const number of Object.values(SEPARATED)) texts.push(`Ring ${number} i morgen`);
+  for (const name of NAMES) texts.push(`${name} vil ha blå knapp`);
+  let index = 0;
+  const pick = () => texts[index++ % texts.length];
+  const items = [];
+  for (let round = 0; round < texts.length; round += 1) {
+    const text = pick();
+    items.push(
+      ask(text, { area: 'hero', quote: text }),
+      { ...ask(text), type: 'iteration', id: `it-${round}` },
+      { ...followUp(text), channel: `sms ${Object.values(SEPARATED)[round % 10]}` },
+      { ...BASE, id: `pr-${round}`, type: 'promise', featureKey: 'booking', text, quote: text },
+      { ...BASE, id: `rq-${round}`, type: 'request', kind: 'content', text, quote: text },
+      { ...BASE, id: `oq-${round}`, type: 'openQuestion', text, quote: text },
+      { ...BASE, id: `ap-${round}`, type: 'approvalSignal', text, quote: text },
+      fact('positioning.story', text, 'workshop'),
+      fact('website.goal.text', text, 'workshop'),
+      fact('importantLinks', `${text} https://kafe.example/x`, 'workshop'),
+      fact('products.productFacts', text, 'workshop'),
+      fact('previewFeedback', text, 'workshop'),
+      fact('contact.address', text, 'workshop'),
+      fact('logo.wordmarkSpec.text', text, 'workshop'),
+      { ...fact('claims.stats', '5', 'workshop'), number: 5, unit: text, label: text },
+    );
+  }
+  const brief = namesBrief({
+    cl: { contactPerson: 'Kari Marie Fiktivsen', contactPhone: '+47 000 00 123', businessName: 'Eksempel Kafe AS' },
+    items,
+    extra: {
+      projectDocument: { todos: texts.map((text, row) => ({ id: `t${row}`, category: ['Innhold', 'Utenfor scope', 'Åpne beslutninger'][row % 3], title: text, detail: text })) },
+      offer: { id: 'o1', status: 'accepted', products: [{ name: texts[0], includes: texts }], clientIntent: { headline: texts[11], wants: texts } },
+      changeRequests: texts.map((text, row) => ({ id: `c${row}`, type: 'text', title: text, status: 'open' })),
+      seo: { agreedKeywords: texts.map((text) => ({ keyword: 'frisør', status: 'approved', source: 'transcript', quote: text })) },
+      media: texts.map((text, row) => ({ id: `m${row}`, bucket: 'gallery', fileName: `bilde-${row}.jpg`, credit: text })),
+    },
+  });
+  const all = textStrings(brief);
+  const names = ['kari fiktivsen', 'fiktivsen kari', 'kari marie fiktivsen'];
+  for (const value of all) {
+    assert.equal(digitCollapsed(value).includes('00000123'), false, `number in ${JSON.stringify(value)}`);
+    for (const name of names) assert.equal(folded(value).includes(name), false, `name in ${JSON.stringify(value)}`);
+  }
+  assert.ok(brief.stats.backstopRedactions > 0, 'the backstop caught what the field pass missed');
+});
+
+test('the backstop leaves Kundedata and admin-review values alone and counts nothing on a clean brief', () => {
+  const clean = namesBrief({ cl: { contactPerson: 'Kari Fiktivsen', contactPhone: '+47 000 00 123' }, items: [ask('Bytt hero-bildet')] });
+  assert.equal(clean.stats.backstopRedactions, 0);
+  const brief = assembleBrief({
+    client: { id: 'syn-exempt', contactPerson: 'Kari Fiktivsen', contactPhone: '+47 000 00 123' },
+    sources: sources({ generalInfo: { companyPhone: '000:00:123' }, websiteCreatorQuestions: { businessStory: 'Kari Fiktivsen startet salongen', mainCtaUrl: 'tel:000:00:123' } }),
+    extraction: { items: [fact('positioning.audience', 'Ring 000:00:123', 'workshop'), fact('positioning.toneOfVoice', 'Som Kari Fiktivsen', 'workshop')] },
+    reviews: { facts: { 'positioning.toneOfVoice': { status: 'accepted', value: 'Varm, slik Kari Fiktivsen snakker', by: 'anna', at: '2026-12-01T10:00:00.000Z' } } },
+    now: new Date('2026-12-04T03:00:00Z'),
+  });
+  assert.equal(brief.facts.contact.phone, '000:00:123', 'Kundedata phone');
+  assert.equal(brief.facts.positioning.story, 'Kari Fiktivsen startet salongen', 'Kundedata story');
+  assert.equal(brief.facts.positioning.toneOfVoice, 'Varm, slik Kari Fiktivsen snakker', 'admin review value');
+  assert.equal(brief.profile.website.goal.url, 'tel:000:00:123', 'Kundedata goal link in the profile');
+  assert.equal(brief.facts.positioning.audience, 'Ring [nummer]', 'a meeting value with the same number is not exempt');
+  assert.equal(brief.factSources['positioning.audience'].quote, 'Ring [nummer]');
 });

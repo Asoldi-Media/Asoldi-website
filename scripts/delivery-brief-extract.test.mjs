@@ -890,3 +890,57 @@ test('a quote from the name pass fails the plain verifier with a role as speaker
   assert.equal(verifier.verify(quote, { speaker: 'client' }).ok, false);
   assert.equal(verifier.verifyRedacted(quote).ok, true);
 });
+
+test('verifyRedacted: a name slot never takes a negation, a filler word, more than 3 tokens or a lower-case start', async () => {
+  const transcript = [
+    'Kunde: Han sa at Kari ikke vil ha nettbutikk på siden.',
+    'Selger: Vi lager ikke booking for kunden nå.',
+    'Kunde: Jeg vil aldri ha popup, sier Kari Fiktivsen.',
+    'Kunde: Ring meg på 000 00 123 om logoen, ikke på 22 33 44 55.',
+    'Selger: Bildene fra Ola kommer neste uke, ikke logoen.',
+    'Kunde: Prisen er 12 000 kroner og ikke mer.',
+  ].join('\n');
+  const verifier = createQuoteVerifier(transcript);
+  for (const quote of [
+    'kunden vil ha nettbutikk på siden',
+    'at kunden vil ha nettbutikk',
+    'Vi lager kunden booking',
+    'Vi lager kunden nå',
+    'Jeg vil kunden ha popup',
+    'Ring meg på [nummer] om logoen, kunden på [nummer]',
+    'Bildene fra kunden ikke logoen',
+    'Prisen er [nummer] kroner og kunden',
+    'kunden ha nettbutikk',
+  ]) assert.equal(verifier.verifyRedacted(quote).ok, false, quote);
+  // Real redacted quotes still pass.
+  assert.equal(verifier.verifyRedacted('Jeg vil aldri ha popup, sier kunden').ok, true);
+  assert.equal(verifier.verifyRedacted('Han sa at kunden ikke vil ha nettbutikk').ok, true);
+  assert.equal(verifier.verifyRedacted('Ring meg på [nummer] om logoen, ikke på [nummer]').ok, true);
+  // Speaker by role, as the golden check maps it.
+  assert.equal(verifier.verifyRedacted('Jeg vil aldri ha popup, sier kunden', { acceptSpeaker: (label) => label === 'Kunde' }).ok, true);
+  assert.equal(verifier.verifyRedacted('Jeg vil aldri ha popup, sier kunden', { acceptSpeaker: (label) => label === 'Selger' }).how, 'speaker-mismatch');
+});
+
+test('verifyRedacted stays fast with many slots in a row (memoized)', () => {
+  const words = Array.from({ length: 120 }, (_, i) => `Ord${'abcdefghij'[i % 10]}`).join(' ');
+  const verifier = createQuoteVerifier(`Kunde: ${words}.`);
+  const started = Date.now();
+  for (const count of [6, 8, 10, 12]) verifier.verifyRedacted(`${Array(count).fill('kunden').join(' ')} zzz`);
+  assert.ok(Date.now() - started < 2000);
+});
+
+test('verifyRedacted is for the golden check only: no lib/ file calls it', async () => {
+  const { readdirSync, readFileSync, statSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const root = new URL('../lib/', import.meta.url).pathname;
+  const callers = [];
+  const walk = (dir) => {
+    for (const name of readdirSync(dir)) {
+      const path = join(dir, name);
+      if (statSync(path).isDirectory()) walk(path);
+      else if (/\.(m?js)$/.test(name) && /\.verifyRedacted\(/.test(readFileSync(path, 'utf8'))) callers.push(path);
+    }
+  };
+  walk(root);
+  assert.deepEqual(callers, []);
+});
