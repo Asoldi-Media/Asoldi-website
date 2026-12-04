@@ -26,7 +26,6 @@ const BASE = { meetingId: 'm-ws', purpose: 'workshop', startedAt: '2026-11-20T09
 //   stat                            a stat with this number (output: the number of stats left)
 //   kundedata:<generalInfo key>:<facts path>, admin:<facts path>
 //   navFact:<route|parent|value>    a website.routing.nav fact { value, route, parent } after the item pass
-// schema: false skips the schema check for a row whose input the extractor would not produce.
 // expect: the exact output (null: the entry is dropped); absent: strings the output must not contain.
 const ROWS = [
   // Full names in any form (rounds 2-8).
@@ -79,6 +78,15 @@ const ROWS = [
   { id: 'brand name', field: 'ask', input: 'Eksempel Salong holder åpent', expect: 'Eksempel Salong holder åpent' },
   { id: 'hyphenated brand', brand: 'Kari-Fiktivsen AS', field: 'ask', input: 'Velkommen til Kari-Fiktivsen', expect: 'Velkommen til Kari-Fiktivsen' },
   { id: 'hyphenated brand with company form', brand: 'Kari-Fiktivsen AS', field: 'ask', input: 'Kari-Fiktivsen AS leverer', expect: 'Kari-Fiktivsen AS leverer' },
+  { id: 'brand stored without ø, written with ø', names: ['Marit Bjørnstad'], brand: 'Bjornstad Bil AS', field: 'ask', input: 'Marit Bjørnstad eier Bjørnstad Bil AS', expect: 'kunden eier Bjørnstad Bil AS' },
+  { id: 'brand stored with ø, written without ø', names: ['Marit Bjornstad'], brand: 'Bjørnstad Bil AS', field: 'ask', input: 'Marit Bjornstad eier Bjornstad Bil AS', expect: 'kunden eier Bjornstad Bil AS' },
+  // A company form in capitals is no folded surname: "Tor AS" is no "Tor Ås" (the first name alone
+  // still follows the single-part rule).
+  { id: 'company form is no folded surname', names: ['Tor Ås'], field: 'ask', input: 'Tor AS leverer rør', expect: 'kunden AS leverer rør', absent: ['kunden leverer'] },
+  { id: 'company form at the end', names: ['Tor Ås'], field: 'ask', input: 'Vi kjøper fra Tor AS', expect: 'Vi kjøper fra kunden AS' },
+  { id: 'the surname itself', names: ['Tor Ås'], field: 'ask', input: 'Tor Ås ringer', expect: 'kunden ringer' },
+  { id: 'the surname in capitals', names: ['Tor Ås'], field: 'ask', input: 'TOR ÅS ringer', expect: 'kunden ringer' },
+  { id: 'a surname that is a company form', names: ['Per Da'], field: 'ask', input: 'Per DA ringer', expect: 'kunden ringer' },
 
   // Call numbers (rounds 2-8).
   { id: 'number', field: 'ask', input: 'Ring 400 00 123', expect: 'Ring [nummer]' },
@@ -155,8 +163,13 @@ const ROWS = [
   { id: 'bare name at socials', field: 'fact:socials.facebook', input: 'Kari Fiktivsen', expect: 'kunden' },
   { id: 'free text at goal.url', field: 'fact:website.goal.url', input: 'Ring Kari Fiktivsen', expect: 'Ring kunden' },
   { id: 'free text at domain.name', field: 'fact:website.domain.name', input: 'Kari Fiktivsen sitt eget domene', absent: ['fiktivsen', 'Fiktivsen'] },
-  // An off-list goal.category is not valid in the brief either (open item, outside P1): names only here.
-  { id: 'free text at goal.category', field: 'fact:website.goal.category', input: 'booking hos Kari Fiktivsen', absent: ['fiktivsen', 'Fiktivsen'], schema: false },
+  // Enum fields take only the schema's values: free text there is no candidate and the field stays open.
+  { id: 'free text at goal.category', field: 'fact:website.goal.category', input: 'booking hos Kari Fiktivsen', expect: undefined },
+  { id: 'off-list goal.category', field: 'fact:website.goal.category', input: 'bestilling', expect: undefined },
+  { id: 'listed goal.category stays', field: 'fact:website.goal.category', input: 'book', expect: 'book' },
+  { id: 'off-list domain.ownership', field: 'fact:website.domain.ownership', input: 'Kari Fiktivsen eier domenet', expect: undefined },
+  { id: 'listed domain.ownership stays', field: 'fact:website.domain.ownership', input: 'owned', expect: 'owned' },
+  { id: 'off-list domain.setup', field: 'fact:website.domain.setup', input: 'venter på Kari', expect: undefined },
 
   // Fact routes and parents (P3 nav facts; round 10).
   { id: 'nav fact route with a name is made again', field: 'navFact:route', input: { value: 'Om Kari', route: '/om-kari', parent: 'Kari sine tjenester' }, absent: ['kari', 'kunden'] },
@@ -277,7 +290,6 @@ for (const row of ROWS) {
       if ('expect' in row) assert.deepEqual(value, row.expect, `${row.field} ${JSON.stringify(row.input)}`);
       for (const part of row.absent || []) assert.equal(String(value ?? '').includes(part), false, `${row.field} ${JSON.stringify(row.input)} -> ${JSON.stringify(value)} holds ${part}`);
     }
-    if (row.schema === false) return;
     const checked = validateDeliveryBrief(brief);
     assert.equal(checked.valid, true, JSON.stringify(checked.errors));
   });
