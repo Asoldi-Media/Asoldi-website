@@ -1,7 +1,7 @@
 // Draft checks for a generated post (lib/seo-ops/blog-qa.js). Invented businesses only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { acceptDraft, countPhrase, countWords, h2Count } from '../lib/seo-ops/blog-qa.js';
+import { acceptDraft, countPhrase, countWords, h2Count, isRegulatedBrief, linkFindings } from '../lib/seo-ops/blog-qa.js';
 
 const cleanExtract = async () => ({ claims: [] });
 
@@ -294,4 +294,55 @@ test('only href on an anchor is allowed, and a title containing < is rejected', 
 test('a soft hyphen does not hide a repeated keyword', async () => {
   const result = await verdict({ tail: '<p>sykkel&shy;verksted, sykkel&shy;verksted, sykkel&shy;verksted.</p>' });
   assert.equal(result.reason, 'keyword-count');
+});
+
+test('inline tags and comments do not hide a blocked word', async () => {
+  const cases = [
+    ['<p>Noen spør om melatonin.</p>', '<p>Noen spør om mel<em>a</em>tonin.</p>'],
+    ['<p>Mange sliter med søvnløshet.</p>', '<p>Mange sliter med s<strong>øvnløshet</strong>.</p>'],
+    ['<p>Noen spør om melatonin.</p>', '<p>Noen spør om mel<!-- -->atonin.</p>'],
+    ['<p>Noen spør om melatonin.</p>', '<p>Noen spør om mel<?x?>atonin.</p>'],
+  ];
+  for (const [plainTail, splitTail] of cases) {
+    const plainResult = await verdict({ tail: plainTail });
+    const split = await verdict({ tail: splitTail });
+    assert.equal(plainResult.ok, false, plainTail);
+    assert.equal(split.reason, plainResult.reason, splitTail);
+  }
+  assert.equal(linkFindings('<p>mel<!-- -->atonin</p>').blocked, true);
+  assert.equal(linkFindings('<p>mel<?x?>atonin</p>').blocked, true);
+  assert.equal(linkFindings('<p>Trykk <3</p>').blocked, false);
+  const note = await verdict({ tail: '<p>En merknad <!-- intern --> her.</p>' });
+  assert.equal(note.reason, 'link');
+});
+
+test('an ampersand left in front of a name or a hash is rejected', async () => {
+  const legacy = await verdict({ tail: '<p>Mange sliter med s&oslashvnl&oslashshet.</p>' });
+  assert.equal(legacy.reason, 'entity');
+  const hash = await verdict({ tail: '<p>Noen spør om mel&#atonin.</p>' });
+  assert.equal(hash.reason, 'entity');
+});
+
+test('an href must be a site path or an http(s) url', async () => {
+  const script = await verdict({ hrefs: ['javascript:alert(1)'] }, { allowLinks: ['javascript:alert(1)'] });
+  assert.equal(script.reason, 'link');
+  const mail = await verdict({ hrefs: ['mailto:post@example.invalid'] }, { allowLinks: ['mailto:post@example.invalid'] });
+  assert.equal(mail.reason, 'link');
+  const path = await verdict({ hrefs: ['/kontakt'] });
+  assert.equal(path.ok, true, path.reason);
+  const https = await verdict(
+    { hrefs: ['https://partner.example.invalid/side'] },
+    { allowLinks: ['https://partner.example.invalid/side'] },
+  );
+  assert.equal(https.ok, true, https.reason);
+});
+
+test('a v2 brief wrapper is regulated the same way as a flat brief', () => {
+  assert.equal(isRegulatedBrief({ version: 2, brief: { industry: 'klinikk' } }), true);
+  assert.equal(isRegulatedBrief({ version: 2, brief: { industry: 'verksted', regulated: true } }), true);
+  assert.equal(isRegulatedBrief({ version: 2, brief: { industry: 'bakeri' }, approval: 'asoldi+client' }), true);
+  assert.equal(isRegulatedBrief({ version: 2, brief: { industry: 'bakeri' }, claimsPolicy: { failClosed: true } }), true);
+  assert.equal(isRegulatedBrief({ version: 2, brief: { industry: 'bakeri' } }), false);
+  assert.equal(isRegulatedBrief({ industry: 'klinikk' }), true);
+  assert.equal(isRegulatedBrief({ industry: 'verksted' }), false);
 });

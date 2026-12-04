@@ -41,4 +41,8 @@ test('the post signature is taken from the title and the text of the body', () =
   assert.equal(textOfPost(post).includes('verksted'), true);
   assert.equal(textOfPost(post).includes('<strong>'), false);
   assert.deepEqual(minhash(textOfPost(post)), minhash('Sykkelverksted\nEt verksted i Solvik.'));
+  const encoded = textOfPost({ title: 'S&oslash;vn', html: '<p>mel<em>a</em>tonin</p>' });
+  assert.equal(encoded.includes('melatonin'), true);
+  assert.equal(encoded.includes('Søvn'), true);
+  assert.equal(encoded.includes('<em>'), false);
 });

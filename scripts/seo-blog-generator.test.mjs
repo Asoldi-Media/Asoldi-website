@@ -87,7 +87,10 @@ test('a kept draft is signed, carries a library image with alt text, and is book
   assert.equal(result.regenerations, 0);
   assert.equal(calls[0].task, BLOG_TASK);
   assert.equal(calls[0].ctx.step, BLOG_PURPOSE);
-  assert.equal(calls[0].ctx.synthetic, true);
+  assert.equal(calls[0].ctx.dataClass, 'business');
+  assert.equal(calls[0].ctx.synthetic, undefined);
+  assert.equal(calls[0].ctx.profile, undefined);
+  assert.equal(result.post.minhashVersion, 2);
   assert.deepEqual(result.post.featuredImage, { url: '/media/verksted.jpg', alt: 'Arbeidsbenk med et sykkelhjul' });
   assert.equal(result.post.minhash.length, MINHASH_VALUES);
   assert.deepEqual(result.post.minhash, minhash(textOfPost(result.post)));
@@ -430,28 +433,84 @@ test('a brief that is not an object returns brief-invalid and makes no call', as
   assert.equal(calls.length, 0);
 });
 
-test('blog.similarityMax from seo-ops settings replaces the default limits', async () => {
+test('blog.similarityMax uses a number in (0, 1] and otherwise the default', async () => {
   const prev = { title: 'Service på sykkelen før våren', html: goodHtml() };
   const same = goodDraft();
-  const { llm } = stubLlm(() => ({ data: same, provider: 'claude', model: 'claude-haiku-5-5', usd: 0 }));
-  const kept = await generateBlogPost({
+  const unrelated = { title: 'Qwertyuiop', html: '<p>asdfghjkl zxcvbnm qwerty uiop asdf</p>' };
+  for (const bad of [null, '', 0, 50]) {
+    const { llm } = stubLlm(() => ({ data: same, provider: 'claude', model: 'claude-haiku-5-5', usd: 0 }));
+    const copy = await generateBlogPost({
+      brief: baseBrief,
+      llm,
+      extract: cleanExtract,
+      sitePosts: [prev],
+      settings: { blog: { similarityMax: { site: bad, network: bad } } },
+    });
+    assert.equal(copy.reason, 'similar-site', JSON.stringify(bad));
+    const { llm: openLlm } = stubLlm(() => ({ data: same, provider: 'claude', model: 'claude-haiku-5-5', usd: 0 }));
+    const open = await generateBlogPost({
+      brief: baseBrief,
+      llm: openLlm,
+      extract: cleanExtract,
+      sitePosts: [unrelated],
+      settings: { blog: { similarityMax: { site: bad, network: bad } } },
+    });
+    assert.equal(open.ok, true, `${JSON.stringify(bad)} ${open.reason}`);
+  }
+  const quote = 'Verkstedet holder stengt mellom jul og nyttår, og åpner igjen andre januar klokken ni.';
+  const shortPrev = { title: 'Nyhet', html: `<p>${quote}</p>` };
+  const filler = Array.from({ length: 650 }, (_, i) => `ord${i % 37}`).join(' ');
+  const html = `<p>sykkelverksted er arbeidet dette innlegget handler om.</p><h2>Del 1</h2><p>${filler}</p><h2>Del 2</h2><p>Avsnitt</p><h2>Del 3</h2><p>Avsnitt</p><p>${quote}</p>`;
+  const data = { title: 'sykkelverksted for hverdagen', html };
+  const score = jaccard(textOfPost(shortPrev), textOfPost(data));
+  assert.ok(score > 0 && score < 0.5, String(score));
+  const { llm: customLlm } = stubLlm(() => ({ data, provider: 'claude', model: 'claude-haiku-5-5', usd: 0 }));
+  const custom = await generateBlogPost({
     brief: baseBrief,
+    llm: customLlm,
+    extract: cleanExtract,
+    sitePosts: [shortPrev],
+    settings: { blog: { similarityMax: { site: score / 2 } } },
+  });
+  assert.equal(custom.reason, 'similar-site', String(score));
+});
+
+test('a brief cannot set the profile or the synthetic flag', async () => {
+  const { llm, calls, ledger } = stubLlm(() => ({ data: goodDraft(), provider: 'claude', model: 'claude-haiku-5-5', usd: 0 }));
+  const out = await generateBlogPost({
+    brief: { ...baseBrief, profile: 'test', synthetic: true },
     llm,
+    ledger,
     extract: cleanExtract,
-    sitePosts: [prev],
-    networkPosts: [prev],
-    settings: { blog: { similarityMax: { site: 1.01, network: 1.01 } } },
   });
-  assert.equal(kept.ok, true, kept.reason);
-  const { llm: tightLlm } = stubLlm(() => ({ data: same, provider: 'claude', model: 'claude-haiku-5-5', usd: 0 }));
-  const tight = await generateBlogPost({
-    brief: baseBrief,
-    llm: tightLlm,
+  assert.equal(out.ok, true, out.reason);
+  assert.equal(calls[0].ctx.dataClass, 'business');
+  assert.notEqual(calls[0].ctx.profile, 'test');
+  assert.notEqual(calls[0].ctx.synthetic, true);
+  assert.notEqual(ledger.rows[0].profile, 'test');
+  const router = createRouter({ ...asoldiLlmConfig(), legacyRoute, now: NOW });
+  const route = router.resolveRoute(BLOG_TASK, { profile: 'prod', ...calls[0].ctx });
+  assert.equal(route.profile, 'prod');
+  assert.equal(route.dataClass.effective, 'business');
+  assert.equal(route.dataClass.synthetic, false);
+  assert.equal(route.chain.some((entry) => entry.provider === 'deepseek'), false);
+  const seen = [];
+  await runBlogLive({
+    llm: {
+      async json(request) {
+        seen.push(request.ctx);
+        const keyword = JSON.parse(request.user).keyword;
+        return { data: goodDraft(keyword), provider: 'claude', model: 'claude-haiku-5-5', usd: 0 };
+      },
+    },
     extract: cleanExtract,
-    sitePosts: [prev],
-    settings: { blog: { similarityMax: { site: 0.5 } } },
+    runs: 1,
+    capUsd: 5,
+    estimateUsd: 0.25,
   });
-  assert.equal(tight.reason, 'similar-site');
+  assert.equal(seen[0].dataClass, 'business');
+  assert.equal(seen[0].synthetic, true);
+  assert.equal(seen[0].profile, 'prod');
 });
 
 test('a regulated brief tells the model to make no health or benefit statement', () => {

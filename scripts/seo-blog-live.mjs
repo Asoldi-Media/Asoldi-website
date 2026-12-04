@@ -165,6 +165,8 @@ export async function runBlogLive({
       llm,
       ledger: ledger || llm?.ledger || null,
       extract,
+      synthetic: true,
+      profile: 'prod',
       canSpend: () => spent + estimateUsd <= capUsd + 1e-9,
       noteSpend: (usd) => { spent += Number(usd) || 0; },
     });
