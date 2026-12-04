@@ -6,6 +6,9 @@ import { readFileSync } from 'node:fs';
 import { assembleBrief } from '../lib/delivery-brief/assemble.js';
 import { PURPOSE_RANK } from '../lib/delivery-brief/reduce.js';
 import { validateDeliveryBrief } from '../lib/delivery-brief/facts-contract.js';
+import { buildRedactor, phoneDigitsKey } from '../lib/delivery-brief/redact.js';
+import { backstopBrief, createBackstop } from '../lib/delivery-brief/backstop.js';
+import { renderBriefMarkdown } from '../lib/delivery-brief/render-md.js';
 
 const BANK_PATH = new URL('../lib/workshop-guide/question-bank.json', import.meta.url);
 const BANK = JSON.parse(readFileSync(BANK_PATH, 'utf8'));
@@ -617,7 +620,7 @@ test('the brief-wide backstop: no blocked number in any digit-collapsed string a
     items.push(
       ask(text, { area: 'hero', quote: text }),
       { ...ask(text), type: 'iteration', id: `it-${round}` },
-      { ...followUp(text), channel: `sms ${Object.values(SEPARATED)[round % 10]}` },
+      { ...followUp(text), channel: `sms ${Object.values(SEPARATED)[round % 10]}`, dueAt: text },
       { ...BASE, id: `pr-${round}`, type: 'promise', featureKey: 'booking', text, quote: text },
       { ...BASE, id: `rq-${round}`, type: 'request', kind: 'content', text, quote: text },
       { ...BASE, id: `oq-${round}`, type: 'openQuestion', text, quote: text },
@@ -626,6 +629,7 @@ test('the brief-wide backstop: no blocked number in any digit-collapsed string a
       fact('website.goal.text', text, 'workshop'),
       fact('importantLinks', `${text} https://kafe.example/x`, 'workshop'),
       fact('products.productFacts', text, 'workshop'),
+      fact('positioning.services', `${text} ${round}`, 'workshop'),
       fact('previewFeedback', text, 'workshop'),
       fact('contact.address', text, 'workshop'),
       fact('logo.wordmarkSpec.text', text, 'workshop'),
@@ -668,4 +672,149 @@ test('the backstop leaves Kundedata and admin-review values alone and counts not
   assert.equal(brief.profile.website.goal.url, 'tel:000:00:123', 'Kundedata goal link in the profile');
   assert.equal(brief.facts.positioning.audience, 'Ring [nummer]', 'a meeting value with the same number is not exempt');
   assert.equal(brief.factSources['positioning.audience'].quote, 'Ring [nummer]');
+});
+
+// Round 8: dueAt, project-document scope rows, dashes and accents in names, number values, published
+// fields, newline lists, placeholder numbers and the admin kind.
+const R8_NOW = new Date('2026-12-04T03:00:00Z');
+function r8Brief({ cl = {}, items = [], extra = {}, reviews = {} } = {}) {
+  return assembleBrief({
+    client: { id: 'syn-r8', contactPerson: 'Kari Fiktivsen', contactPhone: '+47 000 00 123', businessName: 'Eksempel Salong AS', ...cl },
+    sources: { ...sources({}), ...extra },
+    extraction: { items },
+    reviews,
+    now: R8_NOW,
+  });
+}
+
+test('a follow-up due text (LLM free text) loses names and numbers in the brief and in the markdown', () => {
+  const brief = r8Brief({ items: [
+    { ...followUp('Sende tilbud'), dueAt: 'etter Kari Fiktivsen er tilbake' },
+    { ...followUp('Ringe kunden'), dueAt: 'fredag, ring 000 00 123' },
+    { ...followUp('Ringe igjen'), dueAt: 'fredag, ring 000·00·123' },
+  ] });
+  assert.deepEqual(brief.followUps.map((row) => row.dueAt), ['etter kunden er tilbake', 'fredag, ring [nummer]', 'fredag, ring [nummer]']);
+  const md = renderBriefMarkdown(brief);
+  assert.equal(md.includes('Kari Fiktivsen'), false);
+  assert.equal(digitCollapsed(md).includes('00000123'), false);
+  assert.equal(validateDeliveryBrief(brief).valid, true, JSON.stringify(validateDeliveryBrief(brief).errors));
+});
+
+test('out-of-scope rows from the project document are meeting text in the brief and in the profile', () => {
+  const brief = r8Brief({ extra: { projectDocument: { todos: [
+    { id: 't1', category: 'Utenfor scope', title: 'Ingen SMS-varsling til 000·00·123', detail: 'x' },
+    { id: 't2', category: 'Utenfor scope', title: 'Ikke egen side for Ｋａｒｉ Ｆｉｋｔｉｖｓｅｎ', detail: 'y' },
+  ] } } });
+  const expected = ['Ingen SMS-varsling til [nummer]', 'Ikke egen side for kunden'];
+  assert.deepEqual(brief.outOfScope.map((row) => row.title), expected);
+  assert.deepEqual(brief.profile.website.outOfScope, expected);
+  assert.equal(brief.profile.factSources['website.outOfScope'].kind, 'plan');
+  assert.notEqual(brief.profile.setBy['website.outOfScope'], 'client');
+  assert.match(brief.profile.setBy['website.outOfScope'], SET_BY_RE);
+  assert.equal(validateDeliveryBrief(brief).valid, true, JSON.stringify(validateDeliveryBrief(brief).errors));
+});
+
+test('a dash between letters is a space in full names, in both layers and both directions', () => {
+  const cases = [
+    ['Anne Kari Berg', 'Anne-Kari Berg ringer'],
+    ['Anne-Kari Berg', 'Anne Kari Berg ringer'],
+    ['Anne-Kari Berg', 'Anne‐Kari Berg ringer'],
+  ];
+  for (const [stored, text] of cases) {
+    const opts = { names: [{ name: stored, role: 'client' }], brandValues: ['Eksempel Kafe AS'], phoneBlockKeys: ['00000123'] };
+    assert.equal(buildRedactor(opts).text(text), 'kunden ringer', `field pass ${stored} / ${text}`);
+    assert.equal(createBackstop(opts).clean(text), 'kunden ringer', `backstop ${stored} / ${text}`);
+  }
+  const brief = r8Brief({ cl: { contactPerson: 'Anne Kari Berg' }, items: [ask('Anne-Kari Berg vil ha blå knapp')] });
+  assert.equal(brief.directives[0].ask, 'kunden vil ha blå knapp');
+});
+
+test('full names match without accents in both layers and map back over the whole original span', () => {
+  const run = (stored, text) => {
+    const opts = { names: [{ name: stored, role: 'client' }], brandValues: [], phoneBlockKeys: [] };
+    return [buildRedactor(opts).text(text), createBackstop(opts).clean(text)];
+  };
+  assert.deepEqual(run('André Kundesen', 'Andre Kundesen ringer'), ['kunden ringer', 'kunden ringer']);
+  assert.deepEqual(run('André Kundesen', 'ANDRE KUNDESEN ringer'), ['kunden ringer', 'kunden ringer']);
+  assert.deepEqual(run('Andre Kundesen', 'André Kundesen ringer'), ['kunden ringer', 'kunden ringer']);
+  assert.deepEqual(run('André Kundesen', 'Andre\u0301 Kundese\u0301n ringer'), ['kunden ringer', 'kunden ringer']);
+  assert.deepEqual(run('André Kundesen', 'Andre Kundesens bilder'), ['kundens bilder', 'kundens bilder']);
+  const brief = r8Brief({ cl: { contactPerson: 'André Kundesen' }, items: [ask('Andre Kundesen skal stå i heroen')] });
+  assert.equal(brief.directives[0].ask, 'kunden skal stå i heroen');
+  // A single name part still follows the per-field rules (accents are for full names only).
+  assert.deepEqual(run('André Kundesen', 'Andre ringer'), ['Andre ringer', 'Andre ringer']);
+});
+
+test('a number value that holds a blocked key drops its stat, and the stat sources follow their entries', () => {
+  const blocked = { ...fact('claims.stats', '40000123', 'workshop'), number: 40000123, unit: '', label: 'mobil', quote: 'ring meg på 40000123 etter fem' };
+  const kept = { ...fact('claims.stats', '25', 'workshop'), number: 25, unit: 'år', label: 'erfaring', quote: '25 år' };
+  const brief = r8Brief({ cl: { contactPhone: '400 00 123' }, items: [blocked, kept] });
+  assert.deepEqual(brief.facts.claims.stats.map((row) => row.value), [25]);
+  assert.equal(brief.factSources['claims.stats[0]'].factId, kept.id);
+  assert.equal(brief.factSources['claims.stats[1]'], undefined);
+  assert.equal(validateDeliveryBrief(brief).valid, true, JSON.stringify(validateDeliveryBrief(brief).errors));
+  assert.ok(brief.stats.backstopRedactions >= 1);
+  assert.equal(JSON.stringify(brief).includes('40000123'), false);
+  // Sizes and counts are machine numbers and stay.
+  const plain = { facts: { media: { manifest: [{ id: 'm1', fileName: 'a.jpg', bytes: 140000123 }] } }, transcripts: [{ meetingId: 'm', chars: 40000123 }] };
+  assert.equal(backstopBrief(plain, { phoneBlockKeys: ['40000123'] }), 0);
+  assert.equal(plain.facts.media.manifest[0].bytes, 140000123);
+  assert.equal(plain.transcripts[0].chars, 40000123);
+});
+
+test('published fields never carry a role word: keywords are dropped and credits emptied; file names and change requests keep it', () => {
+  const brief = r8Brief({ extra: {
+    seo: { agreedKeywords: [{ keyword: 'fotograf kari fiktivsen', status: 'approved', source: 'sales' }, { keyword: 'portrett oslo', status: 'approved', source: 'sales' }, { keyword: 'ring 000 00 123', status: 'approved', source: 'sales' }] },
+    media: [{ id: 'a1', source: 'portal', bucket: 'gallery', fileName: 'Kari Fiktivsen portrett.jpg', credit: 'Foto: Kari Fiktivsen', mime: 'image/jpeg', bytes: 1000, sha256: 'b'.repeat(64) },
+      { id: 'a2', source: 'portal', bucket: 'gallery', fileName: 'salong.jpg', credit: 'Foto: Eksempel Studio', mime: 'image/jpeg', bytes: 1000, sha256: 'c'.repeat(64) }],
+    changeRequests: [{ id: 'c1', type: 'text', title: 'Bytt navn til Kari Fiktivsen på om-siden', status: 'open' }],
+  } });
+  assert.deepEqual(brief.seo.agreedKeywords.map((row) => row.keyword), ['portrett oslo']);
+  assert.deepEqual(brief.facts.media.manifest.map((row) => row.credit), ['', 'Foto: Eksempel Studio']);
+  assert.equal(brief.facts.media.manifest[0].fileName, 'kunden portrett.jpg');
+  assert.equal(brief.changeRequests[0].title, 'Bytt navn til kunden på om-siden');
+  assert.ok(brief.stats.backstopRedactions >= 5, `count ${brief.stats.backstopRedactions}`);
+});
+
+test('a newline ends a phone run: list lines and opening hours stay, only the number goes', () => {
+  const opts = { names: [], brandValues: [], phoneBlockKeys: ['22000000', '40000123'] };
+  const redactor = buildRedactor(opts);
+  const stop = createBackstop(opts);
+  const both = (text) => stop.clean(redactor.text(text));
+  assert.equal(both('1. 490\n2. 990\n3. 400 00 123'), '1. 490\n2. 990\n[nummer]');
+  assert.equal(both('Åpent 10-16\n22 00 00 00'), 'Åpent 10-16\n[nummer]');
+  assert.equal(both('Priser:\n- 490\n- 990\nRing 400 00 123'), 'Priser:\n- 490\n- 990\nRing [nummer]');
+  assert.equal(stop.clean('1. 490\n2. 990\n3. 400 00 123'), '1. 490\n2. 990\n3. [nummer]');
+  // A number split by a newline is still caught (by the backstop).
+  assert.equal(both('Ring 400 00\n123 i dag'), 'Ring [nummer] i dag');
+  // Digits glued to the key belong to the same written number.
+  assert.equal(stop.clean('Kr 400 001 230'), 'Kr [nummer]');
+});
+
+test('a placeholder number (one digit repeated) never makes a block key and never redacts', () => {
+  for (const value of ['000 00 000', '00000000', '11111111', '+47 00000000', '0047 99999999']) assert.equal(phoneDigitsKey(value), '', value);
+  assert.equal(phoneDigitsKey('+47 000 00 123'), '00000123');
+  const opts = { names: [], brandValues: [], phoneBlockKeys: ['00000000', '11111111'] };
+  for (const text of ['Kr 400 001 230', 'Kr 4 000 000 000', 'Org.nr 911 111 111']) {
+    assert.equal(buildRedactor(opts).text(text), text);
+    assert.equal(createBackstop(opts).clean(text), text);
+  }
+  const brief = r8Brief({ cl: { contactPhone: '000 00 000' }, items: [ask('Kr 400 001 230 og Kr 4 000 000 000 i måneden')] });
+  assert.equal(brief.directives[0].ask, 'Kr 400 001 230 og Kr 4 000 000 000 i måneden');
+});
+
+test('an admin review value is kind admin in factSources, whatever the fact came from', () => {
+  const brief = r8Brief({
+    items: [fact('positioning.toneOfVoice', 'Som en venn', 'workshop')],
+    reviews: { facts: { 'positioning.toneOfVoice': { status: 'accepted', value: 'Varm og rolig', by: 'anna', at: '2026-12-01T10:00:00.000Z' } } },
+  });
+  assert.equal(brief.facts.positioning.toneOfVoice, 'Varm og rolig');
+  assert.equal(brief.factSources['positioning.toneOfVoice'].kind, 'admin');
+});
+
+test('a string the backstop changes nothing in keeps its exact form and is not counted', () => {
+  const nfd = 'Ga\u030Arden.jpg';
+  const brief = { facts: { media: { manifest: [{ id: 'a', fileName: nfd }] } }, seo: { agreedKeywords: [{ keyword: 'frisør i ås', status: 'approved' }] }, stats: {} };
+  assert.equal(backstopBrief(brief, { names: [{ name: 'Kari Fiktivsen', role: 'client' }], phoneBlockKeys: ['40000123'] }), 0);
+  assert.equal(brief.facts.media.manifest[0].fileName, nfd);
 });
