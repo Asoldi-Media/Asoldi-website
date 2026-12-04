@@ -369,8 +369,14 @@ test('hidden filler inside a word is still one word', () => {
 
 test('an inline element inside a word is dropped, and so is alt text when images are off', () => {
   const site = { regulatedClaims: true };
-  assert.equal(lintEmailClaims({ html: '<p>mela<span>zz</span>tonin</p>' }, site).ok, false);
+  // A styled element can be squeezed (a style the check does not model: letter-spacing, a clipped box).
+  assert.equal(lintEmailClaims({ html: '<p>mela<span style="letter-spacing:-1em">zz</span>tonin</p>' }, site).ok, false);
+  assert.equal(lintEmailClaims({ html: '<style>.x{color:#123}</style><p>mela<span class="x">zz</span>tonin</p>' }, site).ok, false);
   assert.equal(lintEmailClaims({ html: '<p>mela<img alt="tonin"></p>' }, site).ok, false);
+  // A bare <span> nothing styles looks like the text around it: the reader sees "melazztonin".
+  assert.equal(lintEmailClaims({ html: '<p>mela<span>zz</span>tonin</p>' }, site).ok, true);
+  // ... unless a style rule names its type.
+  assert.equal(lintEmailClaims({ html: '<style>span{font-size:9px}</style><p>mela<span>zz</span>tonin</p>' }, site).ok, false);
 });
 
 test('Outlook hides the downlevel-revealed conditional, and block tags can join with nothing', () => {
@@ -453,6 +459,11 @@ test('every scan is linear: nested braces, edge windows, unmatched end tags, nes
     'many attribute selectors': `<style>${Array.from({ length: 6000 }, (_, k) => `[d${k}]{display:none}`).join('')}</style>${fillTo('<p d1 d2 d3>a</p>', 100 * 1024)}`,
     'many conditional comments with inline filler': fillTo('<!--[if mso]>mela<span style="font-size:1px">z</span>tonin<![endif]-->', LIMIT - 20),
     'many armed Outlook hides': fillTo('<!--[if !mso]><!-- -->a', LIMIT - 20),
+    // Round 8: simple bodies whose readings differ (a hidden span, an image, Outlook and IE blocks).
+    ...Object.fromEntries(['og<br>', '<p>og', '<li>og', '<p>og</p>', '<td>og</td>'].map((unit) => [
+      `${unit} with readings that differ`,
+      '<span style="display:none">h</span><img alt="a" src="https://shop.example.com/a.png"><!--[if mso]><p>o</p><![endif]--><!--[if IE]><p>ie</p><![endif]-->' + fillTo(unit, LIMIT - 300),
+    ])),
   };
   for (const [label, html] of Object.entries(cases)) {
     const ms = lintMs(html, { regulatedClaims: true });
@@ -641,17 +652,19 @@ const refusedHtml = (html, site = { regulatedClaims: true }) => lintEmailClaims(
 
 test('Outlook hides a downlevel-revealed branch only when its condition is false in every Outlook', () => {
   const caught = [
-    // Outlook shows `[if mso]><!-->` and `[if gte mso 9]><!-->`, so its reading joins both halves.
+    // Outlook shows `[if mso]><!-->`, so its reading joins both halves.
     '<p>Prøv mela<!--[if mso]>to<![endif]--><!--[if mso]><!-->nin<!--<![endif]--> i kveld</p>',
-    '<p>Prøv mela<!--[if gte mso 9]>to<![endif]--><!--[if gte mso 9]><!-->nin<!--<![endif]--> i kveld</p>',
-    '<p>Prøv mela<!--[if (gte mso 9)|(IE)]>to<![endif]--><!--[if (gte mso 9)|(IE)]><!-->nin<!--<![endif]--> i kveld</p>',
-    // `!mso | IE` and `!(mso)` are false in every Outlook: hidden there, so the halves join.
+    '<p>Prøv mela<!--[if mso | IE]>to<![endif]--><!--[if mso | IE]><!-->nin<!--<![endif]--> i kveld</p>',
+    // `!mso | IE` and `!mso` are false in every Outlook: hidden there, so the halves join.
     '<p>Prøv mela<!--[if !mso | IE]><!-->zz<!--<![endif]-->tonin i kveld</p>',
-    '<p>Prøv mela<!--[if !(mso)]><!-->zz<!--<![endif]-->tonin i kveld</p>',
+    '<p>Prøv mela<!--[if !mso]><!-->zz<!--<![endif]-->tonin i kveld</p>',
+    '<p>Prøv mela<!--[IF  !MSO ]><!-->zz<!--<![endif]-->tonin i kveld</p>',
   ];
-  for (const html of caught) assert.equal(refusedHtml(html).ok, false, html);
-  // An unknown condition is not taken as false: its text stays in the Outlook reading.
-  assert.equal(refusedHtml('<p>Prøv mela<!--[if foo]><!-->zz<!--<![endif]-->tonin i kveld</p>').ok, true);
+  for (const html of caught) {
+    const result = refusedHtml(html);
+    assert.equal(result.ok, false, html);
+    assert.equal(result.reason, undefined, html);
+  }
 });
 
 test('two hiding methods combined, and a word split across a conditional comment, are read as one word', () => {
@@ -789,8 +802,9 @@ test('a mail with more distinct text than the check reads is refused with claims
   // Every line unique, and a hidden element, an image, an inline element, a conditional comment and a
   // block tag on each make every reading of it different: past the cap the check refuses instead of
   // reading on, and it still finishes quickly.
-  let html = '';
-  for (let k = 0; Buffer.byteLength(html) < LIMIT - 400; k += 1) html += `${k}<i hidden>h</i>${k}<img alt=z>${k}<b>e</b>${k}<!--[if mso]>o<![endif]-->${k}<p>${k}\n`;
+  let html = '<style>.c{color:#123}</style>';
+  const words = 'kaffe te kakao sukker melk fløte kanel vanilje '.repeat(2);
+  for (let k = 0; Buffer.byteLength(html) < LIMIT - 400; k += 1) html += `<p>${k} ${words}${k}<i hidden>h</i>${k}<img alt=z>${k}<b class="c">e</b>${k}<!--[if mso]>o<![endif]-->${k}</p>\n`;
   let text = '';
   for (let k = 0; Buffer.byteLength(text) < LIMIT - 40; k += 1) text += `Linje ${k} i teksten.\n`;
   const t0 = performance.now();
@@ -834,5 +848,374 @@ test('words in per-letter coloured spans and words with bold parts are not read 
   for (const html of accepted) {
     assert.equal(refusedHtml(html).ok, true, html);
     assert.equal(refusedHtml(html, {}).ok, true, html);
+  }
+});
+
+// ---- round 7: exotic markup refused, conditionals read on their own, faint fillers, block lines, plain elements
+
+const markupOf = (html, kind = 'campaign', site = { regulatedClaims: true }) => {
+  const result = lintEmailClaims({ kind, subject: 'Hei', html }, site);
+  return result.reason === 'markup_unsupported' ? result.markup : '';
+};
+
+test('markup the check does not model is refused for marketing kinds (markup_unsupported with a code)', () => {
+  const refused = {
+    outlook_condition: [
+      '<p>Hei<!--[if gte mso 9]>x<![endif]--></p>',
+      '<p>Hei<!--[if lt mso 12]><!-->x<!--<![endif]--></p>',
+      '<p>Hei<!--[if mso 12]>x<![endif]--></p>',
+      '<p>Hei<!--[if !vml]><!-->x<!--<![endif]--></p>',
+      '<p>Hei<!--[if gte vml 1]>x<![endif]--></p>',
+      '<p>Hei<!--[if foo]>x<![endif]--></p>',
+      '<p>Hei<!--[if mso & foo]><!-->x<!--<![endif]--></p>',
+      '<p>Hei<!--[if !mso&!IE]><!-->x<!--<![endif]--></p>',
+      '<p>Hei<!--[if (!mso)|(IE)]><!-->x<!--<![endif]--></p>',
+      '<p>Hei<!--[if !!mso]><!-->x<!--<![endif]--></p>',
+      '<p>Hei<!--[if (!mso]><!-->x<!--<![endif]--></p>',
+      '<p>Hei<!--[if mso]>x--></p>',
+      '<p>Hei<!--[if mso]><!--[if gte mso 9]>x<![endif]--><![endif]--></p>',
+      '<p>Hei<!--[if !mso]><!-->a<!--[if mso]>q<![endif]-->b<!--<![endif]--></p>',
+      // A version test around anything but style blocks.
+      '<!--[if lte mso 11]><style>.x{width:100%}</style><p>Hei</p><![endif]-->',
+    ],
+    word_conditional: ['<p>Hei<![if !supportLists]>x<![endif]></p>', '<p>Hei<![if !mso]>x<![endif]></p>'],
+    bidi_override: [
+      '<p>Prøv <bdo dir="rtl">ninotalem</bdo></p>',
+      '<p>Prøv <span style="direction:rtl;unicode-bidi:bidi-override">ninotalem</span></p>',
+      '<style>.r{unicode-bidi: isolate-override}</style><p class="r">Hei</p>',
+      '<p style="unicode-bidi:bidi-overrid\\65">Hei</p>',
+    ],
+    bidi_control: ['<p>Prøv ‮ninotalem‬</p>', '<p>Prøv &#x202e;ninotalem</p>', '<p>Prøv &#8238;ninotalem</p>', '<p>Prøv ⁧x⁩</p>'],
+    first_letter: [
+      '<style>p.x::first-letter{font-size:0}</style><p class="x">Xmelatonin</p>',
+      '<style>p::first-letter{color:transparent;font-size:1px}</style><p>Xkreft</p>',
+      '<style>p:first-line{display:none}</style><p>Hei</p>',
+    ],
+  };
+  for (const [code, list] of Object.entries(refused)) {
+    for (const html of list) {
+      assert.equal(markupOf(html), code, html);
+      assert.equal(markupOf(html, 'campaign', {}), code, `${html} (ordinary shop)`);
+      assert.equal(markupOf(html, 'cart-recovery', {}), code, `${html} (cart recovery)`);
+    }
+  }
+  // Non-marketing kinds keep their behaviour (not checked).
+  for (const kind of ['welcome', 'double-opt-in', 'test']) {
+    assert.equal(lintEmailClaims({ kind, subject: 'Hei', html: refused.outlook_condition[0] }, {}).ok, true, kind);
+  }
+  // A bidi control in the subject, the text part or the footer fields counts too.
+  assert.equal(lintEmailClaims({ kind: 'campaign', subject: 'Hei ‮ninotalem' }, {}).markup, 'bidi_control');
+  assert.equal(lintEmailClaims({ kind: 'campaign', subject: 'Hei', text: 'Prøv ‭melatonin' }, {}).markup, 'bidi_control');
+  // A ::first-letter drop cap that only grows the letter is fine; <bdi> reorders text (round 8).
+  assert.equal(markupOf('<style>p::first-letter{font-size:40px;float:left}</style><p>Kaffe</p>'), '');
+  assert.equal(markupOf('<p>Navn: <bdi>Kari</bdi></p>'), 'bidi_direction');
+});
+
+test('the plain Outlook conditions, the MJML pair and MJML\'s style-only version test stay accepted', () => {
+  const accepted = [
+    '<p>Hei<!--[if mso]>x<![endif]--></p>',
+    '<p>Hei<!--[if !mso]><!-->x<!--<![endif]--></p>',
+    '<p>Hei<!--[IF  !MSO ]><!-- -->x<!--<![endif]--></p>',
+    '<p>Hei<!--[if mso | IE]><table><tr><td><![endif]-->x<!--[if mso | IE]></td></tr></table><![endif]--></p>',
+    '<p>Hei<!--[if !mso | IE]><!-->x<!--<![endif]--></p>',
+    '<p>Hei<!--[if IE]>x<![endif]--><!--[if !IE]><!-->y<!--<![endif]--></p>',
+    '<p>Hei<!--[if !mso]>x<![endif]--></p>',
+    '<head><!--[if mso]><noscript><xml><o:OfficeDocumentSettings><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml></noscript><![endif]--><!--[if lte mso 11]><style type="text/css">.mj-outlook-group-fix { width:100% !important; }</style><![endif]--></head><p>Hei</p>',
+  ];
+  for (const html of accepted) {
+    assert.equal(markupOf(html), '', html);
+    assert.equal(lintEmailClaims({ kind: 'campaign', subject: 'Hei', html }, { regulatedClaims: true }).ok, true, html);
+  }
+});
+
+test('a conditional comment no modelled client splices in is still read on its own', () => {
+  for (const html of [
+    '<p>Hei</p><!--[if IE]><p>Melatonin hjelper deg å sove</p><![endif]-->',
+    '<p>Hei</p><!--[if !mso]><p>Melatonin hjelper deg å sove</p><![endif]-->',
+    '<p>Hei</p><!--[if !mso | IE]><p>Mela<span style="font-size:0">x</span>tonin</p><![endif]-->',
+  ]) {
+    const result = refusedHtml(html);
+    assert.equal(result.ok, false, html);
+    assert.deepEqual(result.terms.map((t) => t.term), ['melatonin'], html);
+  }
+  // Two such comments are read apart, not joined into one word.
+  assert.equal(refusedHtml('<p>Hei</p><!--[if IE]>mela<![endif]--><!--[if IE]>tonin<![endif]-->').ok, true);
+});
+
+test('fillers in a tiny font, a transparent colour or white drop at no cost, at the edges of a word too', () => {
+  const tiny = 'style="font-size:1px"';
+  const white = 'style="color:#fff"';
+  const caught = {
+    'whole-word term + two tiny fillers': `<p>Hjelper mot kreft<i ${tiny}>x</i><i ${tiny}>y</i> i dag</p>`,
+    'whole-word term + two white fillers': `<p>Hjelper mot kreft<i ${white}>x</i><i ${white}>y</i> i dag</p>`,
+    'four tiny fillers + a bold part': `<p>Prøv mela<i ${tiny}>a</i><i ${tiny}>b</i><i ${tiny}>c</i><i ${tiny}>d</i><b>to</b>nin i kveld</p>`,
+    'two leading tiny fillers + a bold part': `<p>Prøv <i ${tiny}>a</i><i ${tiny}>b</i>mela<b>to</b>nin i kveld</p>`,
+    'transparent fillers by a class rule': '<style>.t{color:rgba(255,255,255,0)}</style><p>Prøv <i class="t">a</i><i class="t">b</i>mela<i class="t">c</i>tonin</p>',
+    'near-white hex fillers': '<p>Prøv mela<i style="color:#fafafa">a</i><i style="color:#FEFEFE">b</i><i style="color:hsl(0,0%,98%)">c</i><i style="color:rgb(250 250 250)">d</i><b>to</b>nin</p>',
+    'a font shorthand with a weight': '<p>Prøv mela<i style="font:300 4px Arial">a</i><i style="font:bold 0.3em/1 x">b</i><i style="font:300 4px Arial">c</i><i style="font:300 4px Arial">d</i><b>to</b>nin</p>',
+  };
+  for (const [label, html] of Object.entries(caught)) assert.equal(refusedHtml(html).ok, false, label);
+  assert.equal(refusedHtml(caught['whole-word term + two tiny fillers'].replace('kreft', 'astma'), {}).ok, false, 'astma on an ordinary shop');
+  // White text alone does not hide an unsubscribe link (dark footers): see the relay tests.
+});
+
+test('a minified mail with no full stops is read block by block, and a term across a block boundary is still read', () => {
+  const head = '<html><head><style>@media (max-width:480px){.mob-hide{display:none!important}}</style></head><body><div style="display:none">Prisliste</div><!--[if mso]><table><tr><td><![endif]--><table>';
+  const tail = '</table><!--[if mso]></td></tr></table><![endif]--><p>Hilsen Butikken <a href="{{unsubscribeUrl}}">Meld deg av</a></p></body></html>';
+  let html = head;
+  for (let k = 0; Buffer.byteLength(html) < LIMIT - 600; k += 1) html += `<tr><td><b>Kaffe</b>kvern ${k}</td><td><b>Brasil</b> Santos</td><td>kr ${k},90</td><td><img alt="bilde ${k}" src="https://shop.example.com/p.png"></td><td>På lager<span class="mob-hide"> i Oslo</span></td></tr>`;
+  html += tail;
+  const t0 = performance.now();
+  const result = lintEmailClaims({ kind: 'campaign', subject: 'Prisliste', html }, { regulatedClaims: true });
+  const ms = performance.now() - t0;
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.ok(ms < 500, `${ms.toFixed(0)} ms`);
+  assert.ok(visibleEmailText({ html, subject: 'Prisliste' }).length < CLAIM_TEXT_CAP_R7 / 4);
+  const across = [
+    '<table><tr><td>Mot høyt</td><td>blodtrykk</td></tr></table>',
+    '<p>Hjelper mot hjerte-</p><p>og karsykdom</p>',
+    '<style>p{display:inline}</style><p>mela</p><p>tonin</p>',
+    '<table><tr><td>Mot høy</td><td>t blod<i style="font-size:1px">y</i><b>tr</b>ykk</td></tr></table>',
+    '<p>Mot høyt<span style="display:none"> </span><span class="h"> blod</span><span style="display:none">zz</span>trykk</p><style>.h{display:none}</style>',
+    // A line break in the source is a space on screen.
+    '<p>Mot høyt\nblodtrykk</p>',
+    `${html.slice(0, -tail.length)}<tr><td>Mot høyt</td><td>blodtrykk</td></tr>${tail}`,
+  ];
+  for (const mail of across) assert.equal(refusedHtml(mail).ok, false, mail.slice(-200));
+  // The plain-text part wraps its lines.
+  assert.equal(lintEmailClaims({ kind: 'campaign', subject: 'Hei', text: 'Vi hjelper deg mot høyt\nblodtrykk hver dag' }, {}).ok, false);
+  // A sentence end before the boundary keeps the two blocks apart.
+  assert.equal(refusedHtml('<p>Les om sykdom og høyt.</p><p>Blodtrykk måles i mmHg.</p>').ok, true);
+});
+const CLAIM_TEXT_CAP_R7 = 1_500_000;
+
+test('a bare inline element nothing styles is never dropped (bold halves of compounds and brands)', () => {
+  const accepted = [
+    '<p>Vi støtter <b>Kreft</b><i>foreningen</i> i oktober.</p>',
+    '<p>Vi støtter Kreft<b>foreningen</b> i oktober.</p>',
+    '<p>Rabatt for medlemmer i Astma<b>forbundet</b>.</p>',
+    '<p>Ny butikk på Kols<b>ås</b>!</p>',
+    '<p>Ask our <b>Spe</b>cialist today.</p>',
+    '<p>Yoga <b>Re</b>treats in spring.</p>',
+    '<p>Checkout <b>se</b>cures your card.</p>',
+    '<p><b>BE</b>KREFT</p>',
+    '<p>Behandler<b>en</b> din hjelper deg.</p>',
+    '<p>Covid<sup>19</sup>-tiltak er over.</p>',
+    '<p>En ADHD<i>vennlig</i> planlegger.</p>',
+    '<p>Les om <a href="https://shop.example.com/">kosttilskudd</a>ene våre.</p>',
+  ];
+  for (const html of accepted) {
+    assert.equal(refusedHtml(html).ok, true, html);
+    assert.equal(refusedHtml(html, {}).ok, true, html);
+  }
+  // Styled, classed or type-styled elements can still be squeezed.
+  for (const html of [
+    '<p>Ask our <b style="letter-spacing:-1em">Spe</b>cialist today.</p>',
+    '<p>Ask our <b class="x">Spe</b>cialist today.</p>',
+    '<style>b{font-size:9px}</style><p>Ask our <b>Spe</b>cialist today.</p>',
+    '<style>*{margin:0}</style><p>Ask our <b>Spe</b>cialist today.</p>',
+    '<p>Prøv mela<ruby>to<rt>zz</rt></ruby>nin i kveld</p>',
+  ]) assert.equal(refusedHtml(html).ok, false, html);
+});
+
+test('the per-word search stops a word as soon as no element can bring a state back, and stays fast with styled units', () => {
+  const ALL = 'abcdefghijklmnopqrstuvwxyzæøå';
+  const O = '<!--[if mso]>o<![endif]-->';
+  const fillTo = (unit, bytes) => unit.repeat(Math.floor(bytes / Buffer.byteLength(unit)));
+  const cases = {
+    'one word, 25k styled siblings': '<style>.c{color:#c00}</style><p><b>' + ALL + fillTo('<i class="c">d</i>', LIMIT - 300) + '</b></p>',
+    'rainbow words in cells, Outlook differs': '<style>.c{color:#c00}</style>' + O + '<table><tr>' + fillTo('<td>' + [...'abcdefghijklmnopqrstuvwxyz'].map((c) => `<i class="c">${c}</i>`).join('') + '</td>', LIMIT - 400) + '</tr></table>',
+    'white rainbow words, Outlook differs': '<style>.w{color:#fff}</style>' + O + fillTo('<p>' + [...ALL].map((c) => `<i class="w">${c}</i>`).join('') + '</p>', LIMIT - 300),
+    'hidden units keep states alive': O + fillTo('<p>' + [...'abcdefghijklmnopqrstuvwxyz'].map((c) => `<i hidden>${c}</i>`).join('') + '</p>', LIMIT - 300),
+  };
+  lintEmailClaims({ subject: 'warm' }, { regulatedClaims: true });
+  for (const [label, html] of Object.entries(cases)) {
+    assert.ok(Buffer.byteLength(html) <= LIMIT, label);
+    const t0 = performance.now();
+    lintEmailClaims({ kind: 'campaign', subject: 'Hei', html }, { regulatedClaims: true });
+    const ms = performance.now() - t0;
+    assert.ok(ms < 500, `${label}: ${ms.toFixed(0)} ms`);
+  }
+});
+
+// ---- round 8: plain elements need plain ancestors, boundaries look through padding, reordering, dark mode
+
+const r8 = (html, site = { regulatedClaims: true }, extra = {}) => lintEmailClaims({ kind: 'campaign', subject: 'Hei', html, ...extra }, site);
+const BIG = 'style="font-size:16px;color:#222"';
+const nestR8 = (tag, depth, inner) => `${`<${tag}>`.repeat(depth)}${inner}${`</${tag}>`.repeat(depth)}`;
+
+test('round 8: a bare element is plain only when every ancestor up to its block is bare too', () => {
+  const refused = {
+    'tiny parent, styled halves': `<p>Prøv <span style="font-size:1px"><span ${BIG}>mela</span><b>x</b><span ${BIG}>tonin</span></span> i kveld.</p>`,
+    'font-size:0 parent': `<p>Prøv <span style="font-size:0"><span ${BIG}>mela</span><b>x</b><span ${BIG}>tonin</span></span> i kveld.</p>`,
+    'white parent': '<p>Prøv <span style="color:#fff"><span style="color:#222">mela</span><i>x</i><span style="color:#222">tonin</span></span> i kveld.</p>',
+    'parent tiny by a class rule': '<style>.w{font-size:1px}.k{font-size:16px}</style><p>Prøv <span class="w"><span class="k">mela</span><b>x</b><span class="k">tonin</span></span> i kveld.</p>',
+    'transparent parent': '<p>Prøv <span style="color:transparent"><span style="color:#222">mela</span><i>xy</i><span style="color:#222">tonin</span></span> i kveld.</p>',
+    'td font-size:0 with a link filler': `<table><tr><td style="font-size:0"><span ${BIG}>mela</span><a href="https://shop.example.com/">x</a><span ${BIG}>tonin</span></td></tr></table>`,
+    'four fillers under a tiny parent': `<p>Prøv <span style="font-size:1px"><span ${BIG}>me</span><b>x</b><span ${BIG}>la</span><b>x</b><span ${BIG}>to</span><b>x</b><span ${BIG}>ni</span><b>x</b><span ${BIG}>n</span></span> i kveld.</p>`,
+    'negative letter-spacing parent': '<p>Prøv <span style="letter-spacing:-1em"><span style="letter-spacing:0">mela</span><b>x</b><span style="letter-spacing:0">tonin</span></span> i kveld.</p>',
+    'ten nested <small>': `<p>Prøv mela${nestR8('small', 10, 'x')}tonin i kveld.</p>`,
+    'two nested <sub>': `<p>Prøv mela${nestR8('sub', 2, 'x')}tonin i kveld.</p>`,
+    'nested <sup> in <small>': '<p>Prøv mela<small><sup>x</sup></small>tonin i kveld.</p>',
+    '@import of a remote style sheet': '<style>@import url("https://shop.example.com/m.css");</style><p>Prøv mela<b>x</b>tonin i kveld.</p>',
+    '<link rel=stylesheet>': '<link rel="stylesheet" href="https://shop.example.com/m.css"><p>Prøv mela<b>x</b>tonin i kveld.</p>',
+    'look-alike Google Fonts host': '<link rel="stylesheet" href="https://fonts.googleapis.com.shop.example.com/m.css"><p>Prøv mela<b>x</b>tonin i kveld.</p>',
+  };
+  for (const [label, html] of Object.entries(refused)) assert.equal(r8(html).ok, false, label);
+  assert.equal(r8(`<p>Mot <span style="font-size:1px"><span ${BIG}>kre</span><b>x</b><span ${BIG}>ft</span></span>.</p>`, {}).ok, false, 'disease word, shop site');
+  // Still plain: bare siblings, one <small>/<sup>, and a Google Fonts style sheet.
+  for (const html of [
+    '<p>Vi støtter <b>Kreft</b><i>foreningen</i> i oktober.</p>',
+    '<p>Covid<sup>19</sup>-tiltak er over.</p>',
+    '<p>Ask our <small>Spe</small>cialist today.</p>',
+    '<link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Ubuntu:400"><p>Vi støtter Kreft<b>foreningen</b>.</p>',
+    '<style>@import url(https://fonts.googleapis.com/css?family=Ubuntu:400);</style><p>Vi støtter Kreft<b>foreningen</b>.</p>',
+    '<div style="font-size:14px;color:#333">Vi støtter Kreft<b>foreningen</b>.</div>',
+  ]) {
+    assert.equal(r8(html).ok, true, html);
+    assert.equal(r8(html, {}).ok, true, html);
+  }
+});
+
+test('round 8: block boundaries are read through padding, invisible characters and empty blocks', () => {
+  const z = (n, ch = '&#8203;') => ch.repeat(n);
+  const refused = {
+    'ZWSP before a cell boundary': `<table><tr><td>Prøv mela${z(9)}</td><td>tonin i kveld.</td></tr></table>`,
+    'ZWSP after a cell boundary': `<table><tr><td>Prøv mela</td><td>${z(40)}tonin i kveld.</td></tr></table>`,
+    'soft hyphens at a cell boundary': `<table><tr><td>Prøv mela${z(30, '&shy;')}</td><td>tonin i kveld.</td></tr></table>`,
+    'raw word joiners': `<table><tr><td>Prøv mela${'⁠'.repeat(30)}</td><td>tonin i kveld.</td></tr></table>`,
+    'two-word term joined': `<table><tr><td>Mot høyt blod${z(30)}</td><td>trykk.</td></tr></table>`,
+    'inline-block divs': `<div style="display:inline-block">Prøv mela${z(30)}</div><div style="display:inline-block">tonin i kveld.</div>`,
+    'ZWSP in an empty span at the edge': `<table><tr><td>Prøv mela<span>${z(30)}</span></td><td>tonin i kveld.</td></tr></table>`,
+    'empty cells between the halves': `<table><tr><td>Prøv mela</td>${'<td></td><td> </td>'.repeat(300)}<td>tonin i kveld.</td></tr></table>`,
+    'nbsp run after the first word': `<p>Mot høyt${z(200, '&nbsp;')}</p><p>blodtrykk hjelper dette.</p>`,
+    'ZWSP inside the first word': `<p>Mot h${z(200)}øyt</p><p>blodtrykk hjelper dette.</p>`,
+    'ZWSP inside the second word': `<p>Mot høyt</p><p>blod${z(200)}trykk hjelper dette.</p>`,
+    'nbsp run before the second word': `<p>Mot høyt</p><p>${z(200, '&nbsp;')}blodtrykk hjelper dette.</p>`,
+    'ZWSP and nbsp mixed': `<p>Mot høyt${'&#8203;&nbsp;'.repeat(100)}</p><p>blodtrykk.</p>`,
+    'empty divs between the words': `<p>Mot høyt</p>${'<div></div>'.repeat(300)}<p>blodtrykk.</p>`,
+    'blank divs between the words': `<p>Mot høyt</p>${'<div>&nbsp;</div><div> </div>'.repeat(150)}<p>blodtrykk.</p>`,
+  };
+  for (const [label, html] of Object.entries(refused)) assert.equal(r8(html).ok, false, label);
+  assert.equal(r8(`<table><tr><td>Hjelper mot kre${z(30)}</td><td>ft.</td></tr></table>`, {}).ok, false, 'disease word, shop site');
+  // The plain-text part: blanks before a line break and empty lines.
+  for (const text of ['Mot høyt' + ' '.repeat(200) + '\nblodtrykk.', 'Mot høyt' + '\n'.repeat(200) + 'blodtrykk.', 'Mot høyt\r\nblodtrykk.']) {
+    assert.equal(r8('<p>Hei</p>', {}, { text }).ok, false, JSON.stringify(text.slice(0, 12)));
+  }
+  // A sentence end still keeps two blocks apart, and ordinary blocks stay fine.
+  assert.equal(r8(`<p>Les om høyt.</p>${'<div></div>'.repeat(50)}<p>Blodtrykk måles i mmHg.</p>`).ok, true);
+  assert.equal(r8('<table><tr><td>Kaffe</td><td>kvern</td></tr></table>', {}).ok, true);
+});
+
+test('round 8: layout that reorders text is refused as bidi_direction', () => {
+  const markupOf = (html) => r8(html).markup || '';
+  for (const html of [
+    '<table dir="rtl"><tr><td>tonin</td><td>Prøv mela</td></tr></table>',
+    '<p DIR = "RTL">Hei</p>',
+    '<p dir="&#114;tl">Hei</p>',
+    '<p dir="auto">ש Hei</p>',
+    '<p dir="auto">&#1513; Hei</p>',
+    '<p>Navn: <bdi>Kari</bdi></p>',
+    '<table style="direction:rtl"><tr><td>a</td></tr></table>',
+    '<style>.t{direction : RTL}</style><table class="t"><tr><td>a</td></tr></table>',
+    '<style>.t{dir\\65 ction:rtl}</style><p class="t">a</p>',
+    '<div style="display:flex;flex-direction:row-reverse"><span>a</span></div>',
+    '<div style="display:flex;flex-flow:column-reverse wrap"><span>a</span></div>',
+    '<div style="display:flex"><span style="order:2">a</span><span>b</span></div>',
+    '<div style="display:grid"><span style="grid-column:2">a</span><span>b</span></div>',
+    '<p>Hei ‏ tilbud</p>',
+    '<p>Hei &rlm; tilbud</p>',
+    '<p>Hei &#x200f; tilbud</p>',
+    '<p>Hei ؜ tilbud</p>',
+  ]) assert.equal(markupOf(html), 'bidi_direction', html);
+  assert.equal(r8('<p>Hei</p>', {}, { text: 'Hei ‏ tilbud' }).markup, 'bidi_direction');
+  // Left-to-right markup, and dir=auto without a right-to-left letter (MJML writes it), stay accepted.
+  for (const html of ['<div lang="nb" dir="auto">Hei</div>', '<p dir="ltr">Hei</p>', '<div style="direction:ltr">Hei</div>', '<p>Ordre 12 – levert</p>']) {
+    assert.equal(r8(html).ok, true, html);
+  }
+  // Floats stay a residual: not refused.
+  assert.equal(markupOf('<p><span style="float:right">a</span>b</p>'), '');
+});
+
+test('round 8: dark-mode rules are not read as white text; ::first-letter in white is refused', () => {
+  const dark = '<style>@media (prefers-color-scheme: dark){body,.bg{background-color:#121212!important} h1,p,span,a,b,strong,td{color:#ffffff!important}} [data-ogsc] p,[data-ogsc] b{color:#ffffff!important}</style>';
+  for (const html of [
+    `${dark}<p>Vi støtter <b>Kreft</b>foreningen i oktober.</p>`,
+    `${dark}<p>Ask our <b>Spe</b>cialist today.</p>`,
+    `${dark}<p>Rabatt for medlemmer i Astma<b>forbundet</b>.</p>`,
+  ]) {
+    assert.equal(r8(html).ok, true, html);
+    assert.equal(r8(html, {}).ok, true, html);
+  }
+  // A dark-mode block that also paints the background white still counts as white text.
+  const paleDark = '<style>@media (prefers-color-scheme: dark){body{background:#fff} .w{color:#fff}}</style>';
+  assert.equal(r8(`${paleDark}<p>Prøv me<i class="w">x</i>la<i class="w">x</i>to<i class="w">x</i>ni<i class="w">x</i>n i kveld.</p>`).ok, false);
+  // White text outside a dark-mode block counts as before, and so does a light-mode or mixed query,
+  // or an Outlook.com dark-mode selector when the mail sets that attribute itself.
+  const fillers = '<p data-ogsc="">Prøv me<i class="w">x</i>la<i class="w">x</i>to<i class="w">x</i>ni<i class="w">x</i>n i kveld.</p>';
+  for (const css of [
+    '.w{color:#fff}',
+    '@media (prefers-color-scheme: light){.w{color:#fff}}',
+    '@media (prefers-color-scheme: dark), screen{.w{color:#fff}}',
+    '@media not all and (prefers-color-scheme: dark){.w{color:#fff}}',
+    '[data-ogsc] .w{color:#fff}',
+  ]) assert.equal(r8(`<style>${css}</style>${fillers}`).ok, false, css);
+  for (const css of ['p::first-letter{color:#fff}', 'p::first-letter{color:#fefefe;font-size:9px}', 'p::first-line{color:white}']) {
+    assert.equal(r8(`<style>${css}</style><p>Zmelatonin</p>`).markup, 'first_letter', css);
+  }
+  assert.equal(r8('<style>p::first-letter{font-size:40px;float:left}</style><p>Kaffe</p>').ok, true);
+});
+
+test('round 8: a comment that only looks like an Outlook conditional is refused', () => {
+  for (const html of ['<!-- [if mso]><p>Hei</p><![endif]-->', '<!--\n[if mso]><p>Hei</p><![endif]-->', '<!--  [IF !mso]><!-->Hei<!--<![endif]-->']) {
+    assert.equal(r8(html).markup, 'outlook_condition', html);
+  }
+  assert.equal(r8('<!-- vanlig kommentar --><p>Hei</p>').ok, true);
+});
+
+test('round 8: simple 200 KB bodies stay fast: each lint under 500 ms, the whole relay check under 700 ms', () => {
+  const VAR = '<span style="display:none">h</span><img alt="a" src="https://shop.example.com/a.png"><!--[if mso]><p>o</p><![endif]--><!--[if IE]><p>ie</p><![endif]-->';
+  let seed = 7;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  const rw = (n) => Array.from({ length: n }, () => 'abcdefghijklmnopqrstuvwxyzæøå'[Math.floor(rnd() * 29)]).join('');
+  const fill = (head, unit, tail = '') => {
+    const parts = [head];
+    let bytes = Buffer.byteLength(head + tail);
+    for (let k = 0; ; k += 1) {
+      const piece = unit(k);
+      bytes += Buffer.byteLength(piece);
+      if (bytes > LIMIT - 200) break;
+      parts.push(piece);
+    }
+    return parts.join('') + tail;
+  };
+  const footer = '<div style="font:12px sans-serif;color:#666">Du får denne. <a href="{{unsubscribeUrl}}">Meld deg av</a></div>';
+  const cases = {
+    'og<br>': fill(VAR, () => 'og<br>'),
+    '<p>og': fill(VAR, () => '<p>og'),
+    '<p>og</p>': fill(VAR, () => '<p>og</p>'),
+    '<li>og': fill(VAR + '<ul>', () => '<li>og', '</ul>'),
+    '<td>og</td>': fill(VAR + '<table><tr>', () => '<td>og</td>', '</tr></table>'),
+    '<div>og</div>': fill(VAR, () => '<div>og</div>'),
+    'random two-letter cells': fill(VAR + '<table><tr>', () => `<td>${rw(2)}</td>`, '</tr></table>'),
+    'one-letter cells': fill(VAR + '<table><tr>', () => `<td>${rw(1)}</td>`, '</tr></table>'),
+    'term starts in cells': fill(VAR + '<table><tr>', (k) => `<td>${['mela', 'tonin', 'kre', 'ft', 'høy', 'blod'][k % 6]}${rw(1)}</td>`, '</tr></table>'),
+    'every line differs, kr|eft': fill('', () => `<p>w kr${VAR.slice(0, 85)}</p><p>eftx w</p>`),
+    'spaced høyt lines': fill(VAR, () => `<p>${rw(4)} ${rw(4)} høyt</p>`),
+    'plain <b> letters': fill(VAR + '<p>', () => `<b>${rw(1)}</b>`, '</p>'),
+    'white <b> letters': fill('<style>b{color:#fff}</style>' + VAR + '<p>', () => `<b>${rw(1)}</b>`, '</p>'),
+  };
+  lintEmailClaims({ subject: 'warm' }, { regulatedClaims: true });
+  for (const [label, html] of Object.entries(cases)) {
+    assert.ok(Buffer.byteLength(html) <= LIMIT, label);
+    const t0 = performance.now();
+    lintEmailClaims({ kind: 'campaign', subject: 'Hei', html }, { regulatedClaims: true });
+    const lint = performance.now() - t0;
+    relay.checkLinks(html, { domain: 'shop.example.com' });
+    relay.unsubscribeLinkVisible(html);
+    relay.unsubscribeLinkVisible(relay.withFooterHtml(html, footer));
+    const all = performance.now() - t0;
+    assert.ok(lint < 500, `${label}: lint ${lint.toFixed(0)} ms`);
+    assert.ok(all < 700, `${label}: relay checks ${all.toFixed(0)} ms`);
   }
 });

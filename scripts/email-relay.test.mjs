@@ -505,6 +505,70 @@ test('the footer is added unless {{unsubscribeUrl}} is a visible link, and goes 
   assert.equal(relay.withFooterHtml('<p>Hei</p>', '<div>F</div>'), '<p>Hei</p><div>F</div>', 'without </body> the footer goes at the end');
 });
 
+test('a faint unsubscribe link (tiny font or transparent, inline or from a style block) gets the footer; a white one does not', async () => {
+  const settings = settingsFor();
+  const cases = [
+    ['a class rule with a 1px font', '<html><head><style>.f{font-size:1px}</style></head><body><p class="f"><a href="{{unsubscribeUrl}}">Meld deg av</a></p></body></html>', true],
+    ['a class rule with a transparent colour', '<html><head><style>.f{color:transparent}</style></head><body><p class="f"><a href="{{unsubscribeUrl}}">Meld deg av</a></p></body></html>', true],
+    ['an inline rgba colour with alpha 0', '<html><body><p><a href="{{unsubscribeUrl}}" style="color:rgba(0,0,0,0)">Meld deg av</a></p></body></html>', true],
+    ['a font shorthand with a weight before a 6px size', '<html><body><p style="font:300 6px Arial"><a href="{{unsubscribeUrl}}">Meld deg av</a></p></body></html>', true],
+    ['a white link on a dark footer', '<html><body><div style="background:#222;color:#fff"><a href="{{unsubscribeUrl}}" style="color:#ffffff">Meld deg av</a></div></body></html>', false],
+    ['a 600-weight 12px font shorthand', '<html><body><p style="font:600 12px/1.4 Arial"><a href="{{unsubscribeUrl}}">Meld deg av</a></p></body></html>', false],
+  ];
+  for (const [name, html, footer] of cases) {
+    const brevo = brevoStub();
+    const result = await relay.relaySend(SITES.shop, body({ html, text: 'Hei {{unsubscribeUrl}}' }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo, log, quota: quotaFor(null, settings) } });
+    assert.equal(result.status, 200, `${name}: ${JSON.stringify(result.body)}`);
+    assert.equal(brevo.calls[0].htmlContent.includes(FOOTER_START), footer, `${name}: footer ${footer ? 'added' : 'not added'}`);
+  }
+});
+
+test('a mail whose open markup would swallow the footer the relay adds is refused (422 unsubscribe_hidden) before the quota', async () => {
+  const settings = settingsFor();
+  const cases = {
+    'an unclosed display:none div before </body>': '<html><body><p>Kaffe til halv pris</p><div style="display:none"></body></html>',
+    'an unclosed mso-hide:all div before </body>': '<html><body><p>Kaffe til halv pris</p><div style="mso-hide:all"></body></html>',
+    'an Outlook hide window left open': '<html><body><p>Kaffe til halv pris</p><!--[if !mso]><!--></body></html>',
+    'an unclosed template': '<html><body><p>Kaffe til halv pris</p><template></body></html>',
+    'an unclosed 1px font block': '<html><body><p>Kaffe til halv pris</p><div style="font-size:1px"></body></html>',
+    'every div tiny by a type rule': '<html><head><style>div{font-size:2px}</style></head><body><p>Kaffe til halv pris</p></body></html>',
+  };
+  for (const [name, html] of Object.entries(cases)) {
+    const brevo = brevoStub();
+    const quota = quotaFor(null, settings);
+    const result = await relay.relaySend(SITES.shop, body({ html, text: 'Hei {{unsubscribeUrl}}' }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo, log, quota } });
+    assert.equal(result.status, 422, `${name}: ${JSON.stringify(result.body)}`);
+    assert.equal(result.body.code, 'unsubscribe_hidden', name);
+    assert.equal(brevo.calls.length, 0, name);
+  }
+  // The same mail with the markup closed gets the footer.
+  const brevo = brevoStub();
+  const result = await relay.relaySend(SITES.shop, body({ html: '<html><body><p>Kaffe til halv pris</p><div style="display:none">x</div></body></html>', text: 'Hei {{unsubscribeUrl}}' }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo, log, quota: quotaFor(null, settings) } });
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  assert.equal(brevo.calls[0].htmlContent.includes(FOOTER_START), true);
+});
+
+test('markup the claims check does not model is refused for marketing kinds with reason markup_unsupported and a code', async () => {
+  const settings = settingsFor();
+  const html = (inner) => `<html><body><p>Kaffe til halv pris</p>${inner}<a href="{{unsubscribeUrl}}">Meld deg av</a></body></html>`;
+  const refused = {
+    outlook_condition: html('<!--[if gte mso 9]><p>Hei</p><![endif]-->'),
+    word_conditional: html('<![if !supportLists]>·<![endif]>'),
+    bidi_override: html('<bdo dir="rtl">tilbud</bdo>'),
+    bidi_control: html('<p>Hei \u202Etilbud\u202C</p>'),
+    first_letter: `<html><head><style>p::first-letter{font-size:0}</style></head>${html('')}`,
+  };
+  for (const [code, mail] of Object.entries(refused)) {
+    const brevo = brevoStub();
+    const result = await relay.relaySend(SITES.shop, body({ html: mail }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo, log, quota: quotaFor(null, settings) } });
+    assert.equal(result.status, 422, `${code}: ${JSON.stringify(result.body)}`);
+    assert.equal(result.body.code, 'regulated_claims', code);
+    assert.equal(result.body.reason, 'markup_unsupported', code);
+    assert.equal(result.body.markup, code, code);
+    assert.equal(brevo.calls.length, 0, code);
+  }
+});
+
 test('nested URLs are found on the parsed URL: a backslash after the host, encoded slashes and protocol-relative values', async () => {
   const ctx = { site: SITES.shop, settings: store.readEmailSettings() };
   for (const href of [
@@ -659,4 +723,29 @@ test('the explicit testRecipientLock locks even the built-in default pair, in ei
   const brevo = brevoStub();
   const sent = await relay.relaySend(SITES.shop, body({ to: { email: 'other@example.com' } }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings: open, brevo, log, quota: quotaFor(null, open) } });
   assert.equal(sent.status, 200, JSON.stringify(sent.body));
+});
+
+test('round 8: an unclosed small-print <p> and a print-only rule do not hide the footer; markup the model does not cover gets the footer added', async () => {
+  const settings = settingsFor();
+  const footerCases = {
+    'an unclosed small-print <p> at the end': '<html><body><p>Kaffe til halv pris</p><p style="font-size:7px">Priser inkl. mva.</body></html>',
+    'a print-only rule hiding every div': '<html><head><style>@media print{div{display:none}}</style></head><body><p>Kaffe til halv pris</p></body></html>',
+  };
+  for (const [name, html] of Object.entries(footerCases)) {
+    const brevo = brevoStub();
+    const result = await relay.relaySend(SITES.shop, body({ html, text: 'Hei {{unsubscribeUrl}}' }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo, log, quota: quotaFor(null, settings) } });
+    assert.equal(result.status, 200, `${name}: ${JSON.stringify(result.body)}`);
+    assert.equal(brevo.calls[0].htmlContent.includes(FOOTER_START), true, name);
+  }
+  // A link inside markup the hiding model does not cover is not trusted: the footer is added.
+  const rtl = '<html><body><p dir="rtl">Velkommen</p><a href="{{unsubscribeUrl}}">Meld deg av</a></body></html>';
+  assert.equal(relay.unsubscribeLinkVisible(rtl), false);
+  assert.equal(relay.unsubscribeLinkVisible(rtl, { allowUnsupported: true }), true);
+  const brevo = brevoStub();
+  const result = await relay.relaySend(SITES.shop, body({ kind: 'welcome', html: rtl, text: 'Hei {{unsubscribeUrl}}' }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo, log, quota: quotaFor(null, settings) } });
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  assert.equal(brevo.calls[0].htmlContent.includes(FOOTER_START), true);
+  // Marketing kinds refuse that markup as bidi_direction.
+  const refused = await relay.relaySend(SITES.shop, body({ html: rtl }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo: brevoStub(), log, quota: quotaFor(null, settings) } });
+  assert.deepEqual([refused.status, refused.body.reason, refused.body.markup], [422, 'markup_unsupported', 'bidi_direction']);
 });
