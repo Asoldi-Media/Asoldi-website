@@ -11,7 +11,7 @@ import { createRouter } from '../packages/suite/core/llm/route.js';
 import { BLOG_PURPOSE, BLOG_TASK, MAX_REGENERATIONS, buildBlogPrompt, generateBlogPost } from '../lib/seo-ops/blog-generator.js';
 import { countWords } from '../lib/seo-ops/blog-qa.js';
 import { featuredImage } from '../lib/seo-ops/blog-media.js';
-import { MINHASH_VALUES, minhash, shingles, similarity, textOfPost } from '../lib/seo-ops/blog-similarity.js';
+import { MINHASH_VALUES, MINHASH_VERSION, minhash, shingles, similarity, textOfPost } from '../lib/seo-ops/blog-similarity.js';
 import { SYNTHETIC_BRIEFS, livePlan, runBlogLive, summarizeBlogRun } from './seo-blog-live.mjs';
 
 const legacyRoute = (task, ctx, spec) => (spec.kind === 'tools' || spec.vision ? 'claude:claude-haiku-5-5' : 'deepseek:deepseek-chat');
@@ -252,7 +252,8 @@ test('the synthetic live plan is four invented briefs, one regulated, and stays 
   assert.equal(SYNTHETIC_BRIEFS.filter((brief) => brief.regulated).length, 1);
   assert.equal(livePlan(SYNTHETIC_BRIEFS, 20).length, 20);
   for (const brief of SYNTHETIC_BRIEFS) {
-    assert.equal(brief.synthetic, true);
+    assert.equal(brief.synthetic, undefined);
+    assert.equal(brief.profile, undefined);
     assert.equal(JSON.stringify(brief).includes('@'), false);
     assert.equal(JSON.stringify(brief).includes('example.invalid') || brief.networkLinks.length === 0, true);
   }
@@ -511,6 +512,54 @@ test('a brief cannot set the profile or the synthetic flag', async () => {
   assert.equal(seen[0].dataClass, 'business');
   assert.equal(seen[0].synthetic, true);
   assert.equal(seen[0].profile, 'prod');
+  const foreign = [];
+  await runBlogLive({
+    briefs: [{ ...SYNTHETIC_BRIEFS[0] }],
+    runs: 1,
+    capUsd: 5,
+    estimateUsd: 0.25,
+    extract: cleanExtract,
+    llm: {
+      async json(request) {
+        foreign.push(request.ctx.synthetic);
+        return { data: goodDraft(), provider: 'claude', model: 'claude-haiku-5-5', usd: 0 };
+      },
+    },
+  });
+  assert.equal(foreign[0], undefined);
+});
+
+test('a stored signature with a different or missing minhash version is not comparable', async () => {
+  const data = goodDraft();
+  const sig = minhash(textOfPost(data));
+  const run = (earlier, key) => {
+    const { llm } = stubLlm(() => ({ data, provider: 'claude', model: 'claude-haiku-5-5', usd: 0 }));
+    return generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract, [key]: earlier });
+  };
+  const missing = await run([{ minhash: sig }], 'sitePosts');
+  assert.equal(missing.reason, 'similar-site');
+  const old = await run([{ minhash: sig, minhashVersion: MINHASH_VERSION - 1 }], 'sitePosts');
+  assert.equal(old.ok, true, old.reason);
+  const bare = await run([sig], 'networkPosts');
+  assert.equal(bare.reason, 'similar-network');
+  const current = await run([{ minhash: sig, minhashVersion: MINHASH_VERSION }], 'networkPosts');
+  assert.equal(current.reason, 'similar-network');
+  const withText = await run([{ title: data.title, html: data.html, minhash: sig, minhashVersion: MINHASH_VERSION - 1 }], 'sitePosts');
+  assert.equal(withText.reason, 'similar-site');
+});
+
+test('an unknown entity is retried with the matched text and a hint to write the character', async () => {
+  const bad = { title: 'sykkelverksted for hverdagen', html: `${goodHtml()}<p>Noen spør om mel&it;atonin.</p>` };
+  const { llm, calls } = stubLlm((request, seen) => {
+    if (seen.length === 1) return { data: bad, provider: 'claude', model: 'claude-haiku-5-5', usd: 0 };
+    return { data: goodDraft(), provider: 'claude', model: 'claude-haiku-5-5', usd: 0 };
+  });
+  const result = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract });
+  assert.equal(result.ok, true, result.reason);
+  const rejected = JSON.parse(calls[1].user).rejected.join(' ');
+  assert.match(rejected, /entity/);
+  assert.match(rejected, /&it;/);
+  assert.match(rejected, /do not write raw HTML entities; write the character itself/);
 });
 
 test('a regulated brief tells the model to make no health or benefit statement', () => {

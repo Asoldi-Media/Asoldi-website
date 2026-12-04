@@ -24,8 +24,6 @@ const PARTNER = 'https://partner.example.invalid/solvik-sykkel';
 export const SYNTHETIC_BRIEFS = Object.freeze([
   Object.freeze({
     id: 'solvik-sykkel',
-    synthetic: true,
-    profile: 'prod',
     salesClientId: 'sc-solvik-sykkel',
     businessName: 'Solvik Sykkel',
     whatTheyDo: 'Et lite verksted som reparerer sykler for folk som bor i nærheten.',
@@ -43,8 +41,6 @@ export const SYNTHETIC_BRIEFS = Object.freeze([
   }),
   Object.freeze({
     id: 'nordhamn-bakeri',
-    synthetic: true,
-    profile: 'prod',
     salesClientId: 'sc-nordhamn-bakeri',
     businessName: 'Nordhamn Bakeri',
     whatTheyDo: 'Et bakeri som steker surdeig og boller om morgenen.',
@@ -62,8 +58,6 @@ export const SYNTHETIC_BRIEFS = Object.freeze([
   }),
   Object.freeze({
     id: 'blafjell-snekker',
-    synthetic: true,
-    profile: 'prod',
     salesClientId: 'sc-blafjell-snekker',
     businessName: 'Blåfjell Snekker',
     whatTheyDo: 'Et snekkerverksted som lager kjøkkeninnredning i tre.',
@@ -81,8 +75,6 @@ export const SYNTHETIC_BRIEFS = Object.freeze([
   }),
   Object.freeze({
     id: 'fjordklinikken',
-    synthetic: true,
-    profile: 'prod',
     regulated: true,
     salesClientId: 'sc-fjordklinikken',
     businessName: 'Fjordklinikken',
@@ -165,7 +157,7 @@ export async function runBlogLive({
       llm,
       ledger: ledger || llm?.ledger || null,
       extract,
-      synthetic: true,
+      synthetic: SYNTHETIC_BRIEFS.includes(brief),
       profile: 'prod',
       canSpend: () => spent + estimateUsd <= capUsd + 1e-9,
       noteSpend: (usd) => { spent += Number(usd) || 0; },

@@ -319,8 +319,64 @@ test('inline tags and comments do not hide a blocked word', async () => {
 test('an ampersand left in front of a name or a hash is rejected', async () => {
   const legacy = await verdict({ tail: '<p>Mange sliter med s&oslashvnl&oslashshet.</p>' });
   assert.equal(legacy.reason, 'entity');
+  assert.match(legacy.detail, /&oslashvnl/);
   const hash = await verdict({ tail: '<p>Noen spør om mel&#atonin.</p>' });
   assert.equal(hash.reason, 'entity');
+  assert.match(hash.detail, /&#atonin/);
+  const named = await verdict({ tail: '<p>Noen spør om mel&it;atonin.</p>' });
+  assert.equal(named.reason, 'entity');
+  assert.equal(named.detail, '&it;');
+});
+
+test('a known entity is accepted and an unterminated one is still rejected', async () => {
+  for (const tail of [
+    '<p>Verkstedet heter B&amp;B og holder åpent.</p>',
+    '<p>Skiltet sier AT&amp;T ved døren.</p>',
+    '<p>Spørsmålet er et Q&amp;A for kundene.</p>',
+    '<p>Skriv &lt; og &gt; og &quot;sitat&quot; og &#39;apostrof&#39; og et&nbsp;mellomrom.</p>',
+    '<p>Kode &#48; og &#x41; står i teksten.</p>',
+  ]) {
+    const result = await verdict({ tail });
+    assert.equal(result.ok, true, `${tail} ${result.reason} ${result.detail}`);
+  }
+  const open = await verdict({ tail: '<p>Verkstedet heter B&amp og holder åpent.</p>' });
+  assert.equal(open.reason, 'entity');
+  assert.match(open.detail, /&amp/);
+});
+
+test('a stray or broken end tag does not hide a blocked word', async () => {
+  const hidden = [
+    'mel</>atonin',
+    'mel</ x>atonin',
+    'mel</1>atonin',
+    'søv</>nløshet',
+    'mel</div>atonin',
+    'mel</x>atonin',
+    'mel</u>atonin',
+    'mel</h2>atonin',
+    'mel</li>atonin',
+    'mel</blockquote>atonin',
+    'mel</ul>atonin',
+  ];
+  for (const word of hidden) {
+    const result = await verdict({ tail: `<p>${word}</p>` });
+    assert.equal(result.ok, false, word);
+  }
+  assert.equal(linkFindings('<p>mel</>atonin</p>').blocked, true);
+  assert.equal(linkFindings('<p>mel</ x>atonin</p>').blocked, true);
+  assert.equal(linkFindings('<p>mel</1>atonin</p>').blocked, true);
+  assert.equal(linkFindings('<p>søv</>nløshet</p>').blocked, true);
+  assert.equal(linkFindings('<p>mel</div>atonin</p>').blocked, true);
+  assert.equal(linkFindings('<p>mel</x>atonin</p>').blocked, true);
+  assert.equal(linkFindings('<p>mel</u>atonin</p>').blocked, true);
+  assert.equal(linkFindings('<p>mel</h2>atonin</p>').blocked, false);
+  assert.equal(linkFindings('<p>mel</li>atonin</p>').blocked, false);
+  assert.equal(linkFindings('<p>mel</blockquote>atonin</p>').blocked, false);
+  assert.equal(linkFindings('<p>mel</ul>atonin</p>').blocked, false);
+  const nested = await verdict({
+    tail: '<blockquote><p>En <strong>godt</strong> justert <em>sykkel</em> står klar.</p><ul><li>Dekk</li><li><a href="/kontakt">Bremser</a></li></ul></blockquote>',
+  });
+  assert.equal(nested.ok, true, nested.reason);
 });
 
 test('an href must be a site path or an http(s) url', async () => {
