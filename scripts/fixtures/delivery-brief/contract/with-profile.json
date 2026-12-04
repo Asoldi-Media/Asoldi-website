@@ -1,0 +1,44 @@
+{
+  "schema": "asoldi.delivery-brief/1",
+  "profile": {
+    "schema": "asoldi.brief.profile/1",
+    "website": {
+      "goal": { "category": "visit", "text": "Finn oss", "url": "/kontakt" },
+      "domain": { "name": "fiktivkaffe.example", "ownership": "buy" }
+    },
+    "business": {
+      "email": { "ref": "facts.contact.email" },
+      "industry": { "kundedata": "industry" }
+    },
+    "fieldStatus": {
+      "website.goal.category": "filled",
+      "website.domain.setup": "open",
+      "business.email": "filled",
+      "business.phone": "conflict"
+    },
+    "setBy": {
+      "website.goal.category": "ai:brief-sales@abcdef12",
+      "business.phone": "client"
+    },
+    "factSources": {
+      "website.goal.category": {
+        "kind": "transcript",
+        "status": "proposed",
+        "quoteVerified": true,
+        "quote": "Finn oss",
+        "purpose": "sales",
+        "speaker": "client"
+      }
+    },
+    "openQuestions": [
+      {
+        "path": "business.phone",
+        "winner": "portal",
+        "candidates": [
+          { "value": "+4700000006", "kind": "client", "setBy": "client" },
+          { "value": "+4700000007", "kind": "transcript", "purpose": "workshop", "speaker": "client" }
+        ]
+      }
+    ]
+  }
+}

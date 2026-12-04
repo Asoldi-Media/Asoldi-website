@@ -453,6 +453,7 @@ import {
   meetHostReadiness,
 } from './lib/google-calendar.js';
 import { loadWorkshopNeedsDocument, patchWorkshopNeedLine, openNeedLines } from './lib/workshop-needs.js';
+import { registerInternalProfileRoutes } from './lib/internal-profile/routes.js';
 import {
   backfillInboxReplies,
   fingerprintPdfBuffer,
@@ -15052,6 +15053,8 @@ app.patch('/api/admin/sales/:id/workshop-needs', salesAuth, async (req, res) => 
     res.status(error.status || 500).json({ message: error.message || 'Failed to update workshop needs.' });
   }
 });
+
+registerInternalProfileRoutes(app, { salesAuth, sales, getDataDir: getPersistentDataDir });
 
 function recordingContentTypeForPath(filePath = '') {
   const ext = String(path.extname(filePath || '')).toLowerCase();

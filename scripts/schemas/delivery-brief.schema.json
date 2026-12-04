@@ -78,6 +78,7 @@
       }
     },
     "facts": { "$ref": "#/$defs/facts" },
+    "profile": { "$ref": "#/$defs/profile" },
     "factSources": {
       "type": "object",
       "additionalProperties": { "$ref": "#/$defs/factSource" }
@@ -187,7 +188,7 @@
     "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "timeOrEmpty": { "type": "string", "pattern": "^($|\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2})" },
     "dateOrEmpty": { "type": "string", "pattern": "^($|\\d{4}-\\d{2}-\\d{2})" },
-    "purpose": { "enum": ["sales", "demo", "workshop", "iteration"] },
+    "purpose": { "enum": ["sales", "demo", "workshop", "iteration", "booker"] },
     "stringList": { "type": "array", "items": { "type": "string" } },
     "quote": { "type": "string", "maxLength": 400 },
     "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
@@ -195,7 +196,7 @@
     "source": {
       "type": "object",
       "properties": {
-        "kind": { "enum": ["transcript", "client", "admin", "scrape", "offer", "plan"] },
+        "kind": { "enum": ["transcript", "client", "admin", "scrape", "offer", "plan", "card", "template"] },
         "meeting": { "$ref": "#/$defs/purpose" },
         "meetingId": { "type": "string" },
         "quote": { "$ref": "#/$defs/quote" },
@@ -205,7 +206,7 @@
     "factSource": {
       "type": "object",
       "properties": {
-        "kind": { "enum": ["transcript", "client", "admin", "scrape", "offer", "plan"] },
+        "kind": { "enum": ["transcript", "client", "admin", "scrape", "offer", "plan", "card", "template"] },
         "quote": { "$ref": "#/$defs/quote" },
         "meetingId": { "type": "string" },
         "purpose": { "$ref": "#/$defs/purpose" },
@@ -467,7 +468,7 @@
         "ask": { "type": "string" },
         "quote": { "$ref": "#/$defs/quote" },
         "meetingId": { "type": "string" },
-        "source": { "enum": ["sales", "demo", "workshop", "iteration", "admin"] },
+        "source": { "enum": ["sales", "demo", "workshop", "iteration", "booker", "admin"] },
         "speaker": { "type": "string" },
         "confidence": { "$ref": "#/$defs/confidence" },
         "priority": { "enum": ["must", "should", "could"] },
@@ -563,6 +564,265 @@
         "startedAt": { "$ref": "#/$defs/timeOrEmpty" },
         "sha256": { "$ref": "#/$defs/sha256" },
         "chars": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "profileStatus": { "enum": ["filled", "open", "conflict"] },
+    "profileSetBy": { "type": "string", "pattern": "^(ai:[a-z0-9-]+@[0-9a-f]{4,64}|admin:.+|client)$" },
+    "profileRef": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ref"],
+          "properties": { "ref": { "type": "string", "minLength": 1 } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kundedata"],
+          "properties": { "kundedata": { "type": "string", "minLength": 1 } }
+        }
+      ]
+    },
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema": { "const": "asoldi.brief.profile/1" },
+        "website": { "$ref": "#/$defs/profileWebsite" },
+        "business": { "$ref": "#/$defs/profileBusiness" },
+        "fieldStatus": { "$ref": "#/$defs/profileFieldStatus" },
+        "setBy": { "$ref": "#/$defs/profileSetByMap" },
+        "factSources": { "$ref": "#/$defs/profileFactSources" },
+        "openQuestions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/profileOpenQuestion" }
+        }
+      }
+    },
+    "profileWebsite": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "goal": { "$ref": "#/$defs/profileGoal" },
+        "domain": { "$ref": "#/$defs/profileDomain" },
+        "sections": { "type": "array", "items": { "$ref": "#/$defs/profileSection" } },
+        "pages": { "$ref": "#/$defs/profilePages" },
+        "routing": { "$ref": "#/$defs/profileRouting" },
+        "edits": { "type": "array", "items": { "$ref": "#/$defs/profileEdit" } },
+        "outOfScope": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "profileGoal": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "category": { "enum": ["contact", "call", "book", "quote", "buy", "visit", "lead-capture", "portal", "learn", "other"] },
+        "text": { "type": "string" },
+        "url": { "type": "string" }
+      }
+    },
+    "profileDomain": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "ownership": { "enum": ["owned", "buy", ""] },
+        "setup": { "enum": ["", "help-requested", "waiting-purchase", "nameservers-submitted"] },
+        "connected": { "type": "boolean" }
+      }
+    },
+    "profileSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "route": { "type": "string" },
+        "sectionKind": { "type": "string" },
+        "action": { "enum": ["keep", "drop", "custom"] },
+        "note": { "type": "string" }
+      }
+    },
+    "profilePages": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "important": { "type": "array", "items": { "type": "string" } },
+        "new": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "title": { "type": "string" },
+              "route": { "type": "string" },
+              "cloneFrom": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "profileRouting": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "nav": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "label": { "type": "string" },
+              "route": { "type": "string" },
+              "parent": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "profileEdit": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "enum": ["media", "text", "link", "product"] },
+        "target": { "type": "string" },
+        "ask": { "type": "string" },
+        "mediaId": { "type": "string" }
+      }
+    },
+    "profileBusiness": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "companyName": { "$ref": "#/$defs/profileRef" },
+        "industry": { "$ref": "#/$defs/profileRef" },
+        "orgNumber": { "$ref": "#/$defs/profileRef" },
+        "email": { "$ref": "#/$defs/profileRef" },
+        "phone": { "$ref": "#/$defs/profileRef" },
+        "address": { "$ref": "#/$defs/profileRef" },
+        "openingHours": { "$ref": "#/$defs/profileRef" },
+        "socials": { "$ref": "#/$defs/profileRef" },
+        "businessWhat": { "$ref": "#/$defs/profileRef" },
+        "audience": { "$ref": "#/$defs/profileRef" },
+        "tone": { "$ref": "#/$defs/profileRef" },
+        "language": { "$ref": "#/$defs/profileRef" }
+      }
+    },
+    "profileFieldStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "propertyNames": { "pattern": "^(website|business)\\." },
+      "properties": {
+        "website.goal.category": { "$ref": "#/$defs/profileStatus" },
+        "website.goal.text": { "$ref": "#/$defs/profileStatus" },
+        "website.goal.url": { "$ref": "#/$defs/profileStatus" },
+        "website.domain.name": { "$ref": "#/$defs/profileStatus" },
+        "website.domain.ownership": { "$ref": "#/$defs/profileStatus" },
+        "website.domain.setup": { "$ref": "#/$defs/profileStatus" },
+        "website.sections": { "$ref": "#/$defs/profileStatus" },
+        "website.pages.important": { "$ref": "#/$defs/profileStatus" },
+        "website.pages.new": { "$ref": "#/$defs/profileStatus" },
+        "website.routing.nav": { "$ref": "#/$defs/profileStatus" },
+        "website.edits": { "$ref": "#/$defs/profileStatus" },
+        "website.outOfScope": { "$ref": "#/$defs/profileStatus" },
+        "business.companyName": { "$ref": "#/$defs/profileStatus" },
+        "business.industry": { "$ref": "#/$defs/profileStatus" },
+        "business.orgNumber": { "$ref": "#/$defs/profileStatus" },
+        "business.email": { "$ref": "#/$defs/profileStatus" },
+        "business.phone": { "$ref": "#/$defs/profileStatus" },
+        "business.address": { "$ref": "#/$defs/profileStatus" },
+        "business.openingHours": { "$ref": "#/$defs/profileStatus" },
+        "business.socials": { "$ref": "#/$defs/profileStatus" },
+        "business.businessWhat": { "$ref": "#/$defs/profileStatus" },
+        "business.audience": { "$ref": "#/$defs/profileStatus" },
+        "business.tone": { "$ref": "#/$defs/profileStatus" },
+        "business.language": { "$ref": "#/$defs/profileStatus" }
+      }
+    },
+    "profileSetByMap": {
+      "type": "object",
+      "additionalProperties": false,
+      "propertyNames": { "pattern": "^(website|business)\\." },
+      "properties": {
+        "website.goal.category": { "$ref": "#/$defs/profileSetBy" },
+        "website.goal.text": { "$ref": "#/$defs/profileSetBy" },
+        "website.goal.url": { "$ref": "#/$defs/profileSetBy" },
+        "website.domain.name": { "$ref": "#/$defs/profileSetBy" },
+        "website.domain.ownership": { "$ref": "#/$defs/profileSetBy" },
+        "website.domain.setup": { "$ref": "#/$defs/profileSetBy" },
+        "website.sections": { "$ref": "#/$defs/profileSetBy" },
+        "website.pages.important": { "$ref": "#/$defs/profileSetBy" },
+        "website.pages.new": { "$ref": "#/$defs/profileSetBy" },
+        "website.routing.nav": { "$ref": "#/$defs/profileSetBy" },
+        "website.edits": { "$ref": "#/$defs/profileSetBy" },
+        "website.outOfScope": { "$ref": "#/$defs/profileSetBy" },
+        "business.companyName": { "$ref": "#/$defs/profileSetBy" },
+        "business.industry": { "$ref": "#/$defs/profileSetBy" },
+        "business.orgNumber": { "$ref": "#/$defs/profileSetBy" },
+        "business.email": { "$ref": "#/$defs/profileSetBy" },
+        "business.phone": { "$ref": "#/$defs/profileSetBy" },
+        "business.address": { "$ref": "#/$defs/profileSetBy" },
+        "business.openingHours": { "$ref": "#/$defs/profileSetBy" },
+        "business.socials": { "$ref": "#/$defs/profileSetBy" },
+        "business.businessWhat": { "$ref": "#/$defs/profileSetBy" },
+        "business.audience": { "$ref": "#/$defs/profileSetBy" },
+        "business.tone": { "$ref": "#/$defs/profileSetBy" },
+        "business.language": { "$ref": "#/$defs/profileSetBy" }
+      }
+    },
+    "profileFactSources": {
+      "type": "object",
+      "additionalProperties": false,
+      "propertyNames": { "pattern": "^(website|business)\\." },
+      "properties": {
+        "website.goal.category": { "$ref": "#/$defs/factSource" },
+        "website.goal.text": { "$ref": "#/$defs/factSource" },
+        "website.goal.url": { "$ref": "#/$defs/factSource" },
+        "website.domain.name": { "$ref": "#/$defs/factSource" },
+        "website.domain.ownership": { "$ref": "#/$defs/factSource" },
+        "website.domain.setup": { "$ref": "#/$defs/factSource" },
+        "website.sections": { "$ref": "#/$defs/factSource" },
+        "website.pages.important": { "$ref": "#/$defs/factSource" },
+        "website.pages.new": { "$ref": "#/$defs/factSource" },
+        "website.routing.nav": { "$ref": "#/$defs/factSource" },
+        "website.edits": { "$ref": "#/$defs/factSource" },
+        "website.outOfScope": { "$ref": "#/$defs/factSource" },
+        "business.companyName": { "$ref": "#/$defs/factSource" },
+        "business.industry": { "$ref": "#/$defs/factSource" },
+        "business.orgNumber": { "$ref": "#/$defs/factSource" },
+        "business.email": { "$ref": "#/$defs/factSource" },
+        "business.phone": { "$ref": "#/$defs/factSource" },
+        "business.address": { "$ref": "#/$defs/factSource" },
+        "business.openingHours": { "$ref": "#/$defs/factSource" },
+        "business.socials": { "$ref": "#/$defs/factSource" },
+        "business.businessWhat": { "$ref": "#/$defs/factSource" },
+        "business.audience": { "$ref": "#/$defs/factSource" },
+        "business.tone": { "$ref": "#/$defs/factSource" },
+        "business.language": { "$ref": "#/$defs/factSource" }
+      }
+    },
+    "profileOpenQuestion": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "string", "pattern": "^(website|business)\\." },
+        "winner": { "type": "string" },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "value": {},
+              "kind": { "type": "string" },
+              "purpose": { "$ref": "#/$defs/purpose" },
+              "meetingId": { "type": "string" },
+              "quote": { "$ref": "#/$defs/quote" },
+              "speaker": { "type": "string" },
+              "confidence": { "$ref": "#/$defs/confidence" },
+              "setBy": { "$ref": "#/$defs/profileSetBy" }
+            }
+          }
+        }
       }
     }
   }

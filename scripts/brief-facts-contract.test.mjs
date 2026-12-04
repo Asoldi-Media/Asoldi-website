@@ -62,9 +62,12 @@ test('the schema is 2020-12, append-only and makes every field except schema opt
   assert.deepEqual(schema.properties.schema, { const: 'asoldi.delivery-brief/1' });
   assert.deepEqual(schema.$defs.facts.properties.schema, { const: 'asoldi.brief.facts/1' });
   const problems = [];
+  // The profile block is closed on purpose: an `internal` key must not validate inside it.
+  // The rest of the brief stays open so later versions can add optional fields.
+  const inProfileDef = (path) => path.includes('/$defs/profile');
   walkSchemas(schema, (node, path) => {
-    if (path && Array.isArray(node.required) && node.required.length) problems.push(`${path}: required`);
-    if (node.additionalProperties === false) problems.push(`${path}: closed object`);
+    if (path && !inProfileDef(path) && Array.isArray(node.required) && node.required.length) problems.push(`${path}: required`);
+    if (node.additionalProperties === false && !inProfileDef(path)) problems.push(`${path}: closed object`);
   });
   assert.deepEqual(problems, []);
 });

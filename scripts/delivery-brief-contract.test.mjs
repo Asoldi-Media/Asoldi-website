@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { checkSchemaHash, readSchemaText, validateDeliveryBrief } from '../lib/delivery-brief/facts-contract.js';
 
 const DIR = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'delivery-brief', 'contract');
-const PINNED_SHA = '8586fb0b764618020e39e0f13db5caa840293a448d13ed7005d6d31c421fb963';
+const PINNED_SHA = 'c93c03239cdc1ef6b667f48a7858b7834400257dcb593b6f44208b66cc1700c9';
 const files = readdirSync(DIR).filter((name) => name.endsWith('.json')).sort();
 
 test('the contract fixtures exist', () => {
