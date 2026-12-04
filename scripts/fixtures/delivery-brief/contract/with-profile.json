@@ -8,13 +8,20 @@
     },
     "business": {
       "email": { "ref": "facts.contact.email" },
-      "industry": { "kundedata": "industry" }
+      "industry": { "kundedata": "industry" },
+      "onlineOnly": { "ref": "facts.contact.onlineOnly" },
+      "address": {
+        "address": { "ref": "facts.contact.address" },
+        "town": { "ref": "facts.contact.town" }
+      }
     },
     "fieldStatus": {
       "website.goal.category": "filled",
       "website.domain.setup": "open",
       "business.email": "filled",
-      "business.phone": "conflict"
+      "business.phone": "conflict",
+      "business.onlineOnly": "filled",
+      "business.address": "filled"
     },
     "setBy": {
       "website.goal.category": "ai:brief-sales@abcdef12",

@@ -8,10 +8,12 @@ import { join } from 'node:path';
 import express from 'express';
 import { validateJson } from '../packages/suite/core/llm/json.js';
 import { assembleBrief, fitBriefSize } from '../lib/delivery-brief/assemble.js';
+import { deliveryBriefSchema } from '../lib/delivery-brief/facts-contract.js';
 import { buildProfile } from '../lib/delivery-brief/profile.js';
+import { buildInternalProfile } from '../lib/internal-profile/index.js';
 import { storedBytes } from '../lib/delivery-brief/store.js';
 
-const schema = JSON.parse(readFileSync(new URL('./schemas/delivery-brief.schema.json', import.meta.url), 'utf8'));
+const schema = deliveryBriefSchema();
 const profileSchema = { ...schema.$defs.profile, $defs: schema.$defs };
 const fixtureDir = new URL('./fixtures/client-profile/', import.meta.url);
 
@@ -36,7 +38,9 @@ function filledFacts({ phone = PHONE } = {}) {
       address: 'Eksempelgata 1',
       town: 'Eksempelby',
       openingHours: 'Man–fre 9–16',
+      onlineOnly: false,
     },
+    language: 'no',
     socials: {
       instagram: 'https://instagram.com/fiktiv',
       facebook: 'https://facebook.com/fiktiv',
@@ -128,11 +132,13 @@ test('cafe, law firm and plumber scenarios match the fixture field statuses', ()
     bank: filledBank(),
     domainSetup: { domain: 'fiktivkaffe.example', ownership: 'buy', status: '' },
     outOfScope: [],
-    reviews: navReview(),
+    reviews: navReview({ 'website.domain.setup': { status: 'accepted', value: '', by: 'anna' } }),
   });
   assertProfileValid(cafe);
   assert.deepEqual(cafe.fieldStatus, fixture('cafe.json').profile.fieldStatus);
 
+  const lawBank = filledBank({ phone: '+4700000006', domain: 'advokat.example' });
+  lawBank.websiteCreatorQuestions.mainCtaText = 'Kontakt oss';
   const law = buildScenario({
     items: [
       webFact('website.goal.category', 'quote', 'workshop'),
@@ -142,7 +148,7 @@ test('cafe, law firm and plumber scenarios match the fixture field statuses', ()
       webFact('contact.phone', '+4700000007', 'workshop'),
     ],
     facts: filledFacts({ phone: '+4700000006' }),
-    bank: filledBank({ phone: '+4700000006', domain: 'advokat.example' }),
+    bank: lawBank,
     domainSetup: { domain: 'advokat.example', ownership: 'owned', status: 'nameservers-submitted' },
     outOfScope: ['Klientportal'],
     reviews: navReview(),
@@ -231,7 +237,28 @@ test('domain names conflict when they differ and collapse when only the writing 
     sources: { bank: { websiteCreatorQuestions: { websiteDomain: 'fiktiv.example' } } },
   });
   assert.equal(conflict.fieldStatus['website.domain.name'], 'conflict');
+  assert.equal(conflict.website.domain.name, 'annen.example');
   assert.equal(conflict.openQuestions.some((row) => row.path === 'website.domain.name'), true);
+
+  const bankOnly = buildProfile({
+    sources: { bank: { websiteCreatorQuestions: { websiteDomain: 'fiktiv.example' } } },
+  });
+  assert.equal(bankOnly.fieldStatus['website.domain.name'], 'filled');
+  assert.equal(bankOnly.website.domain.name, 'fiktiv.example');
+
+  const openSetup = buildProfile({
+    client: { domainSetup: { domain: 'fiktiv.example', ownership: 'owned', status: '' } },
+  });
+  assert.equal(openSetup.fieldStatus['website.domain.setup'], 'open');
+  assert.equal(openSetup.website.domain?.setup, undefined);
+
+  const confirmedSetup = buildProfile({
+    client: { domainSetup: { domain: 'fiktiv.example', ownership: 'owned', status: '' } },
+    reviews: { profile: { 'website.domain.setup': { status: 'accepted', value: '', by: 'anna' } } },
+  });
+  assert.equal(confirmedSetup.fieldStatus['website.domain.setup'], 'filled');
+  assert.equal(confirmedSetup.website.domain.setup, '');
+  assert.equal(confirmedSetup.setBy['website.domain.setup'], 'admin:anna');
 
   const same = buildProfile({
     client: { domainSetup: { domain: 'fiktiv.example', ownership: 'owned', status: '' } },
@@ -256,12 +283,54 @@ function speakersOf(value, found = []) {
   return found;
 }
 
+test('address and socials use one ref per sub-fact, and language points at facts.language', () => {
+  const profile = buildProfile({
+    facts: filledFacts(),
+    sources: { bank: filledBank(), promptHash: 'abcdef1234567890' },
+  });
+  assert.deepEqual(profile.business.address, {
+    address: { ref: 'facts.contact.address' },
+    town: { ref: 'facts.contact.town' },
+  });
+  assert.deepEqual(profile.business.socials, {
+    instagram: { ref: 'facts.socials.instagram' },
+    facebook: { ref: 'facts.socials.facebook' },
+  });
+  assert.deepEqual(profile.business.onlineOnly, { ref: 'facts.contact.onlineOnly' });
+  assert.equal(profile.fieldStatus['business.onlineOnly'], 'filled');
+  assert.deepEqual(profile.business.language, { ref: 'facts.language' });
+  assert.deepEqual(profile.business.email, { ref: 'facts.contact.email' });
+  assertProfileValid(profile);
+});
+
+function stringLeaves(value, found = []) {
+  if (typeof value === 'string') found.push(value);
+  else if (Array.isArray(value)) for (const item of value) stringLeaves(item, found);
+  else if (value && typeof value === 'object') for (const child of Object.values(value)) stringLeaves(child, found);
+  return found;
+}
+
+function keyNames(value, found = []) {
+  if (Array.isArray(value)) for (const item of value) keyNames(item, found);
+  else if (value && typeof value === 'object') {
+    for (const [key, child] of Object.entries(value)) {
+      found.push(key);
+      keyNames(child, found);
+    }
+  }
+  return found;
+}
+
 test('the brief keeps internal card data and speaker names out', () => {
   const now = new Date('2026-12-04T00:00:00.000Z');
   const client = {
     id: 'syn-leak',
     contactPhone: '+4700000004',
     contactName: 'Mia Fiktiv',
+    contactEmail: 'kort@example.com',
+    clientEmail: 'eier@example.com',
+    myphonerPhone: '+4700000008',
+    contactPersons: [{ name: 'Kari Fiktiv', role: 'Vakt', phone: '+4700000009', email: 'kari.fiktiv@example.com' }],
     notes: 'Salgsnotat som aldri skal i briefen.',
     clientBrief: 'Klientbriefen skal heller ikke med.',
   };
@@ -284,17 +353,27 @@ test('the brief keeps internal card data and speaker names out', () => {
       { ...webFact('website.goal.text', 'Finn oss'), speaker: 'Mia Fiktiv' },
       { id: 'brand', type: 'fact', path: 'identity.brandName', value: 'Kafé', quote: 'kafeen', speaker: 'Mia Fiktiv', meetingId: 'm1', purpose: 'sales', confidence: 0.8, status: 'active', promptHash: 'abcdef1234567890' },
       { id: 'dir-hero', type: 'directive', kind: 'change', scope: 'section', area: 'hero', ask: 'bytt hero', quote: 'bytt hero', speaker: 'Nils Utvikler', purpose: 'workshop', meetingId: 'm1', confidence: 0.8, status: 'active' },
+      { id: 'fu-client', type: 'followUp', who: 'Mia Fiktiv', text: 'Ring tilbake', quote: 'ring tilbake', meetingId: 'm1', confidence: 0.8, status: 'active' },
+      { id: 'fu-dev', type: 'followUp', who: 'Nils Utvikler', text: 'Send utkast', quote: 'send utkast', meetingId: 'm1', confidence: 0.8, status: 'active' },
+      { id: 'fu-empty', type: 'followUp', who: '', text: 'Avklar tid', quote: 'avklar tid', meetingId: 'm1', confidence: 0.8, status: 'active' },
     ],
   };
   const brief = assembleBrief({ client, sources, extraction, reviews: {}, now });
   const again = assembleBrief({ client, sources, extraction, reviews: {}, now });
   assert.equal(JSON.stringify(brief), JSON.stringify(again));
   const packed = JSON.stringify(brief);
-  assert.equal(packed.includes('+4700000004'), false);
-  assert.equal(packed.includes('Mia Fiktiv'), false);
+  const internal = buildInternalProfile(client, { fields: {} });
+  const leaves = stringLeaves(internal.internal).filter(Boolean);
+  assert.ok(leaves.length >= 6, leaves.join('|'));
+  for (const leaf of leaves) assert.equal(packed.includes(leaf), false, leaf);
   assert.equal(packed.includes('Nils Utvikler'), false);
-  assert.equal(packed.includes('Salgsnotat som aldri skal i briefen'), false);
   assert.equal(packed.includes('Klientbriefen skal heller ikke med'), false);
+  assert.equal(packed.includes('kort@example.com'), false);
+  assert.equal(packed.includes('eier@example.com'), false);
+  assert.equal(keyNames(brief).includes('internalProfile'), false);
+  assert.equal(brief.followUps.find((row) => row.id === 'fu-client').who, 'client');
+  assert.equal(brief.followUps.find((row) => row.id === 'fu-dev').who, 'developer');
+  assert.equal(brief.followUps.find((row) => row.id === 'fu-empty').who, 'unknown');
   const speakers = speakersOf(brief);
   assert.equal(speakers.includes('key:internal'), false);
   for (const speaker of speakers) assert.ok(['client', 'sales', 'developer', 'unknown'].includes(speaker), speaker);
@@ -303,8 +382,69 @@ test('the brief keeps internal card data and speaker names out', () => {
   assert.equal(brief.profile.openQuestions.some((row) => String(row.path).startsWith('internal.')), false);
   assert.equal(brief.directives[0].speaker, 'developer');
   assert.equal(brief.factSources['identity.brandName'].speaker, 'client');
+  for (const row of brief.followUps) assert.ok(['client', 'sales', 'developer', 'unknown'].includes(row.who), row.who);
   const check = validateJson(brief, schema, { maxErrors: 8 });
   assert.equal(check.valid, true, JSON.stringify(check.errors));
+});
+
+test('a call number only on the card stays out of the brief; Kundedata and an admin review may keep it', () => {
+  const now = new Date('2026-12-04T00:00:00.000Z');
+  const call = '+4700000099';
+  const client = { id: 'syn-call', contactPhone: call, phone: call, myphonerPhone: call, contactEmail: 'kort@example.com', clientEmail: 'eier@example.com' };
+  const sourcesFor = (bank = {}) => ({
+    meetings: [],
+    parts: { meetings: [], plan: '', bank: '', gate: '', seo: '' },
+    bank,
+    media: [],
+    seo: {},
+    cmsSetup: null,
+    changeRequests: [],
+    projectDocument: null,
+    staff: [],
+    promptHash: 'abcdef1234567890',
+    offerHash: '',
+  });
+  const hidden = assembleBrief({
+    client,
+    sources: sourcesFor(),
+    extraction: {
+      items: [
+        { id: 'booker-phone', type: 'fact', path: 'contact.phone', value: call, quote: 'ring oss', speaker: 'Kunde', meetingId: 'm1', purpose: 'booker', confidence: 0.9, status: 'active' },
+        { id: 'sales-phone', type: 'fact', path: 'contact.phone', value: call, quote: 'samme nummer', speaker: 'Kunde', meetingId: 'm2', purpose: 'sales', confidence: 0.9, status: 'active' },
+        { id: 'booker-mail', type: 'fact', path: 'contact.email', value: 'booker@example.com', quote: 'send epost', speaker: 'Kunde', meetingId: 'm1', purpose: 'booker', confidence: 0.9, status: 'active' },
+      ],
+    },
+    reviews: {},
+    now,
+  });
+  const packed = JSON.stringify(hidden);
+  assert.equal(packed.includes(call), false);
+  assert.equal(packed.includes('booker@example.com'), false);
+  assert.equal(packed.includes('kort@example.com'), false);
+  assert.equal(packed.includes('eier@example.com'), false);
+  assert.equal(hidden.facts.contact.phone, '');
+  assert.equal(hidden.facts.contact.email, '');
+  assert.equal(hidden.profile.business.phone, undefined);
+
+  const shown = assembleBrief({
+    client,
+    sources: sourcesFor({ generalInfo: { companyPhone: call } }),
+    extraction: { items: [] },
+    reviews: {},
+    now,
+  });
+  assert.equal(shown.facts.contact.phone, call);
+  assert.equal(shown.factSources['contact.phone'].kind, 'client');
+
+  const reviewed = assembleBrief({
+    client,
+    sources: sourcesFor(),
+    extraction: { items: [] },
+    reviews: { facts: { 'contact.phone': { status: 'accepted', value: call, by: 'anna' } } },
+    now,
+  });
+  assert.equal(reviewed.facts.contact.phone, call);
+  assert.equal(reviewed.factSources['contact.phone'].kind, 'admin');
 });
 
 test('an oversized brief trims profile edits last and keeps the profile', () => {

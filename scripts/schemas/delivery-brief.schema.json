@@ -568,6 +568,33 @@
     },
     "profileStatus": { "enum": ["filled", "open", "conflict"] },
     "profileSetBy": { "type": "string", "pattern": "^(ai:[a-z0-9-]+@[0-9a-f]{4,64}|admin:.+|client)$" },
+    "profileFieldPaths": [
+      "website.goal.category",
+      "website.goal.text",
+      "website.goal.url",
+      "website.domain.name",
+      "website.domain.ownership",
+      "website.domain.setup",
+      "website.sections",
+      "website.pages.important",
+      "website.pages.new",
+      "website.routing.nav",
+      "website.edits",
+      "website.outOfScope",
+      "business.companyName",
+      "business.industry",
+      "business.orgNumber",
+      "business.email",
+      "business.phone",
+      "business.address",
+      "business.onlineOnly",
+      "business.openingHours",
+      "business.socials",
+      "business.businessWhat",
+      "business.audience",
+      "business.tone",
+      "business.language"
+    ],
     "profileRef": {
       "oneOf": [
         {
@@ -582,6 +609,27 @@
           "required": ["kundedata"],
           "properties": { "kundedata": { "type": "string", "minLength": 1 } }
         }
+      ]
+    },
+    "profileAddressValue": {
+      "oneOf": [
+        { "$ref": "#/$defs/profileRef" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "address": { "$ref": "#/$defs/profileRef" },
+            "town": { "$ref": "#/$defs/profileRef" },
+            "addressVisibility": { "$ref": "#/$defs/profileRef" },
+            "serviceArea": { "$ref": "#/$defs/profileRef" }
+          }
+        }
+      ]
+    },
+    "profileSocialsValue": {
+      "oneOf": [
+        { "$ref": "#/$defs/profileRef" },
+        { "type": "object", "additionalProperties": { "$ref": "#/$defs/profileRef" } }
       ]
     },
     "profile": {
@@ -698,9 +746,10 @@
         "orgNumber": { "$ref": "#/$defs/profileRef" },
         "email": { "$ref": "#/$defs/profileRef" },
         "phone": { "$ref": "#/$defs/profileRef" },
-        "address": { "$ref": "#/$defs/profileRef" },
+        "address": { "$ref": "#/$defs/profileAddressValue" },
+        "onlineOnly": { "$ref": "#/$defs/profileRef" },
         "openingHours": { "$ref": "#/$defs/profileRef" },
-        "socials": { "$ref": "#/$defs/profileRef" },
+        "socials": { "$ref": "#/$defs/profileSocialsValue" },
         "businessWhat": { "$ref": "#/$defs/profileRef" },
         "audience": { "$ref": "#/$defs/profileRef" },
         "tone": { "$ref": "#/$defs/profileRef" },
@@ -730,6 +779,7 @@
         "business.email": { "$ref": "#/$defs/profileStatus" },
         "business.phone": { "$ref": "#/$defs/profileStatus" },
         "business.address": { "$ref": "#/$defs/profileStatus" },
+        "business.onlineOnly": { "$ref": "#/$defs/profileStatus" },
         "business.openingHours": { "$ref": "#/$defs/profileStatus" },
         "business.socials": { "$ref": "#/$defs/profileStatus" },
         "business.businessWhat": { "$ref": "#/$defs/profileStatus" },
@@ -761,6 +811,7 @@
         "business.email": { "$ref": "#/$defs/profileSetBy" },
         "business.phone": { "$ref": "#/$defs/profileSetBy" },
         "business.address": { "$ref": "#/$defs/profileSetBy" },
+        "business.onlineOnly": { "$ref": "#/$defs/profileSetBy" },
         "business.openingHours": { "$ref": "#/$defs/profileSetBy" },
         "business.socials": { "$ref": "#/$defs/profileSetBy" },
         "business.businessWhat": { "$ref": "#/$defs/profileSetBy" },
@@ -792,6 +843,7 @@
         "business.email": { "$ref": "#/$defs/factSource" },
         "business.phone": { "$ref": "#/$defs/factSource" },
         "business.address": { "$ref": "#/$defs/factSource" },
+        "business.onlineOnly": { "$ref": "#/$defs/factSource" },
         "business.openingHours": { "$ref": "#/$defs/factSource" },
         "business.socials": { "$ref": "#/$defs/factSource" },
         "business.businessWhat": { "$ref": "#/$defs/factSource" },

@@ -48,6 +48,9 @@ test('a stored admin value wins and a disagreement is a conflict on the internal
   assert.equal(built.setBy['internal.salesRead'], 'admin:fiktiv-anna');
   assert.equal(built.conflicts[0].winner, 'admin');
   assert.equal(built.conflicts[0].path, 'internal.salesRead');
+  assert.equal(built.conflicts[0].card, 'Kort notat fra kortet.');
+  assert.equal(built.conflicts[0].stored, 'Admin endret notatet.');
+  assert.deepEqual(Object.keys(built.conflicts[0]).sort(), ['card', 'path', 'stored', 'winner']);
 });
 
 test('internal profile routes are admin-only and do not write onto the sales client', async () => {

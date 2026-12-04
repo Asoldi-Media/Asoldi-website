@@ -4,6 +4,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CLIENT_DATA_POINTS } from '../lib/client-data-points.js';
+import { validateJson } from '../packages/suite/core/llm/json.js';
 import { isFixturePhone } from '../packages/suite/core/llm/policy.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -174,6 +175,37 @@ test('website portal-vs-workshop pair: workshop wins at the goal text, portal ra
   assert.match(spec, /portal value ranks 0\.25/);
   assert.match(spec, /hub-only/);
   assert.match(spec, /internal-profiles\/<clientId>\.json/);
+});
+
+test('schema profile keys match the question bank, one list for status, setBy, sources and business', () => {
+  const bankPaths = bank.entries.filter((entry) => entry.dataSet === 'website' || entry.dataSet === 'business').map((entry) => entry.fieldPath);
+  assert.deepEqual(schema.$defs.profileFieldPaths, bankPaths);
+  for (const name of ['profileFieldStatus', 'profileSetByMap', 'profileFactSources']) {
+    assert.deepEqual(Object.keys(schema.$defs[name].properties), bankPaths, name);
+  }
+  const leaves = bankPaths.filter((path) => path.startsWith('business.')).map((path) => path.slice('business.'.length));
+  assert.deepEqual(Object.keys(schema.$defs.profileBusiness.properties), leaves);
+  const fieldStatus = {};
+  for (const path of bankPaths) fieldStatus[path] = 'open';
+  const profileSchema = { ...schema.$defs.profile, $defs: schema.$defs };
+  const ok = validateJson({
+    schema: 'asoldi.brief.profile/1',
+    business: {
+      onlineOnly: { ref: 'facts.contact.onlineOnly' },
+      email: { ref: 'facts.contact.email' },
+      address: { address: { ref: 'facts.contact.address' }, town: { ref: 'facts.contact.town' } },
+      socials: { instagram: { ref: 'facts.socials.instagram' }, facebook: { ref: 'facts.socials.facebook' } },
+    },
+    fieldStatus,
+  }, profileSchema);
+  assert.equal(ok.valid, true, JSON.stringify(ok.errors));
+  const extra = validateJson({ schema: 'asoldi.brief.profile/1', fieldStatus: { ...fieldStatus, 'business.notAField': 'open' } }, profileSchema);
+  assert.equal(extra.valid, false);
+  const emailMap = validateJson({
+    schema: 'asoldi.brief.profile/1',
+    business: { email: { left: { ref: 'facts.contact.email' }, right: { ref: 'facts.contact.phone' } } },
+  }, profileSchema);
+  assert.equal(emailMap.valid, false);
 });
 
 test('one fixture uses a multi-ref address', () => {
