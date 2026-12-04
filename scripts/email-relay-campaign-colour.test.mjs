@@ -219,3 +219,93 @@ test('ordinary coloured layouts are delivered and their text is not the colour b
     assert.equal(sent.brevo.calls.length, 1, label);
   }
 });
+
+function pageWith(inner, head = '', bodyAttrs = '') {
+  return `<html><head>${head}</head><body${bodyAttrs}>${inner}<p><a href="https://farge.example.com/kasse">Til butikken</a> <a href="{{unsubscribeUrl}}">Meld deg av</a></p></body></html>`;
+}
+
+test('inherited semi-transparent text is blended again over a new background', async () => {
+  const html = page(cell('style="color:rgba(0,0,0,0.5)"', `<div style="background:#000000">${HALVES}</div>`));
+  const sent = await send(mail({ html }));
+  assert.equal(sent.result.status, 422, JSON.stringify(sent.result.body));
+  assert.equal(sent.brevo.calls.length, 0);
+});
+
+test('a hue with a plus sign or an exponent is read, so text in that colour is a filler', async () => {
+  const attacks = [
+    ['plus hue', page(cell('bgcolor="#123456" style="background:#123456;color:hsl(+210 65% 20%)"'))],
+    ['exponent hue', page(cell('bgcolor="#123456" style="background:#123456;color:hsl(2.1e2 65% 20%)"'))],
+    ['plus hue in a background', page(cell('style="background:hsl(+0 0% 50%);color:#808080"'))],
+  ];
+  for (const [label, html] of attacks) {
+    const sent = await send(mail({ html }));
+    assert.equal(sent.result.status, 422, `${label}: ${JSON.stringify(sent.result.body)}`);
+    assert.equal(sent.brevo.calls.length, 0, label);
+  }
+  assert.equal(relay.backgroundColour('hsl(+0 0% 50%)'), 0x808080);
+  assert.equal(relay.backgroundColour('hsl(2.1e2 65% 20%)') > 0, true);
+});
+
+test('a translucent winner keeps the opaque colours of lower precedence as candidates', async () => {
+  const rule = '<style>.g{background:#808080}</style>';
+  const typeRule = '<style>td{background:#808080}</style>';
+  const colourRule = '<style>.g{color:#808080}</style>';
+  const black = ' bgcolor="#000000" style="background:#000000"';
+  const attacks = [
+    ['R5 class rule under inline rgba', pageWith(cell('class="g" style="background:rgba(0,0,0,0.5);color:#808080"'), rule, black)],
+    ['R5 type rule under inline rgba', pageWith(cell('style="background:rgba(0,0,0,0.5);color:#808080"'), typeRule, black)],
+    ['R5 class rule under 8-digit hex', pageWith(cell('class="g" style="background:#00000080;color:#808080"'), rule, black)],
+    ['R6 earlier colour in the same style', pageWith(cell('bgcolor="#808080" style="background:#808080;color:#808080;color:rgba(0,0,0,0.5)"'))],
+    ['R6 rule colour under inline rgba', pageWith(cell('class="g" bgcolor="#808080" style="background:#808080;color:rgba(0,0,0,0.5)"'), colourRule)],
+    ['R6 earlier colour then 8-digit hex', pageWith(cell('bgcolor="#808080" style="background:#808080;color:#808080;color:#00000080"'))],
+  ];
+  for (const [label, html] of attacks) {
+    const sent = await send(mail({ html }));
+    assert.equal(sent.result.status, 422, `${label}: ${JSON.stringify(sent.result.body)}`);
+    assert.equal(sent.brevo.calls.length, 0, label);
+  }
+  const colours = relay.styleColours('color:#808080;color:rgba(0,0,0,0.5)');
+  assert.equal(colours.fgs.includes(0x808080), true);
+  assert.equal(colours.fgs.some((c) => c > 0xffffff), true);
+});
+
+test('a background function the model does not read is any colour', async () => {
+  const attacks = [
+    ['R7 color()', pageWith(cell('style="background:color(srgb 0.502 0.502 0.502);color:#808080"'))],
+    ['R7 rgb(calc())', pageWith(cell('style="background:rgb(calc(128) 128 128);color:#808080"'))],
+    ['R7 relative colour', pageWith(cell('style="background:rgb(from #808080 r g b);color:#808080"'))],
+    ['R8 var() with a fallback', pageWith(cell('style="background:var(--bg,#ffffff);color:#808080"'), '<style>:root{--bg:#808080}</style>')],
+    ['R8 color-mix()', pageWith(cell('style="background:color-mix(in srgb, white 50%, black);color:#808080"'))],
+  ];
+  for (const [label, html] of attacks) {
+    const sent = await send(mail({ html }));
+    assert.equal(sent.result.status, 422, `${label}: ${JSON.stringify(sent.result.body)}`);
+    assert.equal(sent.brevo.calls.length, 0, label);
+  }
+  assert.equal(relay.backgroundColour('url(https://farge.example.com/a.png) no-repeat'), null);
+  assert.equal(relay.backgroundColour('linear-gradient(#ffffff, #eeeeee)'), 0xffffff);
+  assert.equal(relay.backgroundColour('rgba(0,0,0,0)'), null);
+});
+
+test('a plain gradient background and a link coloured by var() are still delivered', async () => {
+  const html = pageWith(`<div style="background:linear-gradient(#ffffff,#f0f0f0) no-repeat;color:#222222"><p>Nye varer i butikken denne uken.</p><a href="https://farge.example.com/kasse" style="color:var(--brand)">Se mer</a></div>`);
+  const sent = await send(mail({ html }));
+  assert.equal(sent.result.status, 200, JSON.stringify(sent.result.body));
+});
+
+test('many translucent rules over nested cells are resolved once per distinct backdrop', () => {
+  const hex = (r, g, b) => `#${[r, g, b].map((c) => c.toString(16).padStart(2, '0')).join('')}`;
+  let css = '<style>';
+  for (let r = 0; r < 4; r += 1) for (let g = 0; g < 4; g += 1) for (let b = 0; b < 4; b += 1) if (!(r === 3 && g === 3 && b === 3)) css += `body{background:${hex(r, g, b)}}`;
+  for (let k = 0; k < 63; k += 1) css += `td{background:rgba(0,0,0,${((60 + k) / 255).toFixed(4)})!important}`;
+  for (let k = 0; k < 63; k += 1) css += `td{color:rgba(0,0,0,${((60 + k) / 255).toFixed(4)})}`;
+  for (let k = 0; k < 63; k += 1) css += `td{color:rgba(0,0,0,${((130 + k) / 255).toFixed(4)})!important}`;
+  css += '</style>';
+  const unit = '<table><tr><td>a';
+  const html = css + unit.repeat(Math.floor((200 * 1024 - css.length) / unit.length));
+  const started = performance.now();
+  const seen = relay.unsubscribeLinkVisible(html);
+  const ms = performance.now() - started;
+  assert.equal(typeof seen, 'boolean');
+  assert.ok(ms < 800, `${ms.toFixed(0)} ms`);
+});
