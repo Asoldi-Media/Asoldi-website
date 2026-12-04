@@ -7,6 +7,14 @@ test('shingles are five words, and Norwegian letters stay inside the word', () =
   assert.equal(SHINGLE_SIZE, 5);
   const grams = shingles('en to tre fire fem seks syv');
   assert.deepEqual(grams, ['en to tre fire fem', 'to tre fire fem seks', 'tre fire fem seks syv']);
+  assert.deepEqual(shingles('en to tre fire fem en to tre fire fem'), [
+    'en to tre fire fem',
+    'to tre fire fem en',
+    'tre fire fem en to',
+    'fire fem en to tre',
+    'fem en to tre fire',
+    'en to tre fire fem #2',
+  ]);
   assert.deepEqual(tokens('Blåbærsyltetøy og øl i Ærøya!'), ['blåbærsyltetøy', 'og', 'øl', 'i', 'ærøya']);
   assert.deepEqual(shingles('bare fire ord her'), []);
 });

@@ -408,14 +408,14 @@ test('a title-only earlier row does not reject a post that shares a phrase', asy
   assert.equal(out.post.minhash.length, MINHASH_VALUES);
 });
 
-test('a short earlier post quoted in a long post is kept when Jaccard is about 0.14', async () => {
+test('a short earlier post quoted in a long post is kept when Jaccard is under 0.1', async () => {
   const quote = 'Verkstedet holder stengt mellom jul og nyttår, og åpner igjen andre januar klokken ni.';
   const shortPrev = { title: 'Nyhet', html: `<p>${quote}</p>` };
   const filler = Array.from({ length: 650 }, (_, i) => `ord${i % 37}`).join(' ');
   const html = `<p>sykkelverksted er arbeidet dette innlegget handler om.</p><h2>Del 1</h2><p>${filler}</p><h2>Del 2</h2><p>Avsnitt</p><h2>Del 3</h2><p>Avsnitt</p><p>${quote}</p>`;
   const data = { title: 'sykkelverksted for hverdagen', html };
   const score = jaccard(textOfPost(shortPrev), textOfPost(data));
-  assert.ok(Math.abs(score - 0.142857) < 0.001, String(score));
+  assert.ok(score > 0 && score < 0.1, String(score));
   const { llm } = stubLlm(() => ({ data, provider: 'claude', model: 'claude-haiku-5-5', usd: 0 }));
   const out = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract, sitePosts: [shortPrev] });
   assert.equal(out.ok, true, `${out.reason} at Jaccard ${score.toFixed(3)}`);
