@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Replay intake extraction for fixture clients and score profile fields.
+// Replay intake extraction for fixture clients and score the assembled brief.
+// website.* comes from profile.website, other facts from brief.facts, business.* refs are resolved.
 //
 //   node scripts/intake-replay.mjs --fixtures <dir> --out <dir> [--live] [--record]
 //
@@ -17,7 +18,8 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { createMemoryChunkCache, extractMeeting, promptFor } from '../lib/delivery-brief/extract.js';
 import { reduceItems } from '../lib/delivery-brief/reduce.js';
-import { jaccard, normalizeSpace, sha256, tokenSet } from '../lib/delivery-brief/text.js';
+import { CLIENT_DATA_POINTS } from '../lib/client-data-points.js';
+import { isPlainObject, jaccard, normalizeSpace, sha256, tokenSet } from '../lib/delivery-brief/text.js';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const CLIP = 40;
@@ -84,10 +86,135 @@ function different(a, b) {
   return jaccard(tokenSet(left), tokenSet(right)) < 0.7;
 }
 
+/** Case and whitespace folded, and a leading "/ " route prefix removed ("hero" matches "/ hero"). */
+function normString(value) {
+  let out = normalizeSpace(value);
+  if (out.startsWith('/ ')) out = out.slice(2).trim();
+  return out;
+}
+
+function sameScalar(expected, got) {
+  if (typeof expected === 'string' || typeof got === 'string' || expected == null || got == null) return normString(expected) === normString(got);
+  return JSON.stringify(expected) === JSON.stringify(got);
+}
+
+/** Lists are order-insensitive. Object entries compare only the keys the expected entry has. */
+function entryMatch(expected, got) {
+  if (Array.isArray(expected) || Array.isArray(got)) return valuesMatch(expected, got);
+  if (isPlainObject(expected)) {
+    if (!isPlainObject(got)) return false;
+    return Object.keys(expected).every((key) => {
+      const want = expected[key];
+      const have = got[key];
+      if (key === 'target' || typeof want === 'string') return normString(want) === normString(have);
+      return valuesMatch(want, have);
+    });
+  }
+  return sameScalar(expected, got);
+}
+
 function valuesMatch(expected, got) {
   const empty = (value) => value == null || value === '' || (Array.isArray(value) && value.length === 0);
   if (empty(expected)) return empty(got);
-  return JSON.stringify(expected) === JSON.stringify(got);
+  if (Array.isArray(expected) || Array.isArray(got)) {
+    if (!Array.isArray(expected) || !Array.isArray(got) || expected.length !== got.length) return false;
+    const used = new Set();
+    for (const want of expected) {
+      const index = got.findIndex((have, i) => !used.has(i) && entryMatch(want, have));
+      if (index < 0) return false;
+      used.add(index);
+    }
+    return true;
+  }
+  if (isPlainObject(expected) || isPlainObject(got)) return entryMatch(expected, got);
+  return sameScalar(expected, got);
+}
+
+// Fact paths scored from brief.facts, and the business field whose conflict status they inherit.
+const FACT_BUSINESS = {
+  'identity.brandName': 'business.companyName',
+  'identity.orgNumber': 'business.orgNumber',
+  'contact.email': 'business.email',
+  'contact.phone': 'business.phone',
+  'contact.address': 'business.address',
+  'contact.town': 'business.address',
+  'contact.addressVisibility': 'business.address',
+  'contact.serviceArea': 'business.address',
+  'contact.onlineOnly': 'business.onlineOnly',
+  'contact.openingHours': 'business.openingHours',
+  'socials.instagram': 'business.socials',
+  'socials.facebook': 'business.socials',
+  'socials.linkedin': 'business.socials',
+  'socials.tiktok': 'business.socials',
+  'socials.youtube': 'business.socials',
+  'positioning.businessWhat': 'business.businessWhat',
+  'positioning.audience': 'business.audience',
+  'positioning.toneOfVoice': 'business.tone',
+  language: 'business.language',
+};
+
+function hasFact(value) {
+  if (typeof value === 'boolean' || typeof value === 'number') return true;
+  if (Array.isArray(value)) return value.length > 0;
+  if (isPlainObject(value)) return Object.keys(value).length > 0;
+  return normalizeSpace(value) !== '';
+}
+
+function sourceFor(factSources, path) {
+  if (!factSources || typeof factSources !== 'object') return null;
+  if (factSources[path]) return factSources[path];
+  const prefix = `${path}[`;
+  const key = Object.keys(factSources).filter((name) => name.startsWith(prefix)).sort()[0];
+  return key ? factSources[key] : null;
+}
+
+function quoteVerifiedFor(source, path, items) {
+  if (source?.quoteVerified === true) return true;
+  return (Array.isArray(items) ? items : []).some((item) => item && item.status !== 'superseded' && item.quoteVerified === true && item.path === path);
+}
+
+function bankPointValue(pointId, bank) {
+  if (!bank || typeof bank !== 'object') return null;
+  const point = CLIENT_DATA_POINTS.find((row) => row.id === pointId);
+  if (!point) return null;
+  if (pointId === 'opening-hours') {
+    const direct = normalizeSpace(bank.openingHours?.text || bank.openingHours?.summary) ? String(bank.openingHours?.text || bank.openingHours?.summary).trim() : '';
+    return direct || null;
+  }
+  for (const token of point.texts || []) {
+    if (!String(token).startsWith('bank.')) continue;
+    const value = dig(bank, token.slice('bank.'.length));
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  if (point.list && String(point.list).startsWith('bank.')) {
+    const raw = dig(bank, point.list.slice('bank.'.length));
+    if (Array.isArray(raw)) {
+      const joined = raw.map((entry) => {
+        if (typeof entry === 'string') return entry.trim();
+        return String(entry?.url || entry?.href || entry?.name || '').trim();
+      }).filter(Boolean).join(', ');
+      if (joined) return joined;
+    }
+  }
+  return null;
+}
+
+/** `{ref:"facts.x"}` from brief.facts, `{kundedata}` from the fixture bank, multi-ref objects joined. */
+function resolveRef(node, facts, bank) {
+  if (!isPlainObject(node)) return null;
+  if (typeof node.ref === 'string') {
+    const path = node.ref.startsWith('facts.') ? node.ref.slice('facts.'.length) : node.ref;
+    const value = dig(facts, path);
+    return hasFact(value) ? value : null;
+  }
+  if (typeof node.kundedata === 'string') return bankPointValue(node.kundedata, bank);
+  const parts = [];
+  for (const value of Object.values(node)) {
+    const resolved = resolveRef(value, facts, bank);
+    if (resolved == null || resolved === '') continue;
+    parts.push(typeof resolved === 'string' ? resolved : JSON.stringify(resolved));
+  }
+  return parts.length ? parts.join(', ') : null;
 }
 
 function derivedList(path, active) {
@@ -130,17 +257,36 @@ function scoreFromItems(path, items) {
   return { got, status: conflict ? 'conflict' : 'filled', quoteVerified: true };
 }
 
-function profileValue(profile, path) {
-  return path.split('.').reduce((node, key) => (node == null ? undefined : node[key]), profile);
+function dig(obj, path) {
+  return String(path || '').split('.').reduce((node, key) => (node == null ? undefined : node[key]), obj);
 }
 
-function scoreFromProfile(path, profile) {
-  const status = profile.fieldStatus?.[path] || 'open';
-  const got = profileValue(profile, path);
-  const source = profile.factSources?.[path];
-  const quoteVerified = source ? source.quoteVerified === true : false;
-  const value = got === undefined ? null : got;
-  return { got: value, status, quoteVerified };
+function scoreWebsite(path, brief, items) {
+  const status = brief.profile?.fieldStatus?.[path] || 'open';
+  const got = dig(brief.profile, path);
+  const source = brief.profile?.factSources?.[path];
+  return { got: got === undefined ? null : got, status, quoteVerified: quoteVerifiedFor(source, path, items) };
+}
+
+function scoreFact(path, brief, items) {
+  const got = dig(brief.facts, path);
+  const filled = hasFact(got);
+  const businessStatus = brief.profile?.fieldStatus?.[FACT_BUSINESS[path]] || '';
+  const status = !filled ? 'open' : businessStatus === 'conflict' ? 'conflict' : 'filled';
+  return { got: filled ? got : null, status, quoteVerified: quoteVerifiedFor(sourceFor(brief.factSources, path), path, items) };
+}
+
+function scoreBusiness(path, brief, bank, items) {
+  const status = brief.profile?.fieldStatus?.[path] || 'open';
+  const got = resolveRef(dig(brief.profile, path), brief.facts, bank);
+  const source = brief.profile?.factSources?.[path];
+  return { got: got == null ? null : got, status, quoteVerified: quoteVerifiedFor(source, path, items) };
+}
+
+function scoreExpected(path, brief, bank, items) {
+  if (path.startsWith('website.')) return scoreWebsite(path, brief, items);
+  if (path.startsWith('business.')) return scoreBusiness(path, brief, bank, items);
+  return scoreFact(path, brief, items);
 }
 
 function chunkOf(user) {
@@ -206,48 +352,44 @@ function loadClients(fixtures) {
   return clients;
 }
 
-async function profileFor(bundle, reduced) {
+async function briefFor(bundle, reduced) {
+  let assembleBrief;
   try {
-    await import(new URL('../lib/delivery-brief/profile.js', import.meta.url).href);
+    ({ assembleBrief } = await import('../lib/delivery-brief/assemble.js'));
   } catch {
     return null;
   }
-  try {
-    const { assembleBrief } = await import('../lib/delivery-brief/assemble.js');
-    const meetings = bundle.meetings.map((meeting) => ({
-      meetingId: String(meeting.meetingId || ''),
-      purpose: String(meeting.purpose || ''),
-      startedAt: String(meeting.startedAt || ''),
-      transcript: String(meeting.transcript || ''),
-      sha256: sha256(String(meeting.transcript || '')),
-      chars: String(meeting.transcript || '').length,
-    }));
-    const brief = assembleBrief({
-      client: bundle.client,
-      sources: {
-        meetings,
-        bank: bundle.bank,
-        offer: null,
-        offerHash: '',
-        sitePlan: null,
-        media: [],
-        seo: null,
-        cmsSetup: null,
-        changeRequests: [],
-        gate: null,
-        projectDocument: null,
-        availabilityOf: null,
-        promptHash: '',
-        inputHash: '',
-        parts: { meetings: [], plan: '', bank: '', gate: '', seo: '' },
-      },
-      extraction: { items: reduced.items, meetings: [] },
-      reviews: {},
-    });
-    return brief?.profile && typeof brief.profile === 'object' ? brief.profile : null;
-  } catch {
-    return null;
-  }
+  const meetings = bundle.meetings.map((meeting) => ({
+    meetingId: String(meeting.meetingId || ''),
+    purpose: String(meeting.purpose || ''),
+    startedAt: String(meeting.startedAt || ''),
+    transcript: String(meeting.transcript || ''),
+    sha256: sha256(String(meeting.transcript || '')),
+    chars: String(meeting.transcript || '').length,
+  }));
+  const brief = assembleBrief({
+    client: bundle.client,
+    sources: {
+      meetings,
+      bank: bundle.bank,
+      offer: null,
+      offerHash: '',
+      sitePlan: null,
+      media: [],
+      seo: null,
+      cmsSetup: null,
+      changeRequests: [],
+      gate: null,
+      projectDocument: null,
+      availabilityOf: null,
+      promptHash: '',
+      inputHash: '',
+      parts: { meetings: [], plan: '', bank: '', gate: '', seo: '' },
+    },
+    extraction: { items: reduced.items, meetings: [] },
+    reviews: {},
+  });
+  return brief?.profile && typeof brief.profile === 'object' ? brief : null;
 }
 
 function tally(fields) {
@@ -298,10 +440,10 @@ async function main() {
       extracted.push(await extractMeeting({ meeting, llm: clientLlm, cache, clientId: bundle.id }));
     }
     const reduced = reduceItems(extracted.flatMap((meeting) => meeting.items));
-    const profile = await profileFor(bundle, reduced);
+    const brief = await briefFor(bundle, reduced);
     const fields = {};
     for (const [path, expected] of Object.entries(bundle.expected)) {
-      const scored = profile ? scoreFromProfile(path, profile) : scoreFromItems(path, reduced.items);
+      const scored = brief ? scoreExpected(path, brief, bundle.bank, reduced.items) : scoreFromItems(path, reduced.items);
       fields[path] = { expected, got: scored.got, status: scored.status, quoteVerified: scored.quoteVerified, match: valuesMatch(expected, scored.got) };
     }
     const summary = tally(fields);

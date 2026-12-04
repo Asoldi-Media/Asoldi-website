@@ -179,6 +179,73 @@ test('cafe, law firm and plumber scenarios match the fixture field statuses', ()
   assert.equal(plumber.openQuestions.some((row) => row.path === 'website.goal.category'), false);
 });
 
+function listFact(path, value, purpose, extra = {}) {
+  return {
+    ...webFact(path, value, purpose),
+    meetingId: `m-${purpose}`,
+    startedAt: purpose === 'workshop' ? '2026-09-15T10:00:00.000Z' : '2026-09-08T10:00:00.000Z',
+    ...extra,
+  };
+}
+
+test('out of scope is the stable union of project texts and active facts', () => {
+  const profile = buildProfile({
+    items: [
+      listFact('website.outOfScope', 'nettbutikk', 'sales', { ordinal: 0 }),
+      listFact('website.outOfScope', 'Kundeportal', 'workshop', { ordinal: 1 }),
+      listFact('website.outOfScope', 'Gammel portal', 'demo', { status: 'superseded', ordinal: 2 }),
+    ],
+    directives: baseDirectives(),
+    outOfScope: ['Nettbutikk', 'App'],
+    sources: { promptHash: 'abcdef1234567890' },
+  });
+  assert.deepEqual(profile.website.outOfScope, ['Nettbutikk', 'App', 'Kundeportal']);
+  assert.equal(profile.fieldStatus['website.outOfScope'], 'filled');
+  assert.equal(profile.factSources['website.outOfScope'].quoteVerified, true);
+  assert.equal(profile.factSources['website.outOfScope'].purpose, 'workshop');
+  assertProfileValid(profile);
+});
+
+test('nav comes from the workshop in transcript order, a superseded list is skipped, and an admin review wins', () => {
+  const items = [
+    listFact('website.routing.nav', 'Butikk', 'sales', { route: '/butikk', confidence: 0.99, ordinal: 0 }),
+    listFact('website.routing.nav', 'Tjenester', 'workshop', { route: '/tjenester', confidence: 0.95, ordinal: 2 }),
+    listFact('website.routing.nav', 'Kontakt', 'workshop', { route: '/kontakt', parent: 'Mer', confidence: 0.4, ordinal: 1 }),
+    listFact('website.routing.nav', 'Gammel', 'iteration', { route: '/gammel', status: 'superseded', confidence: 0.99, ordinal: 3 }),
+  ];
+  const open = buildProfile({ items, directives: baseDirectives(), sources: { promptHash: 'abcdef1234567890' } });
+  assert.deepEqual(open.website.routing.nav, [
+    { label: 'Kontakt', route: '/kontakt', parent: 'Mer' },
+    { label: 'Tjenester', route: '/tjenester' },
+  ]);
+  assert.equal(open.fieldStatus['website.routing.nav'], 'filled');
+  assert.equal(open.factSources['website.routing.nav'].purpose, 'workshop');
+  assert.equal(open.factSources['website.routing.nav'].quoteVerified, true);
+  assert.match(open.setBy['website.routing.nav'], /^ai:brief-workshop@/);
+  assertProfileValid(open);
+
+  const salesOnly = buildProfile({
+    items: [
+      listFact('website.routing.nav', 'Gammel', 'workshop', { route: '/gammel', status: 'superseded' }),
+      listFact('website.routing.nav', 'Butikk', 'sales', { route: '/butikk' }),
+    ],
+    directives: baseDirectives(),
+    sources: { promptHash: 'abcdef1234567890' },
+  });
+  assert.deepEqual(salesOnly.website.routing.nav, [{ label: 'Butikk', route: '/butikk' }]);
+
+  const reviewed = buildProfile({
+    items,
+    directives: baseDirectives(),
+    sources: { promptHash: 'abcdef1234567890' },
+    reviews: navReview(),
+  });
+  assert.deepEqual(reviewed.website.routing.nav, [{ label: 'Hjem', route: '/' }]);
+  assert.equal(reviewed.setBy['website.routing.nav'], 'admin:fiktiv-anna');
+  assert.equal(reviewed.fieldStatus['website.routing.nav'], 'filled');
+  assertProfileValid(reviewed);
+});
+
 test('workshop wins a category disagreement and an admin review closes it', () => {
   const items = [
     webFact('website.goal.category', 'quote', 'workshop'),

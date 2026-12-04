@@ -92,12 +92,22 @@ test('a Kundedata phone equal to the call number is allowed (source-based rule)'
 });
 
 test('website.* fact paths never land in brief.facts', () => {
-  const items = [fact('website.goal.category', 'call', 'workshop'), fact('website.domain.name', 'fiktiv.example', 'sales')];
+  const items = [
+    fact('website.goal.category', 'call', 'workshop'),
+    fact('website.domain.name', 'fiktiv.example', 'sales'),
+    fact('website.outOfScope', 'Nettbutikk', 'sales'),
+    fact('website.routing.nav', 'Butikk', 'sales', { route: '/butikk' }),
+    fact('website.routing.nav', 'Tjenester', 'workshop', { route: '/tjenester' }),
+  ];
   const brief = build({ items });
   assert.ok(!('website' in brief.facts));
   assert.ok(!JSON.stringify(brief.facts).includes('website.goal'));
+  assert.ok(!JSON.stringify(brief.facts).includes('Nettbutikk'));
   assert.equal(brief.profile.website.goal.category, 'call');
   assert.equal(brief.profile.website.domain.name, 'fiktiv.example');
+  assert.deepEqual(brief.profile.website.outOfScope, ['Nettbutikk']);
+  assert.deepEqual(brief.profile.website.routing.nav, [{ label: 'Tjenester', route: '/tjenester' }]);
+  assert.equal(validateDeliveryBrief(brief).valid, true);
 });
 
 test('workshop beats sales on goal.category, still a conflict question with the winner first (J-125)', () => {

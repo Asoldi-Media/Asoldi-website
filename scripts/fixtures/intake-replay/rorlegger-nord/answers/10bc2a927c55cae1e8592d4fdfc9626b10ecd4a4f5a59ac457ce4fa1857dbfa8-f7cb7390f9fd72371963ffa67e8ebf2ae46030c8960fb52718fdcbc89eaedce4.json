@@ -34,6 +34,14 @@
       "quote": "Vi kjøper domenet, for vi eier det ikke",
       "speaker": "Kunde",
       "confidence": 0.9
+    },
+    {
+      "path": "website.routing.nav",
+      "value": "Tjenester",
+      "route": "/tjenester",
+      "quote": "Menyen skal ha Tjenester som peker til tjenester",
+      "speaker": "Kunde",
+      "confidence": 0.9
     }
   ],
   "directives": [

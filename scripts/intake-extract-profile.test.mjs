@@ -45,10 +45,18 @@ test('prompts differ by purpose, carry the goal rules, and the hash follows the 
     assert.match(prompt.system, /never guessed/);
   }
   assert.match(booker.system, /meeting booker/);
-  assert.equal(BRIEF_PROMPT_VERSION, 2);
+  assert.match(sales.system, /website\.outOfScope/);
+  assert.match(sales.system, /website\.routing\.nav/);
+  assert.match(workshop.system, /website\.outOfScope/);
+  assert.match(workshop.system, /website\.routing\.nav/);
+  assert.equal(sales.schema.properties.facts.items.required.includes('route'), false);
+  assert.equal(typeof sales.schema.properties.facts.items.properties.route, 'object');
+  assert.equal(typeof sales.schema.properties.facts.items.properties.parent, 'object');
+  assert.equal(BRIEF_PROMPT_VERSION, 3);
   const hashFor = (version) => sha256(canonicalJson({ version, purpose: sales.purpose, system: sales.system, schema: sales.schema }));
   assert.equal(sales.promptHash, hashFor(BRIEF_PROMPT_VERSION));
   assert.notEqual(hashFor(1), hashFor(BRIEF_PROMPT_VERSION));
+  assert.notEqual(hashFor(2), hashFor(BRIEF_PROMPT_VERSION));
 });
 
 test('normalizePurpose keeps booker and falls back to sales', () => {
@@ -74,6 +82,59 @@ test('an invalid goal category is dropped, call is kept, and a domain url become
     ['website.goal.category', 'call'],
     ['website.domain.name', 'example.no'],
   ]);
+});
+
+test('nav and out-of-scope facts parse, and invalid ones are dropped', () => {
+  const { items, invalid } = normalizeMapOutput({
+    ...emptyAnswer(),
+    facts: [
+      { path: 'website.routing.nav', value: 'Tjenester', route: '/tjenester', parent: 'Mer', quote: 'et sitat', speaker: 'Kunde' },
+      { path: 'website.routing.nav', value: 'Om oss', quote: 'et sitat', speaker: 'Kunde' },
+      { path: 'website.routing.nav', value: 'Butikk', route: 'butikk', quote: 'et sitat', speaker: 'Kunde' },
+      { path: 'website.routing.nav', value: '   ', route: '/tom', quote: 'et sitat', speaker: 'Kunde' },
+      { path: 'website.outOfScope', value: 'Nettbutikk', quote: 'et sitat', speaker: 'Kunde' },
+      { path: 'website.outOfScope', value: '   ', quote: 'et sitat', speaker: 'Kunde' },
+    ],
+  });
+  assert.equal(invalid, 3);
+  assert.deepEqual(items.map((item) => ({ path: item.path, value: item.value, route: item.route, parent: item.parent })), [
+    { path: 'website.routing.nav', value: 'Tjenester', route: '/tjenester', parent: 'Mer' },
+    { path: 'website.routing.nav', value: 'Om oss', route: undefined, parent: undefined },
+    { path: 'website.outOfScope', value: 'Nettbutikk', route: undefined, parent: undefined },
+  ]);
+});
+
+test('a real nav or out-of-scope quote is kept and an invented one is dropped', async () => {
+  const transcript = [
+    'Kunde: Vi skal ikke ha nettbutikk, det ligger utenfor oppdraget.',
+    'Selger: Menyen skal ha Tjenester som peker til tjenester.',
+  ].join('\n');
+  const llm = {
+    json: async () => ({
+      data: {
+        ...emptyAnswer(),
+        facts: [
+          { path: 'website.outOfScope', value: 'Nettbutikk', quote: 'Vi skal ikke ha nettbutikk', speaker: 'Kunde' },
+          { path: 'website.routing.nav', value: 'Tjenester', route: '/tjenester', quote: 'Menyen skal ha Tjenester som peker til tjenester', speaker: 'Selger' },
+          { path: 'website.outOfScope', value: 'App', quote: 'dette sitatet finnes ikke her', speaker: 'Kunde' },
+          { path: 'website.routing.nav', value: 'Butikk', route: 'ikke en sti', quote: 'Menyen skal ha Tjenester som peker til tjenester', speaker: 'Selger' },
+        ],
+      },
+    }),
+  };
+  const result = await extractMeeting({
+    meeting: { meetingId: 'm-scope', purpose: 'workshop', transcript },
+    llm,
+    cache: createMemoryChunkCache(),
+    clientId: 'syn-scope',
+  });
+  assert.equal(result.droppedInvalid, 1);
+  assert.equal(result.droppedUnverified, 1);
+  assert.deepEqual(result.items.map((item) => [item.path, item.value, item.route]), [
+    ['website.outOfScope', 'Nettbutikk', undefined],
+    ['website.routing.nav', 'Tjenester', '/tjenester'],
+  ]);
+  assert.ok(result.items.every((item) => item.quoteVerified === true && item.quote && item.speaker));
 });
 
 test('a booker call drops contact phone and email, and keeps the address', async () => {

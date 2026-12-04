@@ -27,6 +27,13 @@
       "quote": "Domenet er rorlegger-nord.example.no og vi må kjøpe det",
       "speaker": "Kunde",
       "confidence": 0.8
+    },
+    {
+      "path": "website.outOfScope",
+      "value": "Nettbutikk",
+      "quote": "Vi skal ikke ha nettbutikk",
+      "speaker": "Kunde",
+      "confidence": 0.9
     }
   ],
   "directives": [
