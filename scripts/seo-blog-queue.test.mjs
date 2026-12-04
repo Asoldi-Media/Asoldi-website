@@ -71,10 +71,25 @@ test('an undelivered post expires 14 days after it was created, and a delivered 
 
 test('keyword rotation waits 30 days and allows at most two uses in 90 days', () => {
   const now = Date.parse('2026-06-01T10:00:00.000Z');
-  const post = (keyword, daysAgo) => ({ keyword, createdAt: new Date(now - daysAgo * DAY).toISOString(), status: 'ready' });
+  const post = (keyword, daysAgo, status = 'ready') => ({
+    keyword, createdAt: new Date(now - daysAgo * DAY).toISOString(), status,
+  });
   assert.equal(queue.keywordBlock('kafé', [post('Kafé', 10)], now), 'cooldown-30d');
-  assert.equal(queue.keywordBlock('kafé', [post('Kafé', 30)], now), '');
-  assert.equal(queue.keywordBlock('lunsj', [post('lunsj', 40), post('lunsj', 60)], now), 'cap-90d');
+  for (const status of ['queued', 'ready', 'delivered', 'pending-client']) {
+    assert.equal(queue.keywordBlock('kafé', [post('Kafé', 40, status)], now), 'cooldown-30d', status);
+  }
+  assert.equal(queue.keywordBlock('kafé', [post('Kafé', 30, 'published')], now), '');
+  const publishedLate = {
+    keyword: 'kafé', status: 'published', createdAt: new Date(now - 40 * DAY).toISOString(),
+    statuses: [{ status: 'published', at: new Date(now - 2 * DAY).toISOString() }],
+  };
+  assert.equal(queue.keywordBlock('kafé', [publishedLate], now), 'cooldown-30d');
+  const acked = {
+    keyword: 'kafé', status: 'ack-failed', createdAt: new Date(now - 40 * DAY).toISOString(),
+    statuses: [{ status: 'ack-failed', at: new Date(now - 3 * DAY).toISOString() }],
+  };
+  assert.equal(queue.keywordBlock('kafé', [acked], now), 'cooldown-30d');
+  assert.equal(queue.keywordBlock('lunsj', [post('lunsj', 40, 'published'), post('lunsj', 60, 'published')], now), 'cap-90d');
   assert.equal(queue.keywordBlock('ozempic', [], now), 'regulated');
   assert.equal(queue.pickBlogKeyword(['Kafé', 'lunsj', 'blåbær'], [post('Kafé', 5)], now), 'lunsj');
   assert.equal(queue.pickBlogKeyword(['kafé'], [post('Kafé', 5)], now), '');

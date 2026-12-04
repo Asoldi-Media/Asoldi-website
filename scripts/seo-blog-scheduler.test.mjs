@@ -841,7 +841,7 @@ test('cadence wins over postsPerWeek, and a draft keeps slug, hash, rel and exte
   });
   const kept = queueOf('site-shape')[0];
   assert.equal(kept.slug, 'gode-rad');
-  assert.equal(kept.contentHash, 'sha256-abc');
+  assert.equal(kept.contentHash, createHash('sha256').update(html, 'utf8').digest('hex'));
   assert.equal(kept.rel, 'network');
   assert.deepEqual(kept.allowedExternalDomains, ['cdn.example.invalid']);
 
@@ -919,6 +919,134 @@ test('erasure clears backups when the live queue is already empty, and a dry run
   assert.equal(erased.action, 'delete');
   const leaks = still.filter((name) => readFileSync(join(dataDir, 'backups', name), 'utf8').includes('Hemmelig backuptekst'));
   assert.deepEqual(leaks, []);
+});
+
+test('a missing slug is derived from the title', async () => {
+  await tick({
+    site: site('site-slug'),
+    now: '2026-05-04T10:00:00.000Z',
+    generate: () => ({ ok: true, title: 'Ærlig øyeblikk i Ås', html: '<p>x</p>' }),
+  });
+  assert.equal(queueOf('site-slug')[0].slug, 'aerlig-oyeblikk-i-as');
+  const longTitle = Array.from({ length: 40 }, (_, i) => `ord${i}`).join(' ');
+  await tick({
+    site: site('site-slug-long', { keywords: ['lunsj', 'brød', 'kake'] }),
+    now: '2026-05-04T10:00:00.000Z',
+    generate: () => ({ ok: true, title: longTitle, html: '<p>x</p>' }),
+  });
+  const slug = queueOf('site-slug-long')[0].slug;
+  assert.ok(slug.length <= 80 && slug.length > 0, slug);
+  assert.equal(slug, slug.replace(/^-|-$/g, ''));
+  assert.match(slug, /^ord0-ord1-/);
+});
+
+test('a town matches a word, including a genitive s, and not a longer word', async () => {
+  await tick({
+    site: site('site-town-word', { keywords: undefined }),
+    now: '2026-05-04T10:00:00.000Z',
+    clientForSite: () => ({ id: 'client-town-word', businessName: 'Eksempel Verksted' }),
+    clientRecordForSite: () => ({
+      agreedKeywords: [],
+      planSummary: { town: 'Ski', candidates: [{ phrase: 'skiltmaker pris', role: 'services' }] },
+    }),
+    generate: () => ({ ok: true, title: 'T', html: '<p>x</p>' }),
+  });
+  assert.equal(queueOf('site-town-word')[0].keyword, 'Ski');
+  await tick({
+    site: site('site-town-genitive', { keywords: undefined }),
+    now: '2026-05-04T10:00:00.000Z',
+    clientForSite: () => ({ id: 'client-town-genitive', businessName: 'Eksempel Verksted' }),
+    clientRecordForSite: () => ({
+      agreedKeywords: [],
+      planSummary: { town: 'Ski', candidates: [{ phrase: 'skis tak', role: 'services' }] },
+    }),
+    generate: () => ({ ok: true, title: 'T', html: '<p>x</p>' }),
+  });
+  assert.equal(queueOf('site-town-genitive')[0].keyword, 'skis tak');
+});
+
+test('a paused site still drops finished posts older than 90 days', async () => {
+  const settings = settingsFor('auto');
+  settings.pilotClientIds = ['client-prune'];
+  const client = {
+    id: 'client-prune', businessName: 'Eksempel Bakeri', progression: { contractSigned: true },
+    sitePlan: {
+      version: 1, status: 'active', tierId: 'tier-2-seo', services: servicesForTier('tier-2-seo'),
+      pages: 5, billing: 'month', source: 'portal-accept', offerId: 'offer-prune', alternativeIndex: 0,
+      signedAt: '2026-01-01T00:00:00.000Z', history: [],
+    },
+    delivery: { events: { pausedAt: '2026-04-20T00:00:00.000Z', pauseReason: 'payment' } },
+  };
+  const key = 'site-prune';
+  store.setNow(() => new Date('2026-02-15T00:00:00.000Z'));
+  await store.updateSite(key, (doc) => {
+    doc.blogQueue.push(
+      { id: 'old-pub', status: 'published', keyword: 'gammel', createdAt: '2026-01-01T10:00:00.000Z', html: '<p>gammel</p>' },
+      { id: 'new-pub', status: 'published', keyword: 'kafé', createdAt: '2026-04-20T10:00:00.000Z', html: '<p>ny</p>', slug: 'ny', contentHash: 'abc' },
+    );
+  });
+  assert.deepEqual(queueOf(key).map((item) => item.id), ['old-pub', 'new-pub']);
+  let generated = 0;
+  await tick({
+    site: site(key), now: '2026-05-04T10:00:00.000Z', settings, clientForSite: () => client,
+    generate() { generated += 1; return { ok: true, title: 'Nei', html: '<p>x</p>' }; },
+  });
+  assert.equal(generated, 0);
+  assert.deepEqual(queueOf(key).map((item) => item.id), ['new-pub']);
+});
+
+test('shadow logs a code when the expiry preview cannot read the site', async () => {
+  const errors = [];
+  const errorLog = console.error;
+  console.error = (...args) => { errors.push(args.join(' ')); };
+  try {
+    const result = await runBlogQueueTick({
+      settings: settingsFor('shadow'),
+      store: {
+        readSite() {
+          const error = new Error('broken');
+          error.code = 'corrupt';
+          throw error;
+        },
+        updateSite() { throw new Error('write'); },
+      },
+      sites: [site('site-preview-read', { websitePlan: 'tier-1-standard' })],
+      seoSettings: allow(['site-preview-read']),
+      clientForSite: () => null,
+      now: '2026-05-04T10:00:00.000Z',
+    });
+    assert.equal(result.results[0].read, false);
+    assert.equal(result.wrote, false);
+  } finally {
+    console.error = errorLog;
+  }
+  assert.match(errors.join('\n'), /site-preview-read corrupt/);
+});
+
+test('erasure counts each post once when the live file and a backup share it', async () => {
+  const personal = await import('../lib/personal-data.js');
+  await personal.loadStoreModules();
+  const key = 'site-erase-count';
+  const at = '2026-05-04T10:00:00.000Z';
+  const post = (id) => ({
+    id, status: 'ready', title: id, html: `<p>${id}</p>`, keyword: 'kafé', createdAt: at, updatedAt: at, statuses: [],
+  });
+  mkdirSync(dirname(store.sitePath(key)), { recursive: true });
+  writeFileSync(store.sitePath(key), `${JSON.stringify({ siteKey: key, blogQueue: [post('a')] })}\n`);
+  const backupDir = join(dataDir, 'backups');
+  mkdirSync(backupDir, { recursive: true });
+  const backupName = `seo-ops__sites__${key}.json.2026-05-04T10-00-00-000Z.json`;
+  writeFileSync(join(backupDir, backupName), `${JSON.stringify({ siteKey: key, blogQueue: [post('a'), post('b')] })}\n`);
+  const ctx = {
+    clientId: 'client-erase-count',
+    client: { id: 'client-erase-count', hubSite: { siteKey: key } },
+    site: { site_key: key },
+    dataDir,
+    dryRun: true,
+  };
+  const plan = await personal.getStore('seo-blog-posts').erase('client-erase-count', ctx);
+  assert.equal(plan.records, 2);
+  assert.ok(plan.files.length >= 2);
 });
 
 test.after(() => {
