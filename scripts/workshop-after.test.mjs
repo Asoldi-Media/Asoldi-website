@@ -440,3 +440,9 @@ test('both workshop save paths call the after-workshop hook', () => {
   assert.ok(summaryStart > 0 && summaryEnd > summaryStart);
   assert.match(server.slice(summaryStart, summaryEnd), /scheduleAfterWorkshop\(/);
 });
+
+test('prototype names are never allow-listed or covered', async () => {
+  const { guideLinesForClient } = await import('../lib/workshop-guide-portal.js');
+  const guide = { sections: [{ lines: ['constructor', 'toString', '__proto__'].map((fieldPath) => ({ fieldPath, dataSet: 'business', status: 'open', spoken: true })) }] };
+  assert.deepEqual(guideLinesForClient(guide), []);
+});
