@@ -558,6 +558,123 @@ test('erase removes history by client id and uses the caller data directory', as
   rmSync(other, { recursive: true, force: true });
 });
 
+test('a real erase removes the client from every link-network backup', async () => {
+  const other = mkdtempSync(join(tmpdir(), 'asoldi-link-backup-'));
+  try {
+    const { createSeoOpsStore } = await import('../lib/seo-ops/store.js');
+    const store = createSeoOpsStore({ dataDir: other });
+    const graph = (builtAt) => ({
+      version: 1,
+      killed: false,
+      builtAt,
+      members: ['bakke', 'holm', 'vik'],
+      edges: [
+        { from: 'holm', to: 'bakke', anchor: 'Bakke Bakeri AS', assignedAt: '2026-01-05T00:00:00.000Z', fromClientId: 'c-holm', toClientId: 'c-bakke' },
+        { from: 'holm', to: 'vik', anchor: 'Vik Maler AS', assignedAt: '2026-01-05T00:00:00.000Z', fromClientId: 'c-holm', toClientId: 'c-vik' },
+      ],
+      history: [
+        { from: 'bakke', to: 'holm', assignedAt: '2026-01-01T00:00:00.000Z', removedAt: '2026-01-02T00:00:00.000Z', fromClientId: 'c-bakke', toClientId: 'c-holm' },
+      ],
+    });
+    await store.updateGlobal('linkNetwork', () => graph('2026-01-05T00:00:00.000Z'));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    await store.updateGlobal('linkNetwork', () => graph('2026-01-12T00:00:00.000Z'));
+    const backups = join(other, 'backups');
+    const named = readdirSync(backups).filter((name) => name.startsWith('seo-ops__link-network.json'));
+    assert.ok(named.length >= 2, 'two writes keep two graph backups');
+    assert.ok(named.some((name) => readFileSync(join(backups, name), 'utf8').includes('c-bakke')));
+    const personal = await import('../lib/personal-data.js');
+    const out = await personal.getStore('link-network').erase('c-bakke', { dryRun: false, dataDir: other, site: null, client: null });
+    assert.equal(out.action, 'delete');
+    const copies = readdirSync(backups);
+    assert.ok(copies.length >= 1);
+    for (const name of copies) {
+      const raw = readFileSync(join(backups, name), 'utf8');
+      assert.equal(raw.includes('c-bakke'), false, name);
+      assert.equal(raw.includes('Bakke Bakeri AS'), false, name);
+    }
+    assert.ok(copies.some((name) => readFileSync(join(backups, name), 'utf8').includes('c-holm')));
+    const live = readFileSync(join(other, 'seo-ops', 'link-network.json'), 'utf8');
+    assert.equal(live.includes('c-bakke'), false);
+    assert.equal(live.includes('Bakke Bakeri AS'), false);
+    assert.equal(live.includes('c-holm'), true);
+  } finally {
+    rmSync(other, { recursive: true, force: true });
+  }
+});
+
+test('a dry-run erase of a corrupt graph reports the same error as a real erase', async () => {
+  const other = mkdtempSync(join(tmpdir(), 'asoldi-link-corrupt-'));
+  try {
+    mkdirSync(join(other, 'seo-ops'), { recursive: true });
+    const file = join(other, 'seo-ops', 'link-network.json');
+    writeFileSync(file, '["not-an-object"]');
+    const personal = await import('../lib/personal-data.js');
+    const row = personal.getStore('link-network');
+    const ctx = { dataDir: other, site: null, client: null };
+    let dry = null;
+    let real = null;
+    try {
+      await row.erase('c-corrupt', { ...ctx, dryRun: true });
+    } catch (error) {
+      dry = error;
+    }
+    try {
+      await row.erase('c-corrupt', { ...ctx, dryRun: false });
+    } catch (error) {
+      real = error;
+    }
+    assert.equal(dry?.code, 'corrupt');
+    assert.equal(real?.code, 'corrupt');
+    assert.equal(dry?.message, real?.message);
+    assert.equal(readFileSync(file, 'utf8'), '["not-an-object"]');
+  } finally {
+    rmSync(other, { recursive: true, force: true });
+  }
+});
+
+test('erase under a held lock uses the caller lock timings', { timeout: 5_000 }, async () => {
+  const other = mkdtempSync(join(tmpdir(), 'asoldi-link-held-lock-'));
+  const seo = await import('../lib/seo-ops/store.js');
+  const store = seo.createSeoOpsStore({ dataDir: other });
+  await store.updateGlobal('linkNetwork', () => ({
+    version: 1,
+    killed: false,
+    members: ['lock-a', 'lock-b'],
+    edges: [{ from: 'lock-a', to: 'lock-b', anchor: 'Lock B AS', assignedAt: '2026-01-05T00:00:00.000Z', fromClientId: 'c-lock-a', toClientId: 'c-lock-b' }],
+    history: [],
+  }));
+  const path = join(other, 'seo-ops', 'link-network.json');
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let entered;
+  const inLock = new Promise((resolve) => { entered = resolve; });
+  const holder = seo.withSeoOpsFileLock(path, async () => {
+    entered();
+    await gate;
+  });
+  try {
+    await inLock;
+    const personal = await import('../lib/personal-data.js');
+    const started = Date.now();
+    await assert.rejects(
+      () => personal.getStore('link-network').erase('c-lock-a', {
+        dryRun: false,
+        dataDir: other,
+        site: null,
+        client: null,
+        lock: { timeoutMs: 80, staleMs: 10_000, refreshMs: 50 },
+      }),
+      (error) => error?.code === 'busy',
+    );
+    assert.ok(Date.now() - started < 3_000);
+  } finally {
+    release();
+    await holder;
+    rmSync(other, { recursive: true, force: true });
+  }
+});
+
 test('the link-network switch is a hub constant until the suite vocabulary names it', async () => {
   const vocab = await import('../packages/suite/core/delivery/vocab.js');
   const values = Object.values(vocab.SETTINGS_KEYS);

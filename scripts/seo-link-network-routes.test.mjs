@@ -296,6 +296,72 @@ test('a background rebuild logs a failure and the status shows that error', asyn
   }
 });
 
+test('a rebuild error keeps a short code and drops once the graph is newer', async () => {
+  setSwitch({ enabled: true, mode: 'auto', paused: null });
+  const industries = ['bakeri', 'rorlegger', 'elektriker', 'maler', 'snekker'];
+  const towns = ['Nordvik', 'Sorhavn', 'Ostli', 'Vestby'];
+  const bulk = Array.from({ length: 21 }, (_, i) => ({
+    siteKey: `err-${i}`,
+    salesClientId: `c-err-${i}`,
+    businessName: `Err ${i} AS`,
+    industry: industries[i % industries.length],
+    town: towns[i % towns.length],
+    region: 'fjord',
+    domain: `err-${i}.example`,
+    hasLinkNetwork: true,
+  }));
+  const long = `E-${'n'.repeat(250)}`;
+  const graph = {
+    version: 1,
+    killed: false,
+    builtAt: '2020-01-01T00:00:00.000Z',
+    members: [],
+    edges: [],
+    history: [],
+  };
+  const failing = {
+    readGlobal: () => graph,
+    readSettings: () => networkStore.readSettings(),
+    updateGlobal: () => Promise.reject(Object.assign(new Error('disk full'), { code: long })),
+  };
+  const app2 = express();
+  app2.use(express.json());
+  routes.register(app2, {
+    adminAuth,
+    store: failing,
+    loadMembers: () => bulk,
+    probe: async () => true,
+  });
+  const server2 = await new Promise((resolve) => {
+    const listening = app2.listen(0, '127.0.0.1', () => resolve(listening));
+  });
+  const root = `http://127.0.0.1:${server2.address().port}`;
+  try {
+    const started = await fetch(`${root}/api/admin/link-network/rebuild`, {
+      method: 'POST',
+      headers: { ...admin, 'content-type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(started.status, 202);
+    let body = null;
+    for (let i = 0; i < 50; i += 1) {
+      const res = await fetch(`${root}/api/admin/link-network`, { headers: admin });
+      body = await res.json();
+      if (body.pending !== true && body.error) break;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.equal(body.error, long.slice(0, 200));
+    assert.equal(body.error.length, 200);
+    graph.builtAt = '2099-06-01T00:00:00.000Z';
+    const again = await fetch(`${root}/api/admin/link-network`, { headers: admin });
+    const dropped = await again.json();
+    assert.equal(dropped.error, undefined);
+    assert.equal(dropped.builtAt, '2099-06-01T00:00:00.000Z');
+  } finally {
+    server2.close();
+  }
+});
+
 test('kill switch is checked before members are loaded', async () => {
   setSwitch({ enabled: true, mode: 'auto', paused: null });
   await call('POST', '/api/admin/link-network/kill', { headers: admin, body: { killed: true } });
