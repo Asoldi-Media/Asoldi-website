@@ -552,7 +552,7 @@ test('markup the claims check does not model is refused for marketing kinds with
   const settings = settingsFor();
   const html = (inner) => `<html><body><p>Kaffe til halv pris</p>${inner}<a href="{{unsubscribeUrl}}">Meld deg av</a></body></html>`;
   const refused = {
-    outlook_condition: html('<!--[if gte mso 9]><p>Hei</p><![endif]-->'),
+    outlook_condition: html('<!--[if gte mso 15]><p>Hei</p><![endif]-->'),
     word_conditional: html('<![if !supportLists]>·<![endif]>'),
     bidi_override: html('<bdo dir="rtl">tilbud</bdo>'),
     bidi_control: html('<p>Hei \u202Etilbud\u202C</p>'),
@@ -748,4 +748,46 @@ test('round 8: an unclosed small-print <p> and a print-only rule do not hide the
   // Marketing kinds refuse that markup as bidi_direction.
   const refused = await relay.relaySend(SITES.shop, body({ html: rtl }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo: brevoStub(), log, quota: quotaFor(null, settings) } });
   assert.deepEqual([refused.status, refused.body.reason, refused.body.markup], [422, 'markup_unsupported', 'bidi_direction']);
+});
+
+test('round 9: a relay check past its CPU budget refuses a marketing mail before the quota and adds the footer for another kind', async () => {
+  const settings = settingsFor();
+  // A rule set whose matching is slow: 2000 long compound white and tiny rules, unique class lists.
+  const chain = 'abcdefghijklmnopqrst'.split('').map((c) => `.${c}`).join('');
+  let css = '<style>';
+  for (let k = 0; k < 1000; k += 1) css += `${chain}.p${k}{color:#fff}${chain}.f${k}{font-size:1px}`;
+  css += '</style>';
+  let html = `<html><head>${css}</head><body>`;
+  for (let k = 0; Buffer.byteLength(html) < 190 * 1024; k += 1) html += `<i class="a b c d e f g h i j k l m n o p q r s t u${k}">x</i>`;
+  html += '<a href="{{unsubscribeUrl}}">Meld deg av</a></body></html>';
+  const realBudget = relay.CHECK_BUDGET_MS;
+  assert.equal(realBudget, 1000);
+  // Marketing kind: refused as too_complex, no provider call, no quota spent.
+  const brevo = brevoStub();
+  const quota = quotaFor(null, settings);
+  const t0 = performance.now();
+  const refused = await relay.relaySend(SITES.shop, body({ kind: 'cart-recovery', html }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo, log, quota } });
+  const ms = performance.now() - t0;
+  if (refused.status === 422) {
+    assert.deepEqual([refused.body.code, refused.body.reason, refused.body.markup], ['regulated_claims', 'markup_unsupported', 'too_complex']);
+    assert.equal(brevo.calls.length, 0);
+  } else {
+    // A fast machine may finish inside the budget; then the mail is checked as usual.
+    assert.equal(refused.status, 200, JSON.stringify(refused.body));
+  }
+  assert.ok(ms < 1500, `relay took ${ms.toFixed(0)} ms`);
+  // With the budget gone, the outcome is fixed: a marketing kind is refused before the quota ...
+  for (const kind of ['cart-recovery', 'campaign']) {
+    const stub = brevoStub();
+    const spent = quotaFor(null, settings);
+    const result = await relay.relaySend(SITES.shop, body({ kind, html: '<p>Kaffe</p><a href="{{unsubscribeUrl}}">Meld deg av</a>' }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo: stub, log, quota: spent, checkBudgetMs: 0 } });
+    if (result.body.code === 'not_entitled') continue;
+    assert.deepEqual([result.status, result.body.code, result.body.reason, result.body.markup], [422, 'regulated_claims', 'markup_unsupported', 'too_complex'], kind);
+    assert.equal(stub.calls.length, 0, kind);
+  }
+  // ... and another kind is sent with the relay's footer (its own link is not trusted).
+  const stub = brevoStub();
+  const welcome = await relay.relaySend(SITES.shop, body({ kind: 'welcome', html: '<p>Velkommen</p><a href="{{unsubscribeUrl}}">Meld deg av</a>', text: 'Hei {{unsubscribeUrl}}' }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo: stub, log, quota: quotaFor(null, settings), checkBudgetMs: 0 } });
+  assert.equal(welcome.status, 200, JSON.stringify(welcome.body));
+  assert.equal(stub.calls[0].htmlContent.includes(FOOTER_START), true);
 });
