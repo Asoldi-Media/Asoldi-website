@@ -12,31 +12,31 @@ The human, non-autonomous way to gather the client profile (`docs/contracts/clie
 
 ## Line selection
 
-For every field in the bank, in stage order (Mål og CTA, Sider og ruting, Seksjoner, Endringsliste, Domene og tilgang, Bedrift og kontakt, Internt, Utenfor scope):
+For every field in the bank, in the spoken stage order (Mål og CTA, Sider og ruting, Seksjoner, Endringsliste, Domene og tilgang, Bedrift og kontakt, Utenfor scope). Entries with `spoken: false` (the internal data set, stage Internt) are not part of that order: they go in a separate collapsed staff-only box:
 
 | fieldStatus | Line |
 | --- | --- |
-| open | `text` = the question. `status: open` |
-| filled | `text` = the confirm phrasing with `{value}` and `{source}` filled in (assistant, portal, booker-samtale, salgsmøte, workshop, Kundedata). `status: filled`. Shown collapsed as a "bekreft" line, never skipped |
+| open | `quote` = the question, as spoken. `text` = a short stage direction. `status: open` |
+| filled | `text` = the confirm phrasing with `{value}` and `{source}` filled in. Enum values are shown through `valueLabels` (never a raw «lead-capture»), and sources through `sourceLabels`: assistenten, kundeportalen, booker-samtalen, salgsmøtet, workshopen. The confirm phrasing varies per field on purpose. `status: filled`. Shown collapsed as a "bekreft" line, never skipped |
 | conflict | `text` = both candidates with their sources: «Booker-samtalen sa X, salgsmøtet sa Y. Hva er riktig?». `status: conflict`, `items` = one item per candidate |
 
-`quote` holds the spoken phrasing when it differs from the on-screen text (the question itself, as in the sales script). `followUps` become `items`. `internal.*` lines are only built for staff views and are never serialised into anything the client or Maker sees.
+Convention of the sales script (`MeetingNotesModal.tsx` lines 82 and 91): `text` is the stage direction for the developer, `quote` is the line spoken to the client, and `items` are `{lead, text, quote}` (the follow-ups become items, `lead` = a short label). Internal entries have no confirm line, only a `staffLine`, and no `quote`: they are never read aloud. `internal.*` lines are built from `internalProfile` for staff views only and are never serialised into anything the client or Maker sees.
 
-Which value is the winner on a conflict line (owner decision J-125): for website fields (goal, sections, pages, routing, edits) the workshop wins; for business contact facts the portal/Kundedata wins. The line still shows both values with their sources, marks the winner as "brukes nå", and stays until staff settle it.
+Which value is the winner on a conflict line (owner decision J-125): for website fields (goal, sections, pages, routing, edits) the workshop wins (iteration above it); for business contact facts the portal/Kundedata wins, not the meeting. The line still shows both values with their sources, marks the winner as "brukes nå", and stays until staff settle it.
 
 ## Shape and mount
 
 The line list uses the shape of the "Spørsmål til møte" aside in `app/pages/sales/MeetingNotesModal.tsx` (SALES_MEETING_SCRIPT, rendered at about 501-545), extracted as a shared `MeetingScriptAside`:
 
 ```
-{ title, goal, lines: [{ text, quote, items, fieldPath, status }] }
+{ title, goal, lines: [{ text, quote, items: [{ lead, text, quote }], fieldPath, status }] }
 ```
 
 One section per stage (`title` = stage, `goal` = "N felt åpne"). It mounts in `AdminBoardSection.tsx` beside `WorkshopNeedsPanel`.
 
 ## After the workshop
 
-`workshop-transcript-eval` gates the transcript, the extractor (workshop prompt) fills the profile, the brief rebuilds, and the lines tick: a ticked line shows the verified quote and `setBy`. The panel header shows "N felt åpne". A field changed in the workshop wins the merge (workshop > sales > booker), so a conflict the developer settles in the room is resolved without an admin step.
+`workshop-transcript-eval` gates the transcript, the extractor (workshop prompt) fills the profile, the brief rebuilds, and the lines tick: a ticked line shows the verified quote and `setBy`. The panel header shows "N felt åpne". A website field settled in the workshop wins the merge (iteration > workshop > demo > sales > booker). A business contact fact does not: there the portal/Kundedata value wins, so a workshop disagreement stays as a conflict line until staff settle it.
 
 ## Optional rephrase-only LLM pass
 
