@@ -752,7 +752,7 @@ test('a value-less confirm after a reject confirms the current winner, never the
     assert.equal(brief.profile.fieldStatus['website.goal.text'], 'filled');
     assert.equal(brief.profile.setBy['website.goal.text'], 'admin:anna');
     assert.equal(stored.value, undefined, 'the rejected value is not carried as the confirmed value');
-    assert.equal(stored.rejected, 'Ring oss');
+    assert.deepEqual(stored.rejected, ['Ring oss']);
     assert.equal(stored.confirmedHash, profileValueHash('website.goal.text', 'Bestill time'));
 
     await reviewBriefProfile(client, 'business.phone', { status: 'rejected', value: '+47 000 00 888', by: 'anna' }, opts);
@@ -894,4 +894,36 @@ test('a tel: goal link with a blocked number, or any tel:/mailto: goal link from
     now: new Date('2026-12-04T00:00:00.000Z'),
   });
   assert.equal(JSON.stringify(brief).replace(/\D/g, '').includes('00000123'), false);
+});
+
+test('two rejects in a row keep both rejected values out; a later confirm keeps the list', async () => {
+  const { reviewBriefProfile } = await import('../lib/delivery-brief/index.js');
+  const { readLatestBrief, readReviews, writeExtraction } = await import('../lib/delivery-brief/store.js');
+  const dir = mkdtempSync(join(tmpdir(), 'asoldi-two-rejects-'));
+  try {
+    const bank = { websiteCreatorQuestions: { mainCtaText: 'Send e-post' } };
+    const client = { id: 'syn-two-rejects', businessName: 'Eksempel AS', portalBusinessId: 'biz-h1', meetings: [] };
+    const opts = { dataDir: dir, deps: briefDeps(dir, bank), log: BRIEF_LOG };
+    writeExtraction(client.id, {
+      items: [
+        { ...webFact('website.goal.text', 'Ring oss', 'workshop'), id: 'f-00000000b001' },
+        { ...webFact('website.goal.text', 'Bestill time', 'sales'), id: 'f-00000000b002' },
+      ],
+      meetings: [],
+    }, { dataDir: dir });
+    await reviewBriefProfile(client, 'website.goal.text', { status: 'rejected', value: 'Ring oss', by: 'anna' }, opts);
+    assert.equal(readLatestBrief(client.id, { dataDir: dir }).profile.website.goal.text, 'Bestill time');
+    await reviewBriefProfile(client, 'website.goal.text', { status: 'rejected', value: 'Bestill time', by: 'anna' }, opts);
+    let brief = readLatestBrief(client.id, { dataDir: dir });
+    assert.equal(brief.profile.website.goal.text, 'Send e-post', 'the first rejected value does not come back');
+    assert.deepEqual(readReviews(client.id, { dataDir: dir }).profile['website.goal.text'].rejected, ['Ring oss']);
+    await reviewBriefProfile(client, 'website.goal.text', { status: 'accepted', by: 'anna' }, opts);
+    brief = readLatestBrief(client.id, { dataDir: dir });
+    const stored = readReviews(client.id, { dataDir: dir }).profile['website.goal.text'];
+    assert.equal(brief.profile.website.goal.text, 'Send e-post');
+    assert.equal(brief.profile.setBy['website.goal.text'], 'admin:anna');
+    assert.deepEqual(stored.rejected, ['Ring oss', 'Bestill time']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

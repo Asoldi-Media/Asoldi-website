@@ -579,6 +579,33 @@ test('loop step: nothing runs or is written while the switch or the loop is off'
   assert.equal(llm.state.calls, 0);
 });
 
+test('loop step: an internal profile store that cannot be read builds no new brief version and keeps the last one', async () => {
+  const dir = freshDir();
+  const client = clientRecord();
+  const llm = stubLlm();
+  const settings = settingsWith({ enabled: true });
+  const warnings = [];
+  const log = { warn: (line) => warnings.push(line), info() {}, log() {}, error() {} };
+  const ctx = (now, extra = {}) => ({ now, mode: 'shadow', settings, dataDir: dir, llm, log, briefDeps: depsFor(), tickId: `t-${now}`, ...extra });
+  brief.resetBriefTickForTests();
+  const t0 = Date.parse('2026-11-01T10:00:00.000Z');
+  await brief.runBriefRebuildStep(ctx(t0), client);
+  assert.equal((await brief.runBriefRebuildStep(ctx(t0 + 10 * 60_000), client)).status, 'built');
+  const before = store.readLatestBrief(client.id, { dataDir: dir });
+  const versions = store.listBriefVersions(client.id, { dataDir: dir }).length;
+  mkdirSync(join(dir, 'internal-profiles'), { recursive: true });
+  writeFileSync(join(dir, 'internal-profiles', `${client.id}.json`), '{"fields": {"internal.ownerName": {"value": "Torleif Fikt');
+  const changed = clientRecord({ delivery: { stage: 'development' } });
+  const result = await brief.runBriefRebuildStep(ctx(t0 + 30 * 60_000), changed);
+  assert.equal(result.status, 'failed');
+  assert.equal(result.error, 'internal-profile-unreadable');
+  assert.equal(result.retryable, true);
+  await assert.rejects(brief.reassembleBrief(changed, { dataDir: dir, deps: { ...depsFor(), dataDir: dir }, log }), (error) => error.code === 'internal-profile-unreadable' && error.retryable === true);
+  assert.deepEqual(store.readLatestBrief(client.id, { dataDir: dir }), before, 'the last good brief is unchanged');
+  assert.equal(store.listBriefVersions(client.id, { dataDir: dir }).length, versions, 'no new version');
+  assert.ok(warnings.length >= 1 && warnings.every((line) => line === `[delivery-brief] internal-profile-unreadable for ${client.id}`), JSON.stringify(warnings));
+});
+
 test('loop step: debounce of 10 minutes, rebuild once, an unchanged tick touches nothing, a new input waits again', async () => {
   const dir = freshDir();
   const client = clientRecord();
