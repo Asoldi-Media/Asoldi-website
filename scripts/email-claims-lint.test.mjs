@@ -45,7 +45,7 @@ test('POST /api/hub/email/lint returns 422 for a hit and 200 when the text is cl
   await auth.confirmProvision(key, { now: NOW });
   await store.patchEmailSite(site.id, { regulatedClaims: true });
   const app = express();
-  app.use(express.json());
+  app.use(express.json({ limit: '1mb' }));
   const adminAuth = (_req, _res, next) => next();
   registerEmailSiteRoutes(app, { adminAuth, hub, sales: { getSalesClients: () => [] } }, { now: () => NOW, startJobs: false });
   const server = await new Promise((resolve) => {
@@ -83,6 +83,13 @@ test('POST /api/hub/email/lint returns 422 for a hit and 200 when the text is cl
       body: JSON.stringify({ kind: 'newsletter', subject: 'Nå med melatonin', html: '<p>Nå med melatonin</p>', text: 'Nå med melatonin' }),
     });
     assert.equal(unknown.status, 422);
+    const huge = await fetch(`${base}/api/hub/email/lint`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-site-key': site.site_key, 'x-email-key': key },
+      body: JSON.stringify({ subject: 'A note', html: 'x'.repeat(200 * 1024 + 1), text: 'Hei' }),
+    });
+    assert.equal(huge.status, 413);
+    assert.equal((await huge.json()).code, 'too_large');
   } finally {
     server.closeAllConnections?.();
     server.close();
@@ -215,6 +222,31 @@ test('look-alike letters that are not cyrillic or greek do not hide the word', (
   ];
   for (const word of words) {
     assert.equal(lintEmailClaims({ text: word }, site).ok, false, word);
+  }
+});
+
+test('extra text is not inserted into the word a browser shows, and Outlook still joins its own text', () => {
+  const site = { regulatedClaims: true };
+  const caught = [
+    '<p>Prøv mela<style>.x::after{content:"z"}</style>tonin i kveld</p>',
+    '<p>Prøv mela<!--[if mso]>&nbsp;<![endif]-->tonin i kveld</p>',
+    '<p>Prøv mela<span value="x">tonin</span> i kveld</p>',
+    '<p>Prøv mela<b placeholder="x">tonin</b> i kveld</p>',
+    '<p>Prøv mela<!--[if mso]>tonin<![endif]--> i kveld</p>',
+    '<style>.x::after{content:"Mela" "tonin"}</style><p class="x">Sov godt</p>',
+    '<style>.x::after{c\\6f ntent:"Melatonin"}</style><p class="x">Sov godt</p>',
+    '<style>.x::after{content:attr(data-t)}</style><p class="x" data-t="Melatonin">Sov godt</p>',
+    '<style>.x::after{content:"Mela" attr(data-t)}</style><p data-t="tonin">Sov godt</p>',
+    '<style>.x::after{content:attr(data-t, "Melatonin")}</style><p class="x">Sov godt</p>',
+    '<p>Prøv mela<!--[if mso]>tonin<![endif]--!> i kveld</p>',
+  ];
+  for (const html of caught) assert.equal(lintEmailClaims({ html }, site).ok, false, html);
+  assert.equal(lintEmailClaims({ html: '<b value="&ltmelatonin"></b>' }, site).ok, true);
+  assert.equal(lintEmailClaims({ html: '<b value="&lt;melatonin"></b>' }, site).ok, false);
+  assert.equal(visibleEmailText({ html: '<p>&#131;</p>' }).includes('\u0192'), true);
+  for (const ch of ['\uFFFA', '\u0600', '\u{13430}']) {
+    assert.equal(lintEmailClaims({ text: `Prøv mela${ch}tonin i kveld` }, site).ok, false, ch.codePointAt(0).toString(16));
+    assert.equal(lintEmailClaims({ html: `<p>Prøv mela${ch}tonin i kveld</p>` }, site).ok, false, ch.codePointAt(0).toString(16));
   }
 });
 
