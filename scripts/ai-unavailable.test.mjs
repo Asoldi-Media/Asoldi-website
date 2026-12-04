@@ -61,6 +61,29 @@ describe('AI unavailable', { concurrency: false }, () => {
     __resetAiBreakerForTests();
   });
 
+  test('three credit failures in flight at once log one warning', async () => {
+    let now = 1_700_000_000_000;
+    __setAiBreakerClockForTests(() => now);
+    const warnings = [];
+    const originalWarn = console.warn;
+    console.warn = (...args) => warnings.push(args.join(' '));
+    try {
+      let release;
+      const gate = new Promise((resolve) => { release = resolve; });
+      const fetchImpl = async () => { await gate; return providerError(400, PROVIDER_TEXT); };
+      const calls = [callClaude(fetchImpl), callClaude(fetchImpl), callClaude(fetchImpl)];
+      release();
+      const results = await Promise.allSettled(calls);
+      for (const r of results) {
+        assert.equal(r.status, 'rejected');
+        assert.equal(r.reason.code, 'ai-unavailable');
+      }
+      assert.equal(warnings.length, 1, 'one warn for concurrent failures');
+    } finally {
+      console.warn = originalWarn;
+    }
+  });
+
   test('a credit-balance 400 becomes ai-unavailable and the next call does not fetch', async () => {
     assert.equal(AI_UNAVAILABLE_MESSAGE, 'AI er midlertidig utilgjengelig. Prøv igjen senere.');
     let now = 1_700_000_000_000;
