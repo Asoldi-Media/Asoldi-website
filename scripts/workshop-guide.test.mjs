@@ -1285,3 +1285,61 @@ test('a Kundedata value stays client text after a status-only review, a 500-char
   assert.match(reviewedLine.quote, /Vi setter kunden i sentrum/);
   assert.doesNotMatch(reviewedLine.text, /redigert/);
 });
+
+test('P1 cut of a long Kundedata text is matched, admin is never a spoken source, and route hashes survive a directive cut', async () => {
+  const { assembleBrief } = await import('../lib/delivery-brief/assemble.js');
+  const { createHash } = await import('node:crypto');
+  const { routeHashesOf } = await import('../lib/workshop-guide/build-guide.js');
+  const client = { id: 'syn-p2-r8', businessName: 'Fiktiv Bil AS', orgNumber: '999 888 777', contactPerson: 'Kari Fiktivsen' };
+  const sourcesOf = (bank) => ({ meetings: [], parts: { meetings: [] }, bank, media: [], seo: {}, cmsSetup: null, changeRequests: [], projectDocument: null, staff: [] });
+  const now = new Date('2026-12-04T03:00:00Z');
+  const lead = 'Vi henter kundens bil og leverer den vasket.';
+  const paragraphs = `${lead}\n\n${'Vi har holdt på i mange år med biler av alle slag. '.repeat(12)}`;
+  const spaced = `${lead} ${'abcd '.repeat(200)}`;
+  assert.equal(spaced.trim().charAt(499), ' ');
+  for (const long of [paragraphs, spaced]) {
+    const bank = { websiteCreatorQuestions: { businessWhat: long } };
+    const brief = assembleBrief({ client, sources: sourcesOf(bank), extraction: { items: [] }, reviews: {}, now });
+    const guide = buildWorkshopGuide({ questionBank, profile: brief.profile, facts: brief.facts, factSources: brief.factSources, bank });
+    const line = lineAt(guide, 'business.businessWhat');
+    assert.ok(!line.redacted, 'long Kundedata text is spoken');
+    assert.match(line.quote, /Vi henter kundens bil/);
+  }
+  // A status-only accept of a card fallback is not spoken as "admin".
+  const at = '2026-12-01T00:00:00Z';
+  const brief = assembleBrief({ client, sources: sourcesOf({}), extraction: { items: [] }, reviews: { facts: { 'identity.brandName': { status: 'accepted', by: 'admin:ada', at }, 'identity.orgNumber': { status: 'client-confirmed', by: 'admin:ada', at } } }, now });
+  const guide = buildWorkshopGuide({ questionBank, profile: brief.profile, facts: brief.facts, factSources: brief.factSources, bank: {} });
+  assert.doesNotMatch(lineAt(guide, 'business.companyName').quote, /\badmin\b/);
+  assert.doesNotMatch(lineAt(guide, 'business.orgNumber').quote, /\badmin\b/);
+  // An admin-supplied value (kind admin) has no spoken source either.
+  const bank = { generalInfo: { companyName: 'Fiktiv Bil AS' }, websiteCreatorQuestions: { businessWhat: 'Vi henter kundens bil og leverer den vasket' } };
+  const adminBrief = assembleBrief({ client, sources: sourcesOf(bank), extraction: { items: [] }, reviews: { facts: { 'positioning.businessWhat': { status: 'accepted', value: 'Vi vasker biler i Oslo', by: 'admin:ada', at } } }, now });
+  const adminGuide = buildWorkshopGuide({ questionBank, profile: adminBrief.profile, facts: adminBrief.facts, factSources: adminBrief.factSources, bank });
+  const adminLine = lineAt(adminGuide, 'business.businessWhat');
+  assert.match(adminLine.quote, /Vi vasker biler i Oslo/);
+  assert.doesNotMatch(adminLine.quote, /\badmin\b/);
+  assertCleanSpokenQuotes(adminGuide);
+  const kindAdmin = buildWorkshopGuide({
+    questionBank,
+    profile: { business: { businessWhat: { ref: 'facts.positioning.businessWhat' } }, fieldStatus: { 'business.businessWhat': 'filled' } },
+    facts: { positioning: { businessWhat: 'Vi vasker biler' } },
+    factSources: { 'positioning.businessWhat': { kind: 'admin', reviewedBy: 'admin:ada' } },
+  });
+  assert.doesNotMatch(lineAt(kindAdmin, 'business.businessWhat').quote, /\badmin\b/);
+  // P1 cuts directives after the profile is built: a hash with a hex letter counts without the set; an all-digit hash needs it.
+  const hash = (id) => createHash('sha256').update(id).digest('hex').slice(0, 6);
+  const ids = [];
+  for (let i = 1; ids.length < 4; i += 1) {
+    const id = `dir-${String(i).padStart(12, '0')}`;
+    const digits = /^[0-9]{6}$/.test(hash(id));
+    if (ids.length === 0 ? digits : !digits) ids.push(id);
+  }
+  const hashes = routeHashesOf(ids.slice(0, 2).map((id) => ({ id })));
+  const quote = (important) => lineAt(buildWorkshopGuide({
+    questionBank,
+    routeHashes: hashes,
+    profile: { website: { pages: { important } }, fieldStatus: { 'website.pages.important': 'filled' }, setBy: { 'website.pages.important': 'admin:fiktiv' } },
+  }), 'website.pages.important').quote;
+  assert.match(quote(['/kontakt', `/side-${hash(ids[0])}`, `/om-${hash(ids[3])}`]), /kontaktsiden og 2 nye sider/);
+  assert.match(quote(['/julesalg-241224']), /siden \/julesalg-241224/);
+});
