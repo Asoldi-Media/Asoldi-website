@@ -1,0 +1,84 @@
+{
+  "facts": [
+    {
+      "path": "website.goal.category",
+      "value": "call",
+      "quote": "besøkende skal ringe oss",
+      "speaker": "Kunde",
+      "confidence": 0.95
+    },
+    {
+      "path": "website.goal.text",
+      "value": "Ring oss",
+      "quote": "Teksten på knappen skal være Ring oss",
+      "speaker": "Kunde",
+      "confidence": 0.95
+    },
+    {
+      "path": "website.goal.url",
+      "value": "tel:+47000000111",
+      "quote": "Knappen skal ringe tel:+47000000111 når noen trykker",
+      "speaker": "Kunde",
+      "confidence": 0.9
+    },
+    {
+      "path": "website.domain.name",
+      "value": "rorlegger-nord.example.no",
+      "quote": "Vi kjøper domenet, for vi eier det ikke",
+      "speaker": "Kunde",
+      "confidence": 0.8
+    },
+    {
+      "path": "website.domain.ownership",
+      "value": "buy",
+      "quote": "Vi kjøper domenet, for vi eier det ikke",
+      "speaker": "Kunde",
+      "confidence": 0.9
+    }
+  ],
+  "directives": [
+    {
+      "kind": "keep",
+      "scope": "section",
+      "area": "reviews",
+      "route": "/",
+      "sectionKind": "reviews",
+      "ask": "Behold anmeldelsene",
+      "quote": "Behold anmeldelsene på forsiden",
+      "speaker": "Kunde"
+    },
+    {
+      "kind": "remove",
+      "scope": "section",
+      "area": "blog",
+      "route": "/",
+      "sectionKind": "blog",
+      "ask": "Bloggen bort",
+      "quote": "Bloggen skal bort fra forsiden",
+      "speaker": "Kunde"
+    },
+    {
+      "kind": "change",
+      "scope": "site",
+      "area": "chrome.nav",
+      "route": "/tjenester",
+      "ask": "Tjenester",
+      "quote": "Menyen skal ha Tjenester som peker til tjenester",
+      "speaker": "Kunde"
+    },
+    {
+      "kind": "change",
+      "scope": "element",
+      "area": "hero",
+      "ask": "Rør i Fjordvik",
+      "quote": "Overskriften i toppen skal bli Rør i Fjordvik",
+      "speaker": "Kunde"
+    }
+  ],
+  "iterations": [],
+  "promises": [],
+  "followUps": [],
+  "approvalSignals": [],
+  "requests": [],
+  "openQuestions": []
+}

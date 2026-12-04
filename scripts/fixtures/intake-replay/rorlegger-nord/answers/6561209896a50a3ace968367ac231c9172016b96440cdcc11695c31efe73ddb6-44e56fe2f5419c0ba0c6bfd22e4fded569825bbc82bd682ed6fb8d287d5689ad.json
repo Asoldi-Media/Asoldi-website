@@ -1,0 +1,81 @@
+{
+  "facts": [
+    {
+      "path": "identity.brandName",
+      "value": "Rørlegger Nord",
+      "quote": "Firmaet heter Rørlegger Nord",
+      "speaker": "Kunde",
+      "confidence": 0.9
+    },
+    {
+      "path": "positioning.businessWhat",
+      "value": "rør og varme",
+      "quote": "vi driver med rør og varme",
+      "speaker": "Kunde",
+      "confidence": 0.9
+    },
+    {
+      "path": "contact.address",
+      "value": "Storgata 4",
+      "quote": "Vi holder til i Storgata 4 i Fjordvik",
+      "speaker": "Kunde",
+      "confidence": 0.9
+    },
+    {
+      "path": "contact.town",
+      "value": "Fjordvik",
+      "quote": "Storgata 4 i Fjordvik sentrum",
+      "speaker": "Kunde",
+      "confidence": 0.9
+    },
+    {
+      "path": "contact.openingHours",
+      "value": "åtte til fire på hverdager",
+      "quote": "åpent fra åtte til fire på hverdager",
+      "speaker": "Kunde",
+      "confidence": 0.9
+    },
+    {
+      "path": "website.domain.name",
+      "value": "https://www.Rorlegger-nord.example.no/start",
+      "quote": "Domenet vi vil kjøpe er rorlegger-nord.example.no",
+      "speaker": "Kunde",
+      "confidence": 0.9
+    },
+    {
+      "path": "website.domain.ownership",
+      "value": "buy",
+      "quote": "Domenet vi vil kjøpe er rorlegger-nord.example.no",
+      "speaker": "Kunde",
+      "confidence": 0.8
+    },
+    {
+      "path": "website.goal.category",
+      "value": "call",
+      "quote": "Kundene skal kunne ringe oss",
+      "speaker": "Kunde",
+      "confidence": 0.6
+    },
+    {
+      "path": "contact.phone",
+      "value": "+47 000 00 000",
+      "quote": "Ring meg på +47 000 00 000",
+      "speaker": "Kunde",
+      "confidence": 0.9
+    },
+    {
+      "path": "contact.email",
+      "value": "nils.holm@example.no",
+      "quote": "E-posten min er nils.holm@example.no",
+      "speaker": "Kunde",
+      "confidence": 0.9
+    }
+  ],
+  "directives": [],
+  "iterations": [],
+  "promises": [],
+  "followUps": [],
+  "approvalSignals": [],
+  "requests": [],
+  "openQuestions": []
+}

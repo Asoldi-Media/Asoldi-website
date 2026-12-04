@@ -1,0 +1,58 @@
+// The intake replay harness scores the committed fixture with the stub, and refuses an in-repo report.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const repo = fileURLToPath(new URL('..', import.meta.url));
+const script = join(repo, 'scripts', 'intake-replay.mjs');
+const fixtures = join(repo, 'scripts', 'fixtures', 'intake-replay');
+const sentence = 'Vi skrur rør i hele Fjordvik og har vakt døgnet rundt.';
+
+test('stub replay scores the fixture and does not print the transcript', () => {
+  const booker = JSON.parse(readFileSync(join(fixtures, 'rorlegger-nord', 'meetings', 'booker.json'), 'utf8'));
+  assert.ok(booker.transcript.includes(sentence));
+  assert.ok(booker.transcript.split('\n').length >= 40 && booker.transcript.split('\n').length <= 80);
+  const out = mkdtempSync(join(tmpdir(), 'asoldi-intake-replay-'));
+  try {
+    const result = spawnSync(process.execPath, [script, '--fixtures', fixtures, '--out', out], { cwd: repo, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    const report = JSON.parse(readFileSync(join(out, 'report.json'), 'utf8'));
+    const client = report.clients.find((row) => row.id === 'rorlegger-nord');
+    assert.ok(client);
+    assert.equal(client.gaps, 0);
+    assert.equal(client.droppedBookerContact, 2);
+    assert.ok(client.filledPct >= 80);
+    assert.equal(client.verifiedQuotePct, 100);
+    assert.equal(client.fields['website.goal.category'].got, 'call');
+    assert.equal(client.fields['website.goal.category'].status, 'conflict');
+    assert.equal(client.fields['website.goal.category'].quoteVerified, true);
+    assert.equal(client.fields['website.goal.category'].match, true);
+    assert.equal(client.fields['website.domain.name'].got, 'rorlegger-nord.example.no');
+    assert.equal(client.fields['website.domain.ownership'].got, 'buy');
+    assert.deepEqual(client.conflicts.sort(), ['website.goal.category', 'website.goal.text']);
+    const expected = JSON.parse(readFileSync(join(fixtures, 'rorlegger-nord', 'expected.json'), 'utf8'));
+    for (const [path, value] of Object.entries(expected)) {
+      assert.equal(client.fields[path].match, true, path);
+      assert.deepEqual(client.fields[path].expected, value);
+    }
+    assert.equal(report.overall.filledPct >= 80, true);
+    const printed = `${result.stdout}${result.stderr}`;
+    assert.equal(printed.includes(sentence), false);
+    assert.equal(readFileSync(join(out, 'report.json'), 'utf8').includes(sentence), false);
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test('an --out directory inside the repository is refused', () => {
+  const inside = join(repo, 'scripts', 'fixtures', 'intake-replay', 'out');
+  const result = spawnSync(process.execPath, [script, '--fixtures', fixtures, '--out', inside], { cwd: repo, encoding: 'utf8' });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /refusing --out inside the repository/);
+  assert.equal(existsSync(inside), false);
+  assert.equal(`${result.stdout}${result.stderr}`.includes(sentence), false);
+});

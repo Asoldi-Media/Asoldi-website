@@ -18999,7 +18999,7 @@ app.post('/api/admin/fireflies/meetings/:meetingId/exclude', salesAuth, (req, re
   res.json({ ok: true, client: jsonSalesClient(result.client || client) });
 });
 
-// A person says what one recording on the card is: sales | workshop | iteration, or '' to go back to automatic.
+// A person says what one recording on the card is: sales | workshop | iteration | booker, or '' to go back to automatic.
 // demo (a manual pick only, with no booked slot) is offered with the candidate ranker.
 app.post('/api/admin/sales/:id/meetings/:meetingId/purpose', salesAuth, (req, res) => {
   const client = sales.getSalesClientById(req.params.id);
@@ -19007,7 +19007,7 @@ app.post('/api/admin/sales/:id/meetings/:meetingId/purpose', salesAuth, (req, re
   if (!canAccessSalesClient(req, client)) return res.status(403).json({ message: 'Not your sales client.' });
   const purpose = sanitizeText(req.body?.purpose).toLowerCase();
   const demoAllowed = purpose === 'demo' && firefliesRankSettings().rankerEnabled;
-  if (!demoAllowed && !['', 'sales', 'workshop', 'iteration'].includes(purpose)) {
+  if (!demoAllowed && !['', 'sales', 'workshop', 'iteration', 'booker'].includes(purpose)) {
     return res.status(400).json({ message: 'Velg salgsmøte, workshop, iterasjon eller automatisk.' });
   }
   const meetingId = sanitizeText(req.params.meetingId);

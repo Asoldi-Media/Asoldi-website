@@ -1,0 +1,67 @@
+{
+  "facts": [
+    {
+      "path": "website.goal.category",
+      "value": "visit",
+      "quote": "folk kommer innom butikken",
+      "speaker": "Kunde",
+      "confidence": 0.9
+    },
+    {
+      "path": "website.goal.text",
+      "value": "Kom innom butikken",
+      "quote": "Det viktigste på siden er at folk kommer innom butikken",
+      "speaker": "Kunde",
+      "confidence": 0.9
+    },
+    {
+      "path": "website.domain.name",
+      "value": "rorlegger-nord.example.no",
+      "quote": "Domenet er rorlegger-nord.example.no",
+      "speaker": "Kunde",
+      "confidence": 0.9
+    },
+    {
+      "path": "website.domain.ownership",
+      "value": "buy",
+      "quote": "Domenet er rorlegger-nord.example.no og vi må kjøpe det",
+      "speaker": "Kunde",
+      "confidence": 0.8
+    }
+  ],
+  "directives": [
+    {
+      "kind": "remove",
+      "scope": "site",
+      "area": "shop",
+      "ask": "Nettbutikk",
+      "quote": "Vi skal ikke ha nettbutikk",
+      "speaker": "Kunde",
+      "priority": "must"
+    },
+    {
+      "kind": "keep",
+      "scope": "page",
+      "area": "page:contact",
+      "route": "/kontakt",
+      "ask": "Kontaktsiden",
+      "quote": "Kontaktsiden er viktig og skal bli med",
+      "speaker": "Kunde"
+    },
+    {
+      "kind": "add",
+      "scope": "page",
+      "area": "page:vakt",
+      "route": "/vakt",
+      "ask": "Vakttelefon",
+      "quote": "Vi trenger en ny side som heter Vakttelefon",
+      "speaker": "Kunde"
+    }
+  ],
+  "iterations": [],
+  "promises": [],
+  "followUps": [],
+  "approvalSignals": [],
+  "requests": [],
+  "openQuestions": []
+}

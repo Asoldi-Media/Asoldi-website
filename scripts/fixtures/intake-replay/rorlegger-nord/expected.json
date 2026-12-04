@@ -1,0 +1,21 @@
+{
+  "identity.brandName": "Rørlegger Nord",
+  "positioning.businessWhat": "rør og varme",
+  "contact.address": "Storgata 4",
+  "contact.town": "Fjordvik",
+  "contact.openingHours": "åtte til fire på hverdager",
+  "website.goal.category": "call",
+  "website.goal.text": "Ring oss",
+  "website.goal.url": "tel:+47000000111",
+  "website.domain.name": "rorlegger-nord.example.no",
+  "website.domain.ownership": "buy",
+  "website.outOfScope": ["Nettbutikk"],
+  "website.sections": [
+    { "route": "/", "sectionKind": "blog", "action": "drop", "note": "Bloggen bort" },
+    { "route": "/", "sectionKind": "reviews", "action": "keep", "note": "Behold anmeldelsene" }
+  ],
+  "website.pages.important": ["/kontakt"],
+  "website.pages.new": [{ "title": "Vakttelefon", "route": "/vakt", "cloneFrom": "" }],
+  "website.routing.nav": [{ "label": "Tjenester", "route": "/tjenester" }],
+  "website.edits": [{ "kind": "text", "target": "hero", "ask": "Rør i Fjordvik" }]
+}
