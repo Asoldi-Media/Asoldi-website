@@ -546,6 +546,7 @@ import {
 import {
   applyWorkshopTranscriptToRecord,
 } from './lib/workshop-project-document.js';
+import { afterWorkshopTranscript } from './lib/workshop-after.js';
 import {
   ITERATION_DURATION_MINUTES,
   buildIterationSyntheticMeetingClient,
@@ -6745,6 +6746,15 @@ function scheduleWorkshopProjectDocument(clientId, { force = false } = {}) {
   });
 }
 
+function scheduleAfterWorkshop(client, result) {
+  // After the workshop row is saved. The rebuild must not hold the job or the HTTP response.
+  setImmediate(() => {
+    void afterWorkshopTranscript(client, result).catch((error) => {
+      console.warn(`[workshop-after] ${sanitizeText(client?.id)}: ${sanitizeText(error?.code || 'error')}`);
+    });
+  });
+}
+
 async function applyWorkshopProjectDocumentJob(clientId, { force = false } = {}) {
   const client = sales.getSalesClientById(clientId);
   if (!client) return null;
@@ -6760,7 +6770,9 @@ async function applyWorkshopProjectDocumentJob(clientId, { force = false } = {})
     generateSummary: generateWorkshopSummaryWithDeepSeek,
   });
   if (!result?.workshop) return result;
-  return sales.setSalesWorkshop(client.id, result.workshop);
+  const saved = sales.setSalesWorkshop(client.id, result.workshop);
+  scheduleAfterWorkshop(saved || client, result);
+  return saved;
 }
 
 function applyRecordingMetaToSalesClient(client, recordingMeta = {}, syncReason = 'recording-url-synced') {
@@ -16410,6 +16422,7 @@ app.post('/api/admin/sales/:id/workshop/summary', salesAuth, async (req, res) =>
     const updated = result?.workshop
       ? sales.setSalesWorkshop(existing.id, result.workshop)
       : existing;
+    if (result?.workshop) scheduleAfterWorkshop(updated || existing, result);
     return res.json({
       client: jsonSalesClient(updated),
       summary: updated?.workshop?.summary || record.summary,

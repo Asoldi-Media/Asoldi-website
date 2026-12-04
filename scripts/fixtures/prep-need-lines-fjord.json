@@ -1,0 +1,290 @@
+[
+  {
+    "id": "need.logo",
+    "title": "Logo fra kunden",
+    "detail": "Mangler i Kundedata (normal logo og media.logos).",
+    "source": "t01"
+  },
+  {
+    "id": "need.domain",
+    "title": "Domene fra kunden",
+    "detail": "Mangler i Maker og Kundedata.",
+    "source": "t01"
+  },
+  {
+    "id": "industry",
+    "title": "Bransje",
+    "detail": "Mangler",
+    "source": "document"
+  },
+  {
+    "id": "instagram",
+    "title": "Instagram",
+    "detail": "Mangler",
+    "source": "document"
+  },
+  {
+    "id": "facebook",
+    "title": "Facebook",
+    "detail": "Mangler",
+    "source": "document"
+  },
+  {
+    "id": "google-business",
+    "title": "Google Business",
+    "detail": "Mangler",
+    "source": "document"
+  },
+  {
+    "id": "other-links",
+    "title": "Andre lenker",
+    "detail": "Mangler",
+    "source": "document"
+  },
+  {
+    "id": "social-links",
+    "title": "Sosiale lenker",
+    "detail": "Mangler",
+    "source": "document"
+  },
+  {
+    "id": "address",
+    "title": "Adresse",
+    "detail": "Mangler",
+    "source": "document"
+  },
+  {
+    "id": "town",
+    "title": "Sted",
+    "detail": "Mangler",
+    "source": "document"
+  },
+  {
+    "id": "country",
+    "title": "Land",
+    "detail": "Mangler",
+    "source": "document"
+  },
+  {
+    "id": "opening-hours",
+    "title": "Åpningstider",
+    "detail": "Mangler",
+    "source": "document"
+  },
+  {
+    "id": "tone",
+    "title": "Tone",
+    "detail": "Mangler",
+    "source": "document"
+  },
+  {
+    "id": "logo",
+    "title": "Logo",
+    "detail": "Mangler",
+    "source": "document"
+  },
+  {
+    "id": "favicon",
+    "title": "Favicon",
+    "detail": "Mangler",
+    "source": "document"
+  },
+  {
+    "id": "website-goal",
+    "title": "Mål med nettsiden",
+    "detail": "Mangler",
+    "source": "document"
+  },
+  {
+    "id": "business-what",
+    "title": "Hva bedriften gjør",
+    "detail": "Mangler",
+    "source": "document"
+  },
+  {
+    "id": "business-story",
+    "title": "Historie",
+    "detail": "Mangler",
+    "source": "document"
+  },
+  {
+    "id": "differentiator",
+    "title": "Det som skiller dem",
+    "detail": "Mangler",
+    "source": "document"
+  },
+  {
+    "id": "target-audience",
+    "title": "Målgruppe",
+    "detail": "Mangler",
+    "source": "document"
+  },
+  {
+    "id": "key-message",
+    "title": "Hovedbudskap",
+    "detail": "Mangler",
+    "source": "document"
+  },
+  {
+    "id": "reviews",
+    "title": "Anmeldelser",
+    "detail": "0 av 5",
+    "source": "document"
+  },
+  {
+    "id": "extra-context",
+    "title": "Ekstra kontekst",
+    "detail": "Mangler",
+    "source": "document"
+  },
+  {
+    "id": "wanted-pages",
+    "title": "Ønskede sider",
+    "detail": "Mangler",
+    "source": "document"
+  },
+  {
+    "id": "custom-sections",
+    "title": "Egne seksjoner",
+    "detail": "Mangler",
+    "source": "document"
+  },
+  {
+    "id": "main-cta",
+    "title": "Hovedknapp",
+    "detail": "Mangler",
+    "source": "document"
+  },
+  {
+    "id": "main-cta-url",
+    "title": "Hovedknapp-lenke",
+    "detail": "Mangler",
+    "source": "document"
+  },
+  {
+    "id": "keywords",
+    "title": "Nøkkelord",
+    "detail": "Mangler",
+    "source": "document"
+  },
+  {
+    "id": "competitors",
+    "title": "Konkurrentlenker",
+    "detail": "Mangler",
+    "source": "document"
+  },
+  {
+    "id": "hero",
+    "title": "Hovedbilde",
+    "detail": "Mangler",
+    "source": "document"
+  },
+  {
+    "id": "about-images",
+    "title": "Om oss-bilder",
+    "detail": "Mangler",
+    "source": "document"
+  },
+  {
+    "id": "location-images",
+    "title": "Stedsbilder",
+    "detail": "Mangler",
+    "source": "document"
+  },
+  {
+    "id": "gallery",
+    "title": "Galleri",
+    "detail": "Mangler",
+    "source": "document"
+  },
+  {
+    "id": "uncategorized-media",
+    "title": "Ukategorisert media",
+    "detail": "Mangler",
+    "source": "document"
+  },
+  {
+    "id": "illustrations",
+    "title": "Illustrasjoner",
+    "detail": "Mangler",
+    "source": "document"
+  },
+  {
+    "id": "icons",
+    "title": "Ikoner",
+    "detail": "Mangler",
+    "source": "document"
+  },
+  {
+    "id": "offering-images",
+    "title": "Meny- og tjenestebilder",
+    "detail": "Mangler",
+    "source": "document"
+  },
+  {
+    "id": "team-images",
+    "title": "Ansattbilder i mediabiblioteket",
+    "detail": "Mangler",
+    "source": "document"
+  },
+  {
+    "id": "product-name",
+    "title": "Produktnavn",
+    "detail": "Ingen registrert",
+    "source": "document"
+  },
+  {
+    "id": "product-price",
+    "title": "Pris",
+    "detail": "Ingen registrert",
+    "source": "document"
+  },
+  {
+    "id": "product-description",
+    "title": "Beskrivelse",
+    "detail": "Ingen registrert",
+    "source": "document"
+  },
+  {
+    "id": "product-image",
+    "title": "Produktbilde",
+    "detail": "Ingen registrert",
+    "source": "document"
+  },
+  {
+    "id": "partner-item",
+    "title": "Partner",
+    "detail": "Ingen registrert",
+    "source": "document"
+  },
+  {
+    "id": "staff-title",
+    "title": "Ansatt-tittel",
+    "detail": "Ingen registrert",
+    "source": "document"
+  },
+  {
+    "id": "staff-name",
+    "title": "Ansatt-navn",
+    "detail": "Ingen registrert",
+    "source": "document"
+  },
+  {
+    "id": "staff-phone",
+    "title": "Ansatt-telefon",
+    "detail": "Ingen registrert",
+    "source": "document"
+  },
+  {
+    "id": "staff-email",
+    "title": "Ansatt-e-post",
+    "detail": "Ingen registrert",
+    "source": "document"
+  },
+  {
+    "id": "staff-image",
+    "title": "Ansatt-bilde",
+    "detail": "Ingen registrert",
+    "source": "document"
+  }
+]
