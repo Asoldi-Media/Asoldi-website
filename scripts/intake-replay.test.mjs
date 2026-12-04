@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { maskStdoutValue } from './intake-replay.mjs';
+import { budgetLlm, maskStdoutValue } from './intake-replay.mjs';
 
 const repo = fileURLToPath(new URL('..', import.meta.url));
 const script = join(repo, 'scripts', 'intake-replay.mjs');
@@ -82,4 +82,36 @@ test('stdout masks phone numbers with and without a plus, and whole tel: and mai
     assert.equal(shown.includes(raw), false, raw);
   }
   assert.equal(shown.includes('•••'), true);
+});
+
+test('live mode is refused without a spend cap', () => {
+  const out = mkdtempSync(join(tmpdir(), 'intake-replay-cap-'));
+  try {
+    const run = spawnSync(process.execPath, [script, '--fixtures', fixtures, '--out', out, '--live'], { encoding: 'utf8' });
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /--live needs --max-usd/);
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test('the spend cap refuses the next call before it can pass the cap', async () => {
+  let calls = 0;
+  const inner = { async json() { calls += 1; return { data: {}, usd: 1 }; } };
+  const budget = { max: 2.5, spent: 0, stopped: false };
+  const llm = budgetLlm(inner, budget);
+  await llm.json({});
+  await llm.json({});
+  await assert.rejects(llm.json({}), { code: 'replay-budget' });
+  assert.equal(calls, 2);
+  assert.equal(budget.spent, 2);
+  assert.equal(budget.stopped, true);
+});
+
+test('a call without a reported cost counts as the reserve', async () => {
+  const budget = { max: 0.4, spent: 0, stopped: false };
+  const llm = budgetLlm({ async json() { return { data: {} }; } }, budget);
+  await llm.json({});
+  assert.equal(budget.spent, 0.25);
+  await assert.rejects(llm.json({}), { code: 'replay-budget' });
 });

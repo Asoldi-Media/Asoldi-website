@@ -2,7 +2,7 @@
 // Replay intake extraction for fixture clients and score the assembled brief.
 // website.* comes from profile.website, other facts from brief.facts, business.* refs are resolved.
 //
-//   node scripts/intake-replay.mjs --fixtures <dir> --out <dir> [--live] [--record]
+//   node scripts/intake-replay.mjs --fixtures <dir> --out <dir> [--live --max-usd <n>] [--record]
 //
 // <dir>/<client>/meetings/*.json   { meetingId, purpose, startedAt, transcript }
 // <dir>/<client>/expected.json     { "<field path>": <value> }
@@ -13,7 +13,10 @@
 // --live uses the hub LLM facade the way a brief rebuild does: the same feature keys and the
 // same merge step. --record needs --live and writes answers under --out/answers/<client>/,
 // never into the fixtures folder. The report goes under --out. Transcript text and quotes are
-// not printed. Stdout masks contact.*, identity.orgNumber and any email or phone-looking value.
+// not printed. --live needs --max-usd: a call is refused once the spend so far plus a reserve (the
+// costliest call so far, at least $0.25) would pass the cap; a call without a reported cost counts
+// as the reserve. The run then
+// stops with exit code 1 and no report. Stdout masks contact.*, identity.orgNumber and any email or phone-looking value.
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -39,10 +42,12 @@ function parseArgs(argv) {
     else if (key === '--out') args.out = argv[++i];
     else if (key === '--live') args.live = true;
     else if (key === '--record') args.record = true;
+    else if (key === '--max-usd') args.maxUsd = Number(argv[++i]);
     else fail(`Unknown argument ${key}`);
   }
   if (!args.fixtures) fail('--fixtures <dir> is required');
   if (!args.out) fail('--out <dir> is required');
+  if (args.live && !(args.maxUsd > 0)) fail('--live needs --max-usd <dollars>');
   return args;
 }
 
@@ -363,6 +368,27 @@ function recordingLlm(inner, answersDir) {
   };
 }
 
+const CALL_RESERVE_USD = 0.25;
+
+// Counts what the provider reports per call and refuses the next call before it can pass the cap.
+export function budgetLlm(inner, budget) {
+  return {
+    async json(request) {
+      const reserve = Math.max(CALL_RESERVE_USD, budget.largest || 0);
+      if (budget.spent + reserve > budget.max) {
+        budget.stopped = true;
+        throw Object.assign(new Error('replay-budget'), { code: 'replay-budget' });
+      }
+      const result = await inner.json(request);
+      const usd = Number(result?.usd);
+      const cost = Number.isFinite(usd) && usd >= 0 ? usd : reserve;
+      budget.spent += cost;
+      budget.largest = Math.max(budget.largest || 0, cost);
+      return result;
+    },
+  };
+}
+
 function loadClients(fixtures) {
   const root = resolve(fixtures);
   if (!existsSync(root)) fail(`No fixtures directory ${root}`);
@@ -459,9 +485,10 @@ async function main() {
   if (args.live) console.warn('warning: live mode sends transcripts to the routed provider');
   let llm = null;
   let featureKeys = [];
+  const budget = { max: args.maxUsd, spent: 0, stopped: false };
   if (args.live) {
     const { getHubLlm } = await import('../lib/llm/index.js');
-    llm = getHubLlm();
+    llm = budgetLlm(getHubLlm(), budget);
     const features = await import('../lib/cms-features.js');
     featureKeys = (features?.FEATURE_NODES || []).map((node) => String(node?.key || '').trim()).filter(Boolean);
   }
@@ -487,6 +514,7 @@ async function main() {
       const merge = await llmMergeItems(reduced, { llm: clientLlm, cache, clientId: bundle.id });
       reduced = merge.reduced;
     }
+    if (budget.stopped) fail(`replay-budget: stopped at $${budget.spent.toFixed(4)} of $${budget.max}`);
     const brief = await briefFor(bundle, reduced);
     const fields = {};
     for (const [path, expected] of Object.entries(bundle.expected)) {
@@ -511,6 +539,7 @@ async function main() {
   const report = { clients: reportClients, overall };
   mkdirSync(out, { recursive: true, mode: 0o700 });
   writeFileSync(join(out, 'report.json'), `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });
+  if (args.live) console.log(`spend: $${budget.spent.toFixed(4)} of $${budget.max}`);
   console.log(`overall: expected ${overall.fieldsExpected}, filled ${overall.filledPct}%, matched ${overall.matchedPct}%, verified ${overall.verifiedQuotePct}%, conflicts ${overall.conflicts.length}`);
 }
 
