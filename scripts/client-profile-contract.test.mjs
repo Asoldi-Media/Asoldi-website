@@ -322,7 +322,7 @@ test('ordinary words, the brand name, emails and links stay as written', () => {
   assert.deepEqual(brief.directives.map((row) => row.ask), ['Skriv Hansen Rør i logoen', 'Bytt e-post til ola@hansenror.example og lenke til facebook.com/ola.hansen', 'kunden vil ha blått']);
   assert.deepEqual(brief.profile.website.edits.map((row) => row.ask).slice(0, 2), ['Skriv Hansen Rør i logoen', 'Bytt e-post til ola@hansenror.example og lenke til facebook.com/ola.hansen']);
   brief = namesBrief({ cl: { contactPerson: 'Kari Fiktiv' }, items: [followUp('Send til kari.fiktiv@firma.example og Kari.Fiktiv@firma.example, bilde Kari-portrett.jpg')] });
-  assert.equal(brief.followUps[0].text, 'Send til kari.fiktiv@firma.example og Kari.Fiktiv@firma.example, bilde Kari-portrett.jpg');
+  assert.equal(brief.followUps[0].text, 'Send til kari.fiktiv@firma.example og Kari.Fiktiv@firma.example, bilde kunden-portrett.jpg', 'a lower-case word after the hyphen makes a compound (round 12)');
   brief = namesBrief({ cl: { contactPerson: 'Kari Fiktiv', businessName: 'Kari Fiktiv Frisør AS' }, items: [fact('identity.brandName', 'Kari Fiktiv Frisør', 'workshop'), fact('contact.email', 'kari@fiktiv.example', 'workshop')] });
   assert.equal(brief.facts.identity.brandName, 'Kari Fiktiv Frisør', 'the card brand is kept as written');
   assert.equal(brief.facts.contact.email, 'kari@fiktiv.example');
@@ -386,7 +386,7 @@ test('important link labels, full names joined to / - ( and lower-case slugs, ro
   assert.deepEqual(brief.facts.importantLinks.map((row) => [row.label, row.url]), [['kundens Facebook', 'https://facebook.example/salong'], ['kunden sin side', 'https://example.invalid/x']]);
 
   brief = namesBrief({ cl: KARI, items: [ask('Kari Fiktivsen/Ola sender bilder'), ask('Kari Fiktivsen-salongen og (Kari Fiktivsen)'), ask('Kari/Ola og kari.fiktivsen@salong.example')] });
-  assert.deepEqual(brief.directives.map((row) => row.ask), ['kunden/Ola sender bilder', 'kunden-salongen og (kunden)', 'Kari/Ola og kari.fiktivsen@salong.example']);
+  assert.deepEqual(brief.directives.map((row) => row.ask), ['kunden/Ola sender bilder', 'kunden-salongen og (kunden)', 'kunden/Ola og kari.fiktivsen@salong.example']);
 
   brief = namesBrief({
     cl: KARI,

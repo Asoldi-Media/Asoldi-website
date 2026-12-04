@@ -258,6 +258,18 @@ const ROWS = [
   { id: 'first name from the internal profile store', internal: ['Ola Eiersen'], field: 'ask', input: 'Eiersen sa ja', expect: 'kunden sa ja' },
   { id: 'first name shared by the client and staff', staff: ['Kari Selgersen'], field: 'ask', input: 'Kari ringer', expect: 'personen ringer' },
 
+  // Round 11 (reviewer's rows).
+  { id: 'Illustrator file is no domain', field: 'fileName', input: 'kari-fiktivsen-logo.ai', expect: 'kunden-logo.ai' },
+  { id: 'comma before a lower-case word', names: ['Stein Sand'], field: 'ask', input: 'Vi leverer sand, stein og grus', expect: 'Vi leverer sand, stein og grus' },
+  { id: 'comma before a domain', field: 'fact:positioning.story', input: 'Siden til Kari, fiktivsen.no, er fra 2012', expect: 'Siden til kunden, fiktivsen.no, er fra 2012' },
+  { id: 'æøå domain from a meeting', field: 'fact:website.domain.name', input: 'frisør-kari.no', expect: 'frisør-kari.no' },
+  { id: 'æøå domain from the portal', field: 'portalDomain', input: 'frisør-kari.no', expect: 'frisør-kari.no' },
+  { id: 'ø domain from a meeting', field: 'fact:website.domain.name', input: 'bjørnstad.no', expect: 'bjørnstad.no' },
+  { id: 'surname compound with a lower-case word', field: 'fact:positioning.story', input: 'Fiktivsen-familien har drevet salongen siden 1985', expect: 'kunden-familien har drevet salongen siden 1985' },
+  { id: 'first name before a slash', field: 'todo', input: 'Send korrektur til Kari/Ola', expect: 'Send korrektur til kunden/Ola' },
+  { id: 'capital TLD after a hyphenated name', field: 'ask', input: 'Se Kari-Fiktivsen.NO', expect: 'Se kunden.NO' },
+  { id: 'country code in brackets', field: 'ask', input: 'Ring (+47) 400 00 123', match: /^Ring \(?\[nummer\]\)?$/ },
+
   // Kundedata and admin values stay (rounds 1-8).
   { id: 'Kundedata e-mail', field: 'kundedata:companyEmail:contact.email', input: 'post@kari-fiktivsen.example', expect: 'post@kari-fiktivsen.example' },
   { id: 'Kundedata phone equal to the call number', field: 'kundedata:companyPhone:contact.phone', input: '400 00 123', expect: '400 00 123' , keep: 'must stay: Kundedata' },
@@ -366,6 +378,10 @@ function runRow(row) {
     case 'stat':
       items.push(fact('claims.stats', String(row.input), { number: row.input, unit: '', label: 'tall', quote: `tallet er ${row.input}` }));
       read = (brief) => brief.facts.claims.stats.length;
+      break;
+    case 'portalDomain':
+      sources.bank = { websiteCreatorQuestions: { websiteDomain: row.input } };
+      read = (brief) => brief.profile.website.domain?.name;
       break;
     case 'kundedata':
       sources.bank = { generalInfo: { [path]: row.input } };
