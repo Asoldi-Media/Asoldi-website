@@ -531,7 +531,6 @@ test('a mail whose open markup would swallow the footer the relay adds is refuse
     'an Outlook hide window left open': '<html><body><p>Kaffe til halv pris</p><!--[if !mso]><!--></body></html>',
     'an unclosed template': '<html><body><p>Kaffe til halv pris</p><template></body></html>',
     'an unclosed 1px font block': '<html><body><p>Kaffe til halv pris</p><div style="font-size:1px"></body></html>',
-    'every div tiny by a type rule': '<html><head><style>div{font-size:2px}</style></head><body><p>Kaffe til halv pris</p></body></html>',
   };
   for (const [name, html] of Object.entries(cases)) {
     const brevo = brevoStub();
@@ -541,11 +540,17 @@ test('a mail whose open markup would swallow the footer the relay adds is refuse
     assert.equal(result.body.code, 'unsubscribe_hidden', name);
     assert.equal(brevo.calls.length, 0, name);
   }
-  // The same mail with the markup closed gets the footer.
-  const brevo = brevoStub();
-  const result = await relay.relaySend(SITES.shop, body({ html: '<html><body><p>Kaffe til halv pris</p><div style="display:none">x</div></body></html>', text: 'Hei {{unsubscribeUrl}}' }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo, log, quota: quotaFor(null, settings) } });
-  assert.equal(result.status, 200, JSON.stringify(result.body));
-  assert.equal(brevo.calls[0].htmlContent.includes(FOOTER_START), true);
+  // The same mail with the markup closed gets the footer, and so does one whose rules shrink every div
+  // (the footer's own font size is inline and !important).
+  for (const html of [
+    '<html><body><p>Kaffe til halv pris</p><div style="display:none">x</div></body></html>',
+    '<html><head><style>div{font-size:2px}</style></head><body><p>Kaffe til halv pris</p></body></html>',
+  ]) {
+    const brevo = brevoStub();
+    const result = await relay.relaySend(SITES.shop, body({ html, text: 'Hei {{unsubscribeUrl}}' }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo, log, quota: quotaFor(null, settings) } });
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    assert.equal(brevo.calls[0].htmlContent.includes(FOOTER_START), true);
+  }
 });
 
 test('markup the claims check does not model is refused for marketing kinds with reason markup_unsupported and a code', async () => {

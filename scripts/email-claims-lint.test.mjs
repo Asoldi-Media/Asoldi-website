@@ -373,8 +373,11 @@ test('an inline element inside a word is dropped, and so is alt text when images
   assert.equal(lintEmailClaims({ html: '<p>mela<span style="letter-spacing:-1em">zz</span>tonin</p>' }, site).ok, false);
   assert.equal(lintEmailClaims({ html: '<style>.x{color:#123}</style><p>mela<span class="x">zz</span>tonin</p>' }, site).ok, false);
   assert.equal(lintEmailClaims({ html: '<p>mela<img alt="tonin"></p>' }, site).ok, false);
-  // A bare <span> nothing styles looks like the text around it: the reader sees "melazztonin".
-  assert.equal(lintEmailClaims({ html: '<p>mela<span>zz</span>tonin</p>' }, site).ok, true);
+  // A bare <span> nothing styles looks like the text around it, but a run of at most three letters
+  // inside a word is dropped whatever it looks like: "mela<span>zz</span>tonin" is refused.
+  assert.equal(lintEmailClaims({ html: '<p>mela<span>zz</span>tonin</p>' }, site).ok, false);
+  // A longer bare run is read as written.
+  assert.equal(lintEmailClaims({ html: '<p>mela<span>zzzz</span>tonin</p>' }, site).ok, true);
   // ... unless a style rule names its type.
   assert.equal(lintEmailClaims({ html: '<style>span{font-size:9px}</style><p>mela<span>zz</span>tonin</p>' }, site).ok, false);
 });
@@ -1465,8 +1468,10 @@ test('round 10: <body text|link|vlink|alink> and <font color> colour the text as
     '<html><body text="#ffffff" bgcolor="#111111"><p>Nye varer i <a href="https://shop.example.com/">nettbutikken</a> denne uka.</p></body></html>',
     '<p><font color="#ffffff" face="Arial">Les mer</font> om <font color="#333333">høstens nyheter</font>.</p>',
   ]) assert.equal(r8(html).ok, true, html);
-  // No <a> is plain once the body colours links: L0 without the attribute stays a bare filler.
-  assert.equal(r8(doc('', A)).ok, true, 'L0 control');
+  // Without the attribute the link is a bare filler, but one letter inside a word is dropped whatever
+  // it looks like; a longer bare link is read as written.
+  assert.equal(r8(doc('', A)).ok, false, 'L0 control');
+  assert.equal(r8(doc('', '<a href="https://shop.example.com/">xxxx</a>')).ok, true, 'L0 control, four letters');
 });
 
 test('round 10: an Outlook version test never splices its text; <xml/> opens nothing and every island must close', () => {

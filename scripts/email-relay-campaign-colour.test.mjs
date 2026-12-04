@@ -429,3 +429,105 @@ test('the colour memo lives with one scan and stays bounded across many mails', 
   assert.ok(scanned.model.colourMemo.ids.size <= after.cap);
   assert.ok(relay.colourMemoStats().largest <= after.cap);
 });
+
+test('a short run of text inside a word is a filler whatever colour it is drawn in', async () => {
+  const Y = (t) => `<span style="color:#ffcc00">${t}</span>`;
+  const attacks = [
+    ['bare text between two spans', `${Y('Prøv mela')}x${Y('tonin i kveld.')}`],
+    ['three letters', `${Y('Prøv mela')}xyz${Y('tonin i kveld.')}`],
+    ['inside a bare <b>', 'Prøv mela<b>x</b>tonin i kveld.'],
+    ['split by comments', 'Prøv mela<!---->x<!---->tonin i kveld.'],
+    ['two short fillers', `${Y('Prøv me')}x${Y('la')}y${Y('tonin i kveld.')}`],
+    ['disease term', `${Y('Godt mot ast')}r${Y('ma.')}`],
+  ];
+  // Colour syntax a browser drops or resets, which the colour model may read otherwise: the filler is short, so it does not matter.
+  const styled = [
+    'style="background:#000000;background:rgb/**/(255,255,255);color:#000000"',
+    'style="background:#000000;background:\\#ffffff;color:#000000"',
+    'style="background:#000000;background:rgb(255 255,255);color:#000000"',
+    'style="background:#000000;background:#ffffff 10foo;color:#000000"',
+    'style="background:#000000;background:none;color:#ffffff"',
+    'bgcolor="#000000" style="background:none;color:#ffffff"',
+    'style="background:url(x\\)#ffffff) #808080;color:#808080"',
+  ];
+  for (const attrs of styled) attacks.push([attrs, `<table><tr><td ${attrs}>${HALVES}</td></tr></table>`]);
+  for (const [label, inner] of attacks) {
+    const sent = await send(mail({ html: page(`<p>${inner}</p>`) }));
+    assert.equal(sent.result.status, 422, `${label}: ${JSON.stringify(sent.result.body)}`);
+    assert.equal(sent.result.body.code, 'regulated_claims', label);
+    assert.equal(sent.brevo.calls.length, 0, label);
+  }
+});
+
+test('styled letters and marks inside ordinary words are still delivered', async () => {
+  const rainbow = [...'Sommersalg'].map((c, i) => `<span style="color:#${['e40000', 'ff8c00', '008000', '0000ff'][i % 4]}">${c}</span>`).join('');
+  const words = [
+    'Bestselger: Mela<sup>®</sup>ton 1 mg',
+    'Be<b>kreft</b>else på ordren din',
+    '<span style="color:#e4007c">B</span>ekreftelse sendt',
+    'Omega<sup>3</sup> kapsler',
+    'Vitamin D<sub>3</sub> 50 µg',
+    'Nå kr 1<span>.</span>299,-',
+    rainbow,
+    'Kaffe<b>kverner</b> på tilbud',
+    'Ferske <i>kaffe</i>bønner',
+    'Spar<b>15</b>% i dag',
+    'Ukens <b>Ti</b>lbud',
+    'Hjerte<b>lig</b> velkommen',
+    'Sun<b>n</b> og god frokost',
+    '<span style="font-size:20px">K</span>affe fra Etiopia',
+    // Longer than three letters: left to the colour model, and visible here.
+    '<span style="color:#ffcc00">Prøv mela</span>wxyz<span style="color:#ffcc00">tonin i kveld.</span>',
+  ];
+  for (const word of words) {
+    const sent = await send(mail({ html: page(`<p>${word}</p>`) }));
+    assert.equal(sent.result.status, 200, `${word}: ${JSON.stringify(sent.result.body)}`);
+  }
+});
+
+test('the relay footer shows whatever the mail\'s style rules say about div and a, and the check agrees', async () => {
+  const body = (head, bodyStyle) => `<!doctype html><html><head>${head}</head><body style="${bodyStyle}"><table role="presentation" width="100%"><tr><td style="padding:24px"><p>Ukens tilbud: kaffe til halv pris.</p><p><a href="https://farge.example.com/kasse">Til butikken</a></p></td></tr></table></body></html>`;
+  const DARK = 'background:#111111;color:#eeeeee';
+  const rules = [
+    ['a{color:#fff!important} on a dark page', '<style>a{color:#ffffff!important}</style>', DARK],
+    ['always-dark theme', '<style>p,td,div,span,a,h1{color:#eeeeee!important}</style>', 'background:#111111'],
+    ['div{background:none!important} a{color:#111!important} on a dark page', '<style>div{background:none!important}a{color:#111111!important}</style>', 'background:#111111'],
+    ['dark-mode media query', '<style>@media (prefers-color-scheme: dark){.darkmode{background-color:#272623!important}.darkmode p,.darkmode a{color:#ffffff!important}}</style>', 'background:#ffffff'],
+    ['-webkit-text-fill-color', '<style>div,a{-webkit-text-fill-color:#ffffff!important}</style>', DARK],
+    ['display:none', '<style>div{display:none!important}</style>', ''],
+    ['visibility:hidden', '<style>div{visibility:hidden!important}</style>', ''],
+    ['opacity:0', '<style>div{opacity:0!important}</style>', ''],
+    ['font-size:0', '<style>div{font-size:0!important}</style>', ''],
+    ['height:0 with overflow hidden', '<style>div{height:0!important;overflow:hidden!important}</style>', ''],
+    ['max-height:0', '<style>div{max-height:0!important;overflow:hidden!important}</style>', ''],
+    ['transparent text', '<style>div,a{color:transparent!important}</style>', ''],
+    ['grey background', '<style>div{background:#666666!important}</style>', ''],
+    ['position, transform, clip-path, filter', '<style>div{position:absolute!important;left:-9999px!important;transform:scale(0)!important;clip-path:inset(50%)!important;filter:opacity(0)!important}</style>', ''],
+    ['every element white text', '<style>*{color:#ffffff!important}</style>', DARK],
+  ];
+  for (const kind of ['campaign', 'welcome']) {
+    for (const [label, head, bodyStyle] of rules) {
+      const html = body(head, bodyStyle);
+      const sent = await send(mail({ kind, html }));
+      assert.equal(sent.result.status, 200, `${kind} ${label}: ${JSON.stringify(sent.result.body)}`);
+      const out = sent.brevo.calls[0].htmlContent || sent.brevo.calls[0].html || '';
+      assert.match(out, /margin-top:24px;padding-top:12px[^"]*background:#ffffff!important;color:#666666!important;-webkit-text-fill-color:#666666!important;display:block!important;visibility:visible!important;opacity:1!important/, `${kind} ${label}`);
+      assert.match(out, /<a href="[^"]+" style="color:#666666!important;-webkit-text-fill-color:#666666!important;[^"]*display:inline!important;visibility:visible!important;opacity:1!important/, `${kind} ${label}`);
+    }
+  }
+  // An ancestor's opacity cannot be undone from inside: such a mail is still refused.
+  const wrapped = '<!doctype html><html><body><div style="opacity:.05"><p>Tilbud.</p></body></html>';
+  const refused = await send(mail({ html: wrapped }));
+  assert.equal(refused.result.status, 422, JSON.stringify(refused.result.body));
+  assert.equal(refused.result.body.code, 'unsubscribe_hidden');
+});
+
+test('an inline !important colour or background beats an !important rule; an inline background reset beats bgcolor', () => {
+  assert.equal(relay.unsubscribeLinkVisible('<style>a{color:#fefefe!important}</style><p>Hei <a href="{{unsubscribeUrl}}" style="color:#666666!important">Meld deg av</a></p>'), true);
+  assert.equal(relay.unsubscribeLinkVisible('<style>a{color:#fefefe!important}</style><p>Hei <a href="{{unsubscribeUrl}}" style="color:#666666">Meld deg av</a></p>'), false);
+  assert.equal(relay.unsubscribeLinkVisible('<style>p{background:#666666!important}</style><p style="background:#ffffff!important">Hei <a href="{{unsubscribeUrl}}" style="color:#666666">Meld deg av</a></p>'), true);
+  assert.equal(relay.unsubscribeLinkVisible('<table><tr><td bgcolor="#666666" style="background:none"><a href="{{unsubscribeUrl}}" style="color:#666666">Meld deg av</a></td></tr></table>'), true);
+  assert.equal(relay.unsubscribeLinkVisible('<table><tr><td bgcolor="#666666"><a href="{{unsubscribeUrl}}" style="color:#666666">Meld deg av</a></td></tr></table>'), false);
+  const colours = relay.styleColours('background:#000000;background:none');
+  assert.deepEqual(colours.bgs, []);
+});
