@@ -282,6 +282,63 @@ test('staff notes stay muted and the staff box is collapsed, not a numbered stag
   assert.match(html, /text-\[#6B7280\]/);
 });
 
+test('conflict lines render before the staff-note branch: spoken quote, or muted with both candidates', () => {
+  const html = renderToStaticMarkup(createElement(MeetingScriptAside, {
+    title: 'Workshop-guide',
+    sections: [{
+      title: 'Bedrift',
+      lines: [{
+        status: 'conflict',
+        spoken: true,
+        text: 'Brukes nå: +4700000006 (kundeportalen)',
+        quote: 'Kundeportalen sa +4700000006, workshopen sa +4700000007. Hva er riktig?',
+        candidates: [{ value: '+4700000006', source: 'kundeportalen' }, { value: '+4700000007', source: 'workshopen' }],
+      }],
+    }],
+    staffBox: {
+      title: 'Internt',
+      lines: [{
+        dataSet: 'internal',
+        status: 'conflict',
+        spoken: false,
+        text: 'Brukes nå: Kari Fiktiv (admin)',
+        candidates: [{ value: 'Kari Fiktiv', source: 'admin' }, { value: 'Per Fiktiv', source: 'salgskortet' }],
+      }],
+    },
+  }));
+  assert.match(html, /«Kundeportalen sa \+4700000006, workshopen sa \+4700000007\. Hva er riktig\?»/);
+  assert.match(html, /\+4700000007 \(workshopen\)/);
+  assert.match(html, /Kari Fiktiv \(admin\)/);
+  assert.match(html, /Per Fiktiv \(salgskortet\)/);
+  const muted = html.slice(html.indexOf('data-status="conflict" data-spoken="false"'));
+  assert.ok(muted.length < html.length);
+  assert.doesNotMatch(muted, /«/);
+});
+
+test('staff notes carry one label and filled lines collapse their follow-ups', () => {
+  const html = renderToStaticMarkup(createElement(MeetingScriptAside, {
+    title: 'x',
+    sections: [{
+      title: 'Bedrift',
+      lines: [
+        { dataSet: 'internal', status: 'filled', spoken: false, staffLine: 'Intern: Kari Fiktiv (admin)', text: 'Intern: Kari Fiktiv (admin)' },
+        {
+          status: 'filled',
+          spoken: true,
+          text: 'Ring oss (admin)',
+          quote: 'Hovedknappen er Ring oss.',
+          value: 'Ring oss',
+          items: [{ text: 'Skal knappen være lenger opp?', quote: 'Skal knappen være lenger opp?' }],
+        },
+      ],
+    }],
+  }));
+  assert.doesNotMatch(html, /Internt\s*(<\/span>)?\s*<span>\s*Intern:/);
+  assert.match(html, /Intern: Kari Fiktiv \(admin\)/);
+  assert.match(html, /<details[^>]*>[\s\S]*Skal knappen være lenger opp\?[\s\S]*<\/details>/);
+  assert.doesNotMatch(html, /<details[^>]*open/);
+});
+
 test('MeetingNotesModal keeps the sales script text and the project start box', () => {
   const html = renderToStaticMarkup(createElement(MeetingNotesModal, {
     businessName: 'Eksempel Verksted',

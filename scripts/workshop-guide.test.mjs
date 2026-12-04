@@ -11,7 +11,7 @@ process.env.APP_DATA_DIR = dataDir;
 process.env.HUB_SAFE_MODE = '1';
 
 const { buildWorkshopGuide } = await import('../lib/workshop-guide/build-guide.js');
-const { loadInternalProfile } = await import('../lib/workshop-guide/internal-source.js');
+const { loadInternalProfile, resetInternalFailureLog } = await import('../lib/workshop-guide/internal-source.js');
 const { handleWorkshopGuideRequest } = await import('../lib/workshop-guide/http.js');
 const sales = await import('../data/sales.js');
 const express = (await import('express')).default;
@@ -335,7 +335,7 @@ test('workshop-guide route: non-admin 403, unknown client 404, admin 200 with an
     assert.equal(lineAt(body, 'business.email').status, 'filled');
     assert.equal(lineAt(body, 'business.email').value, 'kafe@example.no');
     assert.equal(lineAt(body, 'business.email').source, 'Kundedata');
-    assert.equal(lineAt(body, 'business.onlineOnly').value, 'bare på nett');
+    assert.equal(lineAt(body, 'business.onlineOnly').value, 'dere er bare på nett');
     assert.equal(lineAt(body, 'business.onlineOnly').source, 'nettsiden deres');
     const empty = await fetch(`${base}/api/admin/sales/${bare.id}/workshop-guide`, {
       headers: { authorization: 'Bearer admin' },
@@ -375,9 +375,9 @@ test('empty scalars stay open, an empty filled list reads ingen, and a missing s
   });
   const onlineLine = lineAt(online, 'business.onlineOnly');
   assert.equal(onlineLine.status, 'filled');
-  assert.equal(onlineLine.value, 'bare på nett');
+  assert.equal(onlineLine.value, 'dere er bare på nett');
   assert.equal(onlineLine.source, undefined);
-  assert.match(onlineLine.quote, /bare på nett/);
+  assert.equal(onlineLine.quote, 'Vi har notert at dere er bare på nett. Stemmer det?');
   assert.doesNotMatch(onlineLine.quote, /fra\s+\.|står i\s+\.|\{source\}|  /);
 
   const edits = buildWorkshopGuide({
@@ -582,9 +582,25 @@ test('missing internal profile is silent; a throwing module logs once and the gu
   const original = console.error;
   console.error = (...args) => { logs.push(args.map(String).join(' ')); };
   try {
-    const missing = await loadInternalProfile({ id: 'missing-client' });
+    resetInternalFailureLog();
+    const moduleUrl = new URL('../lib/internal-profile/index.js', import.meta.url).href;
+    const absent = Object.assign(new Error('Cannot find module'), { code: 'ERR_MODULE_NOT_FOUND', url: moduleUrl });
+    const missing = await loadInternalProfile({ id: 'missing-client' }, async () => { throw absent; });
     assert.equal(missing, null);
     assert.equal(logs.length, 0);
+    // Older Node only names the path in the message.
+    const byMessage = Object.assign(new Error(`Cannot find module '${fileURLToPath(moduleUrl)}' imported from x`), { code: 'ERR_MODULE_NOT_FOUND' });
+    assert.equal(await loadInternalProfile({ id: 'm' }, async () => { throw byMessage; }), null);
+    assert.equal(logs.length, 0);
+    // A missing import inside the module is a failure: one line, no values, null.
+    const inner = Object.assign(new Error('Cannot find module secret +4700001111'), {
+      code: 'ERR_MODULE_NOT_FOUND',
+      url: new URL('../lib/internal-profile/other.js', import.meta.url).href,
+    });
+    assert.equal(await loadInternalProfile({ id: 'i' }, async () => { throw inner; }), null);
+    assert.deepEqual(logs, ['[workshop-guide] internal profile load failed: ERR_MODULE_NOT_FOUND']);
+    logs.length = 0;
+    resetInternalFailureLog();
     const boom = Object.assign(new Error('secret +4700001111'), { code: 'E_PROFILE' });
     const first = await loadInternalProfile({ id: 'a' }, async () => { throw boom; });
     const second = await loadInternalProfile({ id: 'b' }, async () => { throw boom; });
@@ -600,4 +616,138 @@ test('missing internal profile is silent; a throwing module logs once and the gu
   } finally {
     console.error = original;
   }
+});
+
+test('business.address speaks only address and town, never visibility or service area', () => {
+  const guide = buildWorkshopGuide({
+    questionBank,
+    profile: {
+      business: {
+        address: {
+          address: { ref: 'facts.contact.address' },
+          town: { ref: 'facts.contact.town' },
+          addressVisibility: { ref: 'facts.contact.addressVisibility' },
+          serviceArea: { ref: 'facts.contact.serviceArea' },
+        },
+      },
+      fieldStatus: { 'business.address': 'filled' },
+    },
+    facts: { contact: { address: 'Gate 1', town: 'Oslo', addressVisibility: 'town-only', serviceArea: 'Oslo og Bærum' } },
+    factSources: { 'contact.address': { kind: 'client' } },
+  });
+  const line = lineAt(guide, 'business.address');
+  assert.equal(line.value, 'Gate 1, Oslo');
+  for (const quote of spokenQuotes(guide)) {
+    assert.doesNotMatch(quote, /town-only|Bærum/);
+  }
+  assert.doesNotMatch(line.quote, /town-only|Bærum/);
+  assert.equal(line.quote, 'Adressen er Gate 1, Oslo ifølge Kundedata. Stemmer det?');
+});
+
+test('every bank entry renders a full sentence without a source', () => {
+  const samples = {
+    'business.email': 'post@x.example',
+    'business.phone': '+4700000000',
+    'website.pages.important': '/, /tjenester',
+    'website.domain.setup': 'ikke startet',
+    'website.domain.name': 'x.example',
+    'website.goal.url': 'https://x.example/book',
+  };
+  const verb = /\b(er|har|ble|skal|står|vil|kan|ønsker|passer|stemmer|mangler|gjelder|heter|bruker)\b/i;
+  let checked = 0;
+  for (const entry of questionBank.entries) {
+    if (entry.dataSet === 'internal' || !entry.confirm) continue;
+    const sample = samples[entry.fieldPath] || 'eksempelverdi';
+    const [scope, ...rest] = entry.fieldPath.split('.');
+    const profile = { fieldStatus: { [entry.fieldPath]: 'filled' } };
+    let cursor = (profile[scope] = {});
+    rest.forEach((key, index) => {
+      if (index === rest.length - 1) cursor[key] = sample;
+      else cursor = (cursor[key] = {});
+    });
+    const guide = buildWorkshopGuide({ questionBank, profile });
+    const line = lineAt(guide, entry.fieldPath);
+    assert.equal(line.status, 'filled', entry.fieldPath);
+    const quote = line.quote;
+    const label = `${entry.fieldPath}: ${quote}`;
+    assert.match(quote, /[.?]$/, label);
+    assert.doesNotMatch(quote, /Vi har at|  |\{|\}/, label);
+    assert.doesNotMatch(quote, /^Er [^?]*\.$/, label);
+    assert.match(quote, /^[A-ZÆØÅ«]/, label);
+    assert.match(quote, verb, label);
+    for (const sentence of quote.split(/(?<=[.?])\s+/)) {
+      assert.match(sentence, /[.?]$/, label);
+      if (/^(Er|Stemmer|Passer|Mangler|Vil|Skal)\b/.test(sentence)) assert.match(sentence, /\?$/, label);
+    }
+    assert.doesNotMatch(quote, /\b(fra|i|ifølge)\s*[.,?]/i, label);
+    checked += 1;
+  }
+  assert.ok(checked >= 20);
+});
+
+test('website.edits speak target and ask, sections speak a Norwegian kind', () => {
+  const guide = buildWorkshopGuide({
+    questionBank,
+    profile: {
+      website: {
+        edits: [{ kind: 'text', target: '/ hero', ask: 'Ny overskrift' }, { kind: 'image', target: '/om', ask: 'Nytt bilde' }],
+        sections: [
+          { route: '/', sectionKind: 'reviews', action: 'keep', note: '' },
+          { route: '/', sectionKind: 'zzz-custom', action: 'drop', note: '' },
+        ],
+      },
+      fieldStatus: { 'website.edits': 'filled', 'website.sections': 'filled' },
+      setBy: { 'website.edits': 'admin:fiktiv', 'website.sections': 'admin:fiktiv' },
+    },
+  });
+  const edits = lineAt(guide, 'website.edits');
+  assert.equal(edits.value, '/ hero: Ny overskrift, /om: Nytt bilde');
+  assert.doesNotMatch(edits.quote, /\btext\b|\bimage\b/);
+  const sections = lineAt(guide, 'website.sections');
+  assert.match(sections.quote, /anmeldelser beholdes/);
+  assert.doesNotMatch(sections.quote, /reviews|zzz-custom/);
+  assert.match(sections.text, /zzz-custom/);
+  assert.doesNotMatch(sections.text, /reviews/);
+});
+
+test('a card candidate with a purpose is the card, and unspoken conflicts carry no item quotes', () => {
+  const guide = buildWorkshopGuide({
+    questionBank,
+    profile: {
+      fieldStatus: { 'business.phone': 'conflict' },
+      openQuestions: [{
+        path: 'business.phone',
+        candidates: [{ value: '+4700000006', kind: 'client' }, { value: '+4711111111', kind: 'card', purpose: 'sales' }],
+      }],
+    },
+  });
+  const phone = lineAt(guide, 'business.phone');
+  assert.equal(phone.candidates[1].source, 'salgskortet');
+  assert.ok(!phone.items[1].quote);
+  assert.doesNotMatch(JSON.stringify(spokenQuotes(guide)), /salgsmøtet|salgskortet/);
+
+  const internal = buildWorkshopGuide({
+    questionBank,
+    internalProfile: {
+      internal: { ownerName: 'Kari Fiktiv' },
+      conflicts: [{ path: 'internal.ownerName', winner: 'stored', card: 'Per Fiktiv', stored: 'Kari Fiktiv' }],
+    },
+  });
+  const owner = lineAt(internal, 'internal.ownerName');
+  assert.equal(owner.status, 'conflict');
+  assert.equal(owner.spoken, false);
+  assert.equal(owner.quote, undefined);
+  assert.ok(owner.items.every((item) => item.quote === undefined));
+  assert.equal(owner.candidates.length, 2);
+});
+
+test('filled lines keep the bank follow-ups as items', () => {
+  const guide = buildWorkshopGuide({
+    questionBank,
+    profile: { website: { goal: { text: 'Ring oss' } }, fieldStatus: { 'website.goal.text': 'filled' }, setBy: { 'website.goal.text': 'admin:fiktiv' } },
+  });
+  const line = lineAt(guide, 'website.goal.text');
+  const entry = questionBank.entries.find((row) => row.fieldPath === 'website.goal.text');
+  assert.equal(line.status, 'filled');
+  assert.deepEqual(line.items.map((item) => item.text), entry.followUps);
 });

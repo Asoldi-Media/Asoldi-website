@@ -37,6 +37,20 @@ function bekreftSummary(line: ScriptLine) {
   return 'Bekreft';
 }
 
+function ItemList({ items, keyPrefix }: { items: ScriptItem[]; keyPrefix: string }) {
+  return (
+    <ul className="mt-1 list-disc space-y-1 pl-4">
+      {items.map((item, itemIndex) => (
+        <li key={`${keyPrefix}-${itemIndex}`}>
+          {item.lead ? <span className="font-medium text-[#111827]">{item.lead}: </span> : null}
+          {item.text && item.text !== item.quote ? <span>{item.text}</span> : null}
+          {item.quote ? <span className="text-[#111827]">«{item.quote}»</span> : null}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function OpenLine({
   line,
   stageTitle,
@@ -62,17 +76,7 @@ function OpenLine({
         </button>
       ) : null}
       {line.quote ? <span className="text-[#111827]">«{line.quote}»</span> : null}
-      {line.items?.length ? (
-        <ul className="mt-1 list-disc space-y-1 pl-4">
-          {line.items.map((item, itemIndex) => (
-            <li key={`${stageTitle}-${lineIndex}-${itemIndex}`}>
-              {item.lead ? <span className="font-medium text-[#111827]">{item.lead}: </span> : null}
-              {item.text && item.text !== item.quote ? <span>{item.text}</span> : null}
-              {item.quote ? <span className="text-[#111827]">«{item.quote}»</span> : null}
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      {line.items?.length ? <ItemList items={line.items} keyPrefix={`${stageTitle}-${lineIndex}`} /> : null}
     </li>
   );
 }
@@ -87,12 +91,47 @@ function renderLine(
   lineIndex: number,
   onLineAction?: Props['onLineAction'],
 ) {
+  if (line.status === 'conflict') {
+    const candidates = Array.isArray(line.candidates) ? line.candidates : [];
+    const muted = line.spoken === false;
+    return (
+      <li
+        key={`${stageTitle}-${lineIndex}`}
+        data-status="conflict"
+        data-spoken={muted ? 'false' : undefined}
+        className={muted
+          ? 'rounded-md border border-[#E6E9EF] bg-[#F3F4F6] px-2 py-1 text-[#6B7280]'
+          : 'rounded-md border border-[#FF5B00]/40 bg-[#FFF4EC] px-2 py-1'}
+      >
+        <span className="inline-flex items-start gap-1">
+          <AlertCircle size={14} className={`mt-0.5 shrink-0 ${muted ? 'text-[#6B7280]' : 'text-[#FF5B00]'}`} />
+          {line.text ? <span>{line.text}</span> : null}
+        </span>
+        {!muted && line.quote ? <div className="mt-1 text-[#111827]">«{line.quote}»</div> : null}
+        {candidates.length ? (
+          <ul className="mt-1 space-y-1 pl-4">
+            {candidates.map((candidate, index) => (
+              <li
+                key={`${stageTitle}-${lineIndex}-${index}`}
+                className={index === 0 && !muted ? 'font-medium text-[#FF5B00]' : muted ? 'text-[#6B7280]' : 'text-[#374151]'}
+              >
+                {candidate.value}
+                {candidate.source ? ` (${candidate.source})` : ''}
+                {index === 0 ? ' — brukes nå' : ''}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </li>
+    );
+  }
   if (isStaffNote(line)) {
     const note = line.staffLine || line.text || '';
+    const labelled = /^intern/i.test(note);
     return (
       <li key={`${stageTitle}-${lineIndex}`} data-spoken="false" className="text-[#6B7280]">
-        <span className="font-medium">Internt</span>
-        {note ? <span> {note}</span> : null}
+        {labelled ? null : <span className="font-medium">Internt</span>}
+        {note ? <span>{labelled ? '' : ' '}{note}</span> : null}
       </li>
     );
   }
@@ -104,38 +143,14 @@ function renderLine(
             <ChevronRight size={14} className="mr-1 inline text-[#FF5B00]" />
             {bekreftSummary(line)}
           </summary>
-          {line.text || line.quote ? (
+          {line.text || line.quote || line.items?.length ? (
             <div className="mt-1 pl-4 text-[#374151]">
               {line.text ? <span>{line.text}</span> : null}
               {line.quote ? <span className="text-[#111827]"> «{line.quote}»</span> : null}
+              {line.items?.length ? <ItemList items={line.items} keyPrefix={`${stageTitle}-${lineIndex}-f`} /> : null}
             </div>
           ) : null}
         </details>
-      </li>
-    );
-  }
-  if (line.status === 'conflict') {
-    const candidates = Array.isArray(line.candidates) ? line.candidates : [];
-    return (
-      <li key={`${stageTitle}-${lineIndex}`} data-status="conflict" className="rounded-md border border-[#FF5B00]/40 bg-[#FFF4EC] px-2 py-1">
-        <span className="inline-flex items-start gap-1">
-          <AlertCircle size={14} className="mt-0.5 shrink-0 text-[#FF5B00]" />
-          {line.text ? <span>{line.text}</span> : null}
-        </span>
-        {candidates.length ? (
-          <ul className="mt-1 space-y-1 pl-4">
-            {candidates.map((candidate, index) => (
-              <li
-                key={`${stageTitle}-${lineIndex}-${index}`}
-                className={index === 0 ? 'font-medium text-[#FF5B00]' : 'text-[#374151]'}
-              >
-                {candidate.value}
-                {candidate.source ? ` (${candidate.source})` : ''}
-                {index === 0 ? ' — brukes nå' : ''}
-              </li>
-            ))}
-          </ul>
-        ) : null}
       </li>
     );
   }
