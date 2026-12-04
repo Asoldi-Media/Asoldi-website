@@ -4,7 +4,7 @@ The human, non-autonomous way to gather the client profile (`docs/contracts/clie
 
 ## Inputs
 
-- The profile: `brief.profile` plus `fieldStatus`, `factSources`, `setBy`; and the hub-only `internal.*` block (staff view only).
+- The profile: `brief.profile` plus `fieldStatus`, `factSources`, `setBy`; and the hub-only internal profile record (`internal-profiles/<clientId>.json`, staff view only).
 - `evaluateWorkshopNeeds()` (`lib/workshop-needs.js`): what material the client has sent, to show next to the lines.
 - The assistant state (`lib/ai-assistant/service.js`, INTAKE_STEPS) and the Nettsidebygger v2 answers: used as sources for "we already have".
 - Kundedata (`lib/client-data-points.js`) for the `business.*` values.
@@ -12,17 +12,21 @@ The human, non-autonomous way to gather the client profile (`docs/contracts/clie
 
 ## Line selection
 
-For every field in the bank, in the spoken stage order (Mål og CTA, Sider og ruting, Seksjoner, Endringsliste, Domene og tilgang, Bedrift og kontakt, Utenfor scope). Entries with `spoken: false` (the internal data set, stage Internt) are not part of that order: they go in a separate collapsed staff-only box:
+For every field in the bank, in the spoken stage order (Mål og CTA, Sider og ruting, Seksjoner, Endringsliste, Domene og tilgang, Bedrift og kontakt, Utenfor scope). Entries of the internal data set (stage Internt) are not part of that order: they go in a separate collapsed staff-only box. An open internal field may carry a spoken question with no value (`internal.ownerName`, `internal.contactPersons`: `spoken: true`); `internal.callNumber` and `internal.salesRead` are `spoken: false` and never asked aloud. A filled internal field shows its `staffLine` only:
 
 | fieldStatus | Line |
 | --- | --- |
 | open | `quote` = the question, as spoken. `text` = a short stage direction. `status: open` |
-| filled | `text` = the confirm phrasing with `{value}` and `{source}` filled in. Enum values are shown through `valueLabels` (never a raw «lead-capture»), and sources through `sourceLabels`: assistenten, kundeportalen, booker-samtalen, salgsmøtet, workshopen. The confirm phrasing varies per field on purpose. `status: filled`. Shown collapsed as a "bekreft" line, never skipped |
-| conflict | `text` = both candidates with their sources: «Booker-samtalen sa X, salgsmøtet sa Y. Hva er riktig?». `status: conflict`, `items` = one item per candidate |
+| filled | `quote` = the confirm phrasing with `{value}` and `{source}` filled in (this is what is spoken). `text` = the staff-facing line (the value and where it came from). Enum values are shown through `valueLabels` (never a raw «lead-capture»), and sources through `sourceLabels` (mapping below). The confirm phrasing varies per field on purpose. `status: filled`. Shown collapsed as a "bekreft" line, never skipped |
+| conflict | `quote` = both candidates with their sources, as spoken: «Bookersamtalen sa X, salgsmøtet sa Y. Hva er riktig?». `text` = the staff-facing line naming the winner. `status: conflict`, `items` = one item per candidate |
 
-Convention of the sales script (`MeetingNotesModal.tsx` lines 82 and 91): `text` is the stage direction for the developer, `quote` is the line spoken to the client, and `items` are `{lead, text, quote}` (the follow-ups become items, `lead` = a short label). Internal entries have no confirm line, only a `staffLine`, and no `quote`: they are never read aloud. `internal.*` lines are built from `internalProfile` for staff views only and are never serialised into anything the client or Maker sees.
+Convention of the sales script (`MeetingNotesModal.tsx` lines 82 and 91): `text` is the stage direction for the developer (staff-facing), `quote` is the line spoken to the client, in every status, and `items` are `{lead, text, quote}` (the follow-ups become items, `lead` = a short label). Internal entries have no confirm line: a filled one shows its `staffLine` only, and an open one may carry a `quote` (the question) only for `internal.ownerName` and `internal.contactPersons`. `internal.callNumber` and `internal.salesRead` are never read aloud. `internal.*` lines are built from the internal profile record for staff views only and are never serialised into anything the client or Maker sees.
 
 Which value is the winner on a conflict line (owner decision J-125): for website fields (goal, sections, pages, routing, edits) the workshop wins (iteration above it); for business contact facts the portal/Kundedata wins, not the meeting. The line still shows both values with their sources, marks the winner as "brukes nå", and stays until staff settle it.
+
+### Source labels
+
+`sourceLabels` in the question bank map a factSource `kind` to the spoken label: transcript -> by meeting purpose (booker "bookersamtalen", sales "salgsmøtet", demo "demoen", workshop "workshopen", iteration "iterasjonen"); client -> "Kundedata"; admin -> "admin"; scrape -> "nettsiden deres"; offer -> "tilbudet"; plan -> "sideplanen". The kinds `card` and `template` have staff-only labels (`staffOnlySourceKinds`) and are never spoken.
 
 ## Shape and mount
 
@@ -36,11 +40,11 @@ One section per stage (`title` = stage, `goal` = "N felt åpne"). It mounts in `
 
 ## After the workshop
 
-`workshop-transcript-eval` gates the transcript, the extractor (workshop prompt) fills the profile, the brief rebuilds, and the lines tick: a ticked line shows the verified quote and `setBy`. The panel header shows "N felt åpne". A website field settled in the workshop wins the merge (iteration > workshop > demo > sales > booker). A business contact fact does not: there the portal/Kundedata value wins, so a workshop disagreement stays as a conflict line until staff settle it.
+`workshop-transcript-eval` gates the transcript, the extractor (workshop prompt) fills the profile, the brief rebuilds, and the lines tick: a ticked line shows the verified quote and `setBy`. The panel header shows "N felt åpne". A website field settled in the workshop wins the merge (iteration > workshop > demo > sales > booker; the portal value ranks 0.25, below booker). A business contact fact does not: there the portal/Kundedata value wins, so a workshop disagreement stays as a conflict line until staff settle it.
 
 ## Optional rephrase-only LLM pass
 
-Deterministic by default. An optional cheap pass may reword the `text` of lines only. It never adds, removes or reorders lines, never touches values, `fieldPath` or `status`, and never sees `internal.*`. Output is checked: same line count, same `fieldPath`s, any `{value}` unchanged, otherwise the deterministic text is used.
+Deterministic by default. An optional cheap pass may reword the `text` of lines only, and runs on unfilled templates only (never with client values filled in): the lines it sees still hold `{value}` and `{source}` placeholders. It never adds, removes or reorders lines, never touches values, `fieldPath` or `status`, and never sees `internal.*`. Output is checked: same line count, same `fieldPath`s, any `{value}` unchanged, otherwise the deterministic text is used.
 
 Prompt:
 

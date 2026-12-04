@@ -1,6 +1,6 @@
 {
   "schema": "asoldi.workshop-question-bank/1",
-  "note": "One entry per profile field. Norwegian, short and spoken. confirm is used when a value exists; {value} and {source} are filled by the guide using valueLabels and sourceLabels. Entries with spoken:false (dataSet internal) are never read aloud or shown to the client: they go in a separate collapsed staff-only box, outside the spoken stage order, with staffLine instead of a confirm line.",
+  "note": "One entry per profile field. Norwegian, short and spoken. confirm is used when a value exists; {value} and {source} are filled by the guide using valueLabels and sourceLabels. Internal entries (dataSet internal) are never shown to the client and have no confirm line: they sit in a separate collapsed staff-only box outside the spoken stage order. A filled internal field shows staffLine only. Open internal fields internal.ownerName and internal.contactPersons are spoken:true (the developer may ask the question aloud, with no value to read back); internal.callNumber and internal.salesRead are spoken:false and are never asked aloud.",
   "stages": [
     "Mål og CTA",
     "Sider og ruting",
@@ -109,7 +109,7 @@
       "dataSet": "website",
       "stage": "Sider og ruting",
       "question": "Hvilke sider er viktigst for dere?",
-      "confirm": "{source} sa at de viktigste sidene er {value}. Stemmer det?",
+      "confirm": "Ifølge {source} er de viktigste sidene {value}. Stemmer det?",
       "followUps": [
         "Hvilken side får flest besøk i dag?",
         "Er det noen sider som må være klare ved lansering?"
@@ -175,7 +175,7 @@
       "dataSet": "business",
       "stage": "Bedrift og kontakt",
       "question": "Hva heter bedriften offisielt?",
-      "confirm": "Firmanavnet ditt er {value} i {source}. Er det riktig?",
+      "confirm": "Firmanavnet deres er {value} i {source}. Er det riktig?",
       "followUps": [
         "Bruker dere et annet navn utad enn i registeret?"
       ],
@@ -239,6 +239,19 @@
       "followUps": [
         "Skal hele adressen vises, eller bare stedet?",
         "Hvilket område dekker dere?"
+      ],
+      "spoken": true
+    },
+    {
+      "id": "business-onlineOnly",
+      "fieldPath": "business.onlineOnly",
+      "dataSet": "business",
+      "stage": "Bedrift og kontakt",
+      "question": "Har dere et sted kundene kan besøke, eller er dere bare på nett?",
+      "confirm": "Fra {source} har vi at dere er {value}. Stemmer det?",
+      "followUps": [
+        "Skal adressen likevel vises på nettsiden?",
+        "Hvor sender dere varer eller tjenester fra?"
       ],
       "spoken": true
     },
@@ -339,7 +352,7 @@
       "followUps": [
         "Skal vi snakke med eieren eller noen andre om nettsiden?"
       ],
-      "spoken": false,
+      "spoken": true,
       "box": "staff-only-collapsed",
       "staffLine": "Intern: {value} ({source})"
     },
@@ -353,7 +366,7 @@
         "Hvem godkjenner til slutt?",
         "Hva er rollen deres?"
       ],
-      "spoken": false,
+      "spoken": true,
       "box": "staff-only-collapsed",
       "staffLine": "Intern: {value} ({source})"
     },
@@ -362,7 +375,7 @@
       "fieldPath": "internal.salesRead",
       "dataSet": "internal",
       "stage": "Internt",
-      "question": "hva vet vi om kunden fra salget som hjelper i workshopen?",
+      "question": "Hva vet vi om kunden fra salget som hjelper i workshopen?",
       "followUps": [
         "Er det noe de er sensitive for?",
         "Hva motiverte dem til å si ja?"
@@ -385,13 +398,16 @@
   "sourceLabels": {
     "assistant": "assistenten",
     "portal": "kundeportalen",
-    "booker": "booker-samtalen",
+    "booker": "bookersamtalen",
     "sales": "salgsmøtet",
-    "workshop": "workshopen",
     "demo": "demoen",
-    "iteration": "iterasjonsmøtet",
-    "card": "salgskortet",
-    "template": "malanalysen"
+    "workshop": "workshopen",
+    "iteration": "iterasjonen",
+    "client": "Kundedata",
+    "admin": "admin",
+    "scrape": "nettsiden deres",
+    "offer": "tilbudet",
+    "plan": "sideplanen"
   },
   "valueLabels": {
     "website.goal.category": {
@@ -420,6 +436,31 @@
       "keep": "beholdes",
       "drop": "fjernes",
       "custom": "egen seksjon"
+    },
+    "business.onlineOnly": {
+      "true": "bare på nett",
+      "false": "med et sted kundene kan besøke"
     }
+  },
+  "sourceKindMap": {
+    "transcript": {
+      "byPurpose": {
+        "booker": "bookersamtalen",
+        "sales": "salgsmøtet",
+        "demo": "demoen",
+        "workshop": "workshopen",
+        "iteration": "iterasjonen"
+      }
+    },
+    "client": "Kundedata",
+    "admin": "admin",
+    "scrape": "nettsiden deres",
+    "offer": "tilbudet",
+    "plan": "sideplanen"
+  },
+  "staffOnlySourceKinds": {
+    "card": "salgskortet",
+    "template": "malanalysen",
+    "note": "Never spoken or shown to the client: staff view only."
   }
 }

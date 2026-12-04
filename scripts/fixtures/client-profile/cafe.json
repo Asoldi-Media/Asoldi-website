@@ -13,8 +13,7 @@
       "domain": {
         "name": "fiktivkaffe.example",
         "ownership": "buy",
-        "setup": "",
-        "connected": false
+        "setup": ""
       },
       "sections": [
         {
@@ -70,7 +69,18 @@
         "ref": "facts.contact.phone"
       },
       "address": {
-        "ref": "facts.contact.address"
+        "address": {
+          "ref": "facts.contact.address"
+        },
+        "town": {
+          "ref": "facts.contact.town"
+        },
+        "addressVisibility": {
+          "ref": "facts.contact.addressVisibility"
+        },
+        "serviceArea": {
+          "ref": "facts.contact.serviceArea"
+        }
       },
       "openingHours": {
         "ref": "facts.contact.openingHours"
@@ -88,7 +98,10 @@
         "ref": "facts.positioning.toneOfVoice"
       },
       "language": {
-        "kundedata": "language"
+        "ref": "facts.language"
+      },
+      "onlineOnly": {
+        "ref": "facts.contact.onlineOnly"
       }
     },
     "fieldStatus": {
@@ -115,10 +128,12 @@
       "business.tone": "filled",
       "business.language": "filled",
       "website.domain.ownership": "filled",
-      "website.domain.setup": "open"
+      "website.domain.setup": "filled",
+      "business.onlineOnly": "filled"
     },
     "setBy": {
-      "website.goal.category": "ai:extract-sales@1a2b3c4d"
+      "website.goal.category": "ai:extract-sales@1a2b3c4d",
+      "website.domain.setup": "admin:anna"
     },
     "factSources": {},
     "openQuestions": []

@@ -10,7 +10,7 @@ Decided by the owner: J-124 (goal category list, approved as written) and J-125 
 | --- | --- | --- | --- | --- |
 | BUSINESS | What Kundedata (the client platform) shows: company, contact info, hours, socials, positioning | Kundedata stays the client's own store. `lib/client-data-points.js` is the read lens. `profile.business` holds references only, never copies | Yes (it is theirs) | Yes, through facts |
 | WEBSITE | What we need to build: goal/CTA, domain, sections, pages, routing, edits, out of scope | `brief.profile.website` | Yes, as the agreed scope | Yes |
-| CLIENT-INTERNAL | Who we call, phone, owner name, contact persons, `salesRead` (the sales rep's private read of the client) | Hub only, `client.internalProfile`, a separate record OUTSIDE the brief (see Shape) | Never. Kept out of every client-facing view, portal, email and export | The values `salesRead`, `callNumber` and `contactPersons` never reach the Maker. The owner's name can still appear in meeting speaker names (see Known leak) |
+| CLIENT-INTERNAL | Who we call, phone, owner name, contact persons, `salesRead` (the sales rep's private read of the client) | Hub only, own store `internal-profiles/<clientId>.json`, a separate record OUTSIDE the brief and NOT a key on the sales client record (see Shape) | Never. Kept out of every client-facing view, portal, email and export | The internal values are never written into the brief. Attendee names can still appear in meeting speaker names and follow-up owners until P1 redaction lands (see Known leak) |
 
 Field paths below are `<set>.<field>`: `website.*`, `business.*`, `internal.*`.
 
@@ -23,9 +23,9 @@ This table is the source of truth for `lib/workshop-guide/question-bank.json` an
 | `website.goal.category` | enum, see below | new. Seeds from nothing today (CTA is free text only). Maps to Maker `tier-policy.json` primaryCtaIntent |
 | `website.goal.text` | string | client-data-points `main-cta` (`bank.websiteCreatorQuestions.mainCtaText`, `primaryAction`); QuickFill `mainCtaText`; also `website-goal` (`bank.businessCard.websiteGoal`) as free-text seed |
 | `website.goal.url` | string (url, tel:, mailto: or path) | client-data-points `main-cta-url` (`mainCtaUrl`); QuickFill `mainCtaUrl` |
-| `website.domain.name` | string | `lib/domain-setup.js` (kundedataDomain); the developer card. Not in client-data-points on purpose |
+| `website.domain.name` | string | `domainSetup.domain` first, then `websiteCreatorQuestions.websiteDomain` (as `BusinessCardSection.tsx:20`); `kundedataDomain` in `lib/workshop-needs.js`. Disagreement between the two is a conflict. Not in client-data-points on purpose |
 | `website.domain.ownership` | enum `owned` \| `buy` | `lib/domain-setup.js` `normalizeDomainSetup` ownership |
-| `website.domain.setup` | enum `''` \| `help-requested` \| `waiting-purchase` \| `nameservers-submitted` | `domainSetup` state (DomainSetupOverlay.tsx, server.js:11672) |
+| `website.domain.setup` | enum `''` \| `help-requested` \| `waiting-purchase` \| `nameservers-submitted` | `domainSetup` state (DomainSetupOverlay.tsx, server.js:11672). `''` means "ikke startet" and counts as filled once an admin confirms it |
 | `website.sections` | list of `{route, sectionKind, action keep\|drop\|custom, note}` | to QuickFill `customSections` (action custom); from brief directives scope=section (assemble.js) |
 | `website.pages.important` | list of route strings | from directives scope=page kind=keep/change; seeds client-data-points `wanted-pages` |
 | `website.pages.new` | list of `{title, route, cloneFrom}` | to QuickFill `wantedPages`; from directives scope=page kind=add |
@@ -37,32 +37,38 @@ This table is the source of truth for `lib/workshop-guide/question-bank.json` an
 | `business.orgNumber` | reference | `org-number`; facts `identity.orgNumber` |
 | `business.email` | reference | `company-email`; facts `contact.email` |
 | `business.phone` | reference | `phone`; facts `contact.phone` |
-| `business.address` | reference | `address`, `town`; facts `contact.address`, `contact.town`, `contact.addressVisibility`, `contact.serviceArea` |
+| `business.address` | reference, or an object of several references | `address`, `town`; facts `contact.address`, `contact.town`, `contact.addressVisibility`, `contact.serviceArea` |
+| `business.onlineOnly` | reference | facts `contact.onlineOnly` (boolean fact, one path) |
 | `business.openingHours` | reference | `opening-hours`; facts `contact.openingHours` |
-| `business.socials` | reference | `instagram`, `facebook`, `social-links`; facts `socials.*` |
+| `business.socials` | reference, or an object of several references | `instagram`, `facebook`, `social-links`; facts `socials.*` |
 | `business.businessWhat` | reference | `business-what`; facts `positioning.businessWhat`; seeds from `client.clientBrief` |
 | `business.audience` | reference | `target-audience`; facts `positioning.audience` |
 | `business.tone` | reference | `tone`; facts `positioning.toneOfVoice` |
-| `business.language` | reference | `language` |
-| `internal.callNumber` | string | sales card (`sales-clients.json`) phone; MyPhoner number. Never appears in `business.phone` |
+| `business.language` | reference | `{ref: "facts.language"}` where facts carry it; Kundedata `language` otherwise |
+| `internal.callNumber` | string | sales card (`sales-clients.json`) phone; MyPhoner number. Never enters `business.*` from a card, MyPhoner or booker source (see Exclusion) |
 | `internal.ownerName` | string | sales card contact name; `client.contactName` |
 | `internal.contactPersons` | list of `{name, role, phone?, email?}` | sales card; Ansatte are public staff and are NOT the same list |
 | `internal.salesRead` | string | sales card `notes` only (`lib/sales-kundekort.js`). NOT `client.clientBrief`: that is the business summary, it feeds the client offer email (`lib/offer-ai.js`), and it seeds `business.businessWhat` instead |
 
-A `business.*` value is a reference `{ref: "facts.contact.email"}` or `{kundedata: "company-email"}`. The value is read live, never copied, so Kundedata stays the single store.
+A `business.*` value is a reference `{ref: "facts.contact.email"}` or `{kundedata: "company-email"}`. The value is read live, never copied, so Kundedata stays the single store. A field that spans several facts (`business.address`, `business.socials`) may hold an object of several refs, for example `business.address` = `{address: {ref: "facts.contact.address"}, town: {ref: "facts.contact.town"}, addressVisibility: {ref: "facts.contact.addressVisibility"}, serviceArea: {ref: "facts.contact.serviceArea"}}`.
 
-Exclusion: `business.*` refs do NOT use the `client.*` card fallbacks of the Kundedata lens (`lib/client-data-points.js` lines 10-11: `client.contactPhone`, `client.contactEmail`, `client.clientEmail`). Those hold the owner's or sales number and are treated as source `card`, ranked below every meeting. P1 test: no string in the brief equals `internal.callNumber`.
+Who can resolve what: refs the Maker must resolve are `facts.*` refs only. `{kundedata: "<id>"}` refs are hub-only: the Maker treats them as unresolved. Where facts carry the value, prefer the `facts.*` ref (for example `business.language` -> `{ref: "facts.language"}`).
+
+Exclusion: `business.*` refs do NOT use the `client.*` card fallbacks of the Kundedata lens (`lib/client-data-points.js` lines 10-11: `client.contactPhone`, `client.contactEmail`, `client.clientEmail`). Those hold the owner's or sales number and are treated as source `card`, ranked below every meeting.
+
+Source-based rule: phone values from the sales card, MyPhoner and the booker call never enter `business.*` or `facts.contact.*`. A value equal to `callNumber` is allowed there only when its factSource kind is `client` (Kundedata) or an admin review has set it. P1 test: build a brief where the `callNumber` exists ONLY on the sales card (`client.contactPhone`) and assert no string in the brief equals it.
 
 ### Domain mapping
 
 | Profile field | From | Note |
 | --- | --- | --- |
-| `domain.name` | Kundedata domain (`kundedataDomain`, `workshop-needs.js:267`) | Note: `kundedataDomain` ignores `domainSetup.domain`, so P1 must read both |
+| `domain.name` | `domainSetup.domain` first, then `websiteCreatorQuestions.websiteDomain` (as `BusinessCardSection.tsx:20`) | `kundedataDomain` lives in `lib/workshop-needs.js:267` and ignores `domainSetup.domain`, so P1 must read both. Disagreement is a conflict |
 | `domain.ownership` | `domainSetup.ownership` | `owned` or `buy` |
 | `domain.setup` | `domainSetup` state | own field, never merged into ownership |
-| `domain.connected` | Maker go-live DNS check only | boolean, never set by a meeting or admin |
 
 ## Shape
+
+### (a) The brief's `profile`
 
 ```json
 {
@@ -70,7 +76,7 @@ Exclusion: `business.*` refs do NOT use the `client.*` card fallbacks of the Kun
     "schema": "asoldi.brief.profile/1",
     "website": {
       "goal": { "category": "call", "text": "Ring oss", "url": "tel:+4700000000" },
-      "domain": { "name": "example.no", "ownership": "owned", "setup": "", "connected": false },
+      "domain": { "name": "example.example", "ownership": "owned", "setup": "" },
       "sections": [{ "route": "/", "sectionKind": "reviews", "action": "keep", "note": "" }],
       "pages": { "important": ["/", "/tjenester"], "new": [{ "title": "Priser", "route": "/priser", "cloneFrom": "/tjenester" }] },
       "routing": { "nav": [{ "label": "Tjenester", "route": "/tjenester" }] },
@@ -80,22 +86,33 @@ Exclusion: `business.*` refs do NOT use the `client.*` card fallbacks of the Kun
     "business": { "email": { "ref": "facts.contact.email" } },
     "fieldStatus": { "website.goal.category": "filled" },
     "setBy": { "website.goal.category": "admin:anna" }
-  },
-  "internalProfile": {
-    "schema": "asoldi.internal.profile/1",
-    "internal": { "ownerName": "...", "callNumber": "...", "contactPersons": [], "salesRead": "" },
-    "fieldStatus": { "internal.salesRead": "filled" },
-    "setBy": { "internal.salesRead": "admin:anna" },
-    "conflicts": []
   }
 }
 ```
 
-`profile` is the only part that enters the brief. In `profile`, the keys of `fieldStatus`, `setBy`, `factSources` and `openQuestions[].path` must match `^(website|business)\.`. `internalProfile` is a separate hub record. Internal conflicts live in `internalProfile.conflicts` only and never in the brief's `openQuestions`, because the Maker gets the brief verbatim (`lib/routes/brief-routes.js`). A test must prove that `profile` holds no `internal` key anywhere.
+`domain.connected` is not in the brief: the hub never writes it. Only the Maker's go-live DNS check knows whether the domain is connected.
+
+In `profile`, the keys of `fieldStatus`, `setBy`, `factSources` and `openQuestions[].path` must match `^(website|business)\.`. A test must prove that `profile` holds no `internal` key anywhere.
+
+### (b) The hub-only internal profile record
+
+Stored in its own store `internal-profiles/<clientId>.json`, NOT as a key on the sales client record, because `server.js` `jsonSalesClient` spreads the whole client into its response. It is never part of the brief, a client view, a portal view, an email or an export.
+
+```json
+{
+  "schema": "asoldi.internal.profile/1",
+  "internal": { "ownerName": "...", "callNumber": "...", "contactPersons": [], "salesRead": "" },
+  "fieldStatus": { "internal.salesRead": "filled" },
+  "setBy": { "internal.salesRead": "admin:anna" },
+  "conflicts": []
+}
+```
+
+Internal conflicts live in `conflicts` here only and never in the brief's `openQuestions`, because the Maker gets the brief verbatim (`lib/routes/brief-routes.js`).
 
 ### Known leak (not solved by P0)
 
-Fireflies speaker names already flow into `factSources`, directives and quotes (`assemble.js`), so the owner's name can reach the Maker through meeting speakers. Planned: P1 speaker-to-role redaction in the brief (speaker becomes `client` / `sales` / `developer`).
+Every attendee name, contact persons included, already flows into the brief through `speaker` (`assemble.js` ~68 and ~293) and `followUps[].who` (~583), so these names can reach the Maker. Planned: P1 speaker-to-role redaction maps both `speaker` and `followUps[].who` to the roles `client` | `sales` | `developer` | `unknown`. After P1, no attendee name appears in the brief.
 
 ## fieldStatus
 
@@ -126,7 +143,7 @@ Every field in the table has a status; a missing key means `open`. Status is der
 
 ## Merge precedence
 
-Order follows `compareByPrecedence` in `reduce.js`: purpose rank, then meeting time, then confidence, then id. Ranks: iteration 4 > workshop 3 > demo 2 > sales 1 > booker 0.5 > unknown/`card`/`template` 0. Admin review or client confirmation sits above all.
+Order follows `compareByPrecedence` in `reduce.js`: purpose rank, then meeting time, then confidence, then id. Ranks: iteration 4 > workshop 3 > demo 2 > sales 1 > booker 0.5 > unknown/`card`/`template` 0. Admin review sits above all. Portal/Kundedata (kind `client`) ranks above meetings ONLY for BUSINESS fields. For WEBSITE fields the portal value ranks 0.25: below booker (0.5) and every meeting, above `card`/`template` seeds (0). A website disagreement between portal and a meeting is still a conflict (J-125).
 
 - The losing value is kept with status `superseded`.
 - If the values disagree materially, the field becomes `fieldStatus=conflict` and an `openQuestion{path, candidates}` is added, always, also when a winner is picked (owner decision J-125, below). An admin review closes the question.
@@ -137,7 +154,7 @@ Order follows `compareByPrecedence` in `reduce.js`: purpose rank, then meeting t
 
 | Data set | Winner on disagreement |
 | --- | --- |
-| WEBSITE (goal, sections, pages, routing, edits) | The workshop wins; iteration (4) is above workshop (3). Order: iteration > workshop > demo > sales > booker |
+| WEBSITE (goal, sections, pages, routing, edits) | The workshop wins; iteration (4) is above workshop (3). Order: iteration > workshop > demo > sales > booker > portal (0.25) > card/template (0) |
 | BUSINESS contact facts (email, phone, address, opening hours, socials, company data) | The portal / Kundedata wins over any meeting source (iteration, workshop, demo, sales, booker) |
 | CLIENT-INTERNAL | Staff entries only. No portal source exists. Conflicts stay in `internalProfile` |
 
@@ -166,13 +183,14 @@ The enum is approved as written (J-124), with free text `goal.text` and `goal.ur
 
 ## P1 notes
 
-- Test: no string anywhere in the brief equals `internal.callNumber` (guards the `client.contactPhone` fallback).
-- Test: `profile` holds no `internal` key; brief `openQuestions` hold no internal path.
-- P1: speaker-to-role redaction in the brief (see Known leak).
-- `kundedataDomain` ignores `domainSetup.domain`; read both.
+- Test: build a brief where the `callNumber` exists ONLY on the sales card (`client.contactPhone`); no string in the brief equals it (guards the card fallback, source-based rule).
+- Test: the brief has no `internalProfile` key, no `internal` key in `profile`, and no internal path in `openQuestions`.
+- Test: no string leaf of the internal profile (`callNumber`, `ownerName`, every `contactPersons` name, phone and email, `salesRead`) appears anywhere in the brief JSON.
+- P1: speaker-to-role redaction of `speaker` and `followUps[].who` (see Known leak).
+- `kundedataDomain` (`lib/workshop-needs.js`) ignores `domainSetup.domain`; read both.
 
 ## Unsure / open in this spec
 
 - `business.*` as references versus a flat read-only mirror.
-- Where `internalProfile` is persisted (assumed `client.internalProfile` in the hub).
+- Where the internal profile is persisted: decided as its own store `internal-profiles/<clientId>.json`; the exact directory is a P1 detail.
 - Booker rank 0.5 and the `setBy` pattern are proposals.

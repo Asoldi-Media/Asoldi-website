@@ -13,8 +13,7 @@
       "domain": {
         "name": "testesen-ror.example",
         "ownership": "owned",
-        "setup": "nameservers-submitted",
-        "connected": false
+        "setup": "nameservers-submitted"
       },
       "sections": [
         {
@@ -101,7 +100,10 @@
         "ref": "facts.positioning.toneOfVoice"
       },
       "language": {
-        "kundedata": "language"
+        "ref": "facts.language"
+      },
+      "onlineOnly": {
+        "ref": "facts.contact.onlineOnly"
       }
     },
     "fieldStatus": {
@@ -128,7 +130,8 @@
       "business.tone": "filled",
       "business.language": "filled",
       "website.domain.ownership": "filled",
-      "website.domain.setup": "filled"
+      "website.domain.setup": "filled",
+      "business.onlineOnly": "filled"
     },
     "setBy": {
       "website.goal.category": "admin:fiktiv-anna"

@@ -7,14 +7,13 @@
     "website": {
       "goal": {
         "category": "quote",
-        "text": "Be om en vurdering",
+        "text": "Ring oss",
         "url": "/kontakt"
       },
       "domain": {
         "name": "eksempel-advokat.example",
         "ownership": "owned",
-        "setup": "nameservers-submitted",
-        "connected": false
+        "setup": "nameservers-submitted"
       },
       "sections": [
         {
@@ -89,12 +88,15 @@
         "ref": "facts.positioning.toneOfVoice"
       },
       "language": {
-        "kundedata": "language"
+        "ref": "facts.language"
+      },
+      "onlineOnly": {
+        "ref": "facts.contact.onlineOnly"
       }
     },
     "fieldStatus": {
       "website.goal.category": "conflict",
-      "website.goal.text": "filled",
+      "website.goal.text": "conflict",
       "website.goal.url": "filled",
       "website.domain.name": "filled",
       "website.sections": "filled",
@@ -116,17 +118,24 @@
       "business.tone": "filled",
       "business.language": "filled",
       "website.domain.ownership": "filled",
-      "website.domain.setup": "filled"
+      "website.domain.setup": "filled",
+      "business.onlineOnly": "filled"
     },
     "setBy": {
       "website.goal.category": "ai:extract-workshop@1a2b3c4d",
-      "business.phone": "client"
+      "business.phone": "client",
+      "website.goal.text": "ai:extract-workshop@1a2b3c4d"
     },
     "factSources": {
       "website.goal.category": {
         "kind": "transcript",
         "purpose": "workshop",
         "quote": "Vi vil helst at folk ber om en vurdering"
+      },
+      "website.goal.text": {
+        "kind": "transcript",
+        "purpose": "workshop",
+        "quote": "Knappen bør si ring oss"
       }
     },
     "openQuestions": [
@@ -155,6 +164,20 @@
           {
             "value": "+4700000007",
             "source": "workshop"
+          }
+        ]
+      },
+      {
+        "path": "website.goal.text",
+        "winner": "workshop",
+        "candidates": [
+          {
+            "value": "Ring oss",
+            "source": "workshop"
+          },
+          {
+            "value": "Kontakt oss",
+            "source": "portal"
           }
         ]
       }
