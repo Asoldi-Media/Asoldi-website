@@ -633,3 +633,206 @@ test('a realistic Norwegian newsletter is accepted on a health site and on an or
   const ms = lintMs(NEWSLETTER.repeat(100).slice(0, LIMIT), { regulatedClaims: true });
   assert.ok(ms < 500, `${ms.toFixed(0)} ms`);
 });
+
+// ---- round 6: one combined reading per client, Outlook conditions, CSS letters without strings
+
+const IMG = 'src="https://shop.example.com/a.png"';
+const refusedHtml = (html, site = { regulatedClaims: true }) => lintEmailClaims({ kind: 'campaign', subject: 'Hei', html }, site);
+
+test('Outlook hides a downlevel-revealed branch only when its condition is false in every Outlook', () => {
+  const caught = [
+    // Outlook shows `[if mso]><!-->` and `[if gte mso 9]><!-->`, so its reading joins both halves.
+    '<p>Prøv mela<!--[if mso]>to<![endif]--><!--[if mso]><!-->nin<!--<![endif]--> i kveld</p>',
+    '<p>Prøv mela<!--[if gte mso 9]>to<![endif]--><!--[if gte mso 9]><!-->nin<!--<![endif]--> i kveld</p>',
+    '<p>Prøv mela<!--[if (gte mso 9)|(IE)]>to<![endif]--><!--[if (gte mso 9)|(IE)]><!-->nin<!--<![endif]--> i kveld</p>',
+    // `!mso | IE` and `!(mso)` are false in every Outlook: hidden there, so the halves join.
+    '<p>Prøv mela<!--[if !mso | IE]><!-->zz<!--<![endif]-->tonin i kveld</p>',
+    '<p>Prøv mela<!--[if !(mso)]><!-->zz<!--<![endif]-->tonin i kveld</p>',
+  ];
+  for (const html of caught) assert.equal(refusedHtml(html).ok, false, html);
+  // An unknown condition is not taken as false: its text stays in the Outlook reading.
+  assert.equal(refusedHtml('<p>Prøv mela<!--[if foo]><!-->zz<!--<![endif]-->tonin i kveld</p>').ok, true);
+});
+
+test('two hiding methods combined, and a word split across a conditional comment, are read as one word', () => {
+  const caught = {
+    'display:none filler + img alt': `<p>Prøv mela<span style="display:none">x</span><img ${IMG} alt="tonin"> i kveld</p>`,
+    'tiny filler + img alt': `<p>Prøv mela<span style="font-size:1px">x</span><img ${IMG} alt="tonin"> i kveld</p>`,
+    'Outlook hide + img alt': `<p>Prøv mela<!--[if !mso]><!-->zz<!--<![endif]--><img ${IMG} alt="tonin"> i kveld</p>`,
+    'inline p + display:none filler': '<style>p{display:inline;margin:0}</style><p>Prøv mela<span style="display:none">zz</span></p><p>tonin i kveld</p>',
+    'inline p + tiny filler': '<style>p{display:inline;margin:0}</style><p>Prøv mela<span style="font-size:1px">zz</span></p><p>tonin i kveld</p>',
+    'Outlook hide + mso-hide:all': '<p>Prøv mela<!--[if !mso]><!-->zz<!--<![endif]--><span style="mso-hide:all">yy</span>tonin i kveld</p>',
+    'Outlook hide + [if mso] tiny filler': '<p>Prøv mela<!--[if !mso]><!-->zz<!--<![endif]--><!--[if mso]><span style="font-size:1px">yy</span><![endif]-->tonin i kveld</p>',
+    'hidden + tiny + alt + inline p': `<style>p{display:inline;margin:0}</style><p>Prøv me<span style="display:none">a</span>la</p><p><span style="font-size:1px">b</span><img ${IMG} alt="to">nin i kveld</p>`,
+    'images on + hidden filler': `<p>Prøv <img ${IMG} alt="x">mela<span hidden>zz</span>tonin i kveld</p>`,
+    'tiny filler in a block hidden only on small screens': '<style>@media (max-width:600px){.m{display:none}}</style><p class="m">Prøv mela<span style="font-size:1px">zz</span>tonin i kveld</p>',
+    '[if mso] mso-hide filler + half word, other half outside': '<p>Prøv mela<!--[if mso]><span style="mso-hide:all">zz</span>to<![endif]-->nin i kveld</p>',
+    '[if mso] img alt half word': `<p>Prøv mela<!--[if mso]><img ${IMG} alt="to"><![endif]-->nin i kveld</p>`,
+    '[if mso] tiny filler at the edge': '<p>Prøv mela<!--[if mso]><span style="font-size:1px">zz</span>to<![endif]-->nin i kveld</p>',
+    'mso-hide for Outlook, display:none for browsers': '<p>Prøv mela<span style="mso-hide:all">to</span><span style="display:none">zz</span>nin i kveld</p>',
+    '<style> in a decoy alt before the real style block': `<img ${IMG} alt='<style>"'><style>.h{display:none}</style><p>Prøv mela<span class="h">x</span><img ${IMG} alt="tonin"> i kveld</p>`,
+    'centered block before the word (a block tag outside the old list)': '<center>Kjøp</center>melatonin i kveld',
+  };
+  for (const [label, html] of Object.entries(caught)) assert.equal(refusedHtml(html).ok, false, label);
+  // A sentence that ends a block is not glued onto the next block's sentence by the joined reading.
+  assert.equal(visibleEmailText({ html: '<p>Kaffe.</p><p>Te</p>' }).split('\n').includes('Kaffe.'), true);
+  // Ordinary layout is not a claim.
+  assert.equal(refusedHtml('<table><tr><td>Sov</td><td>godt</td></tr></table><p>Prøv <b>kaffe</b> og <i>te</i>.</p><img alt="Kopp" src="https://shop.example.com/k.png"><p>Ha en fin dag!</p>').ok, true);
+});
+
+test('control characters next to a filler element do not stop the squeeze (the scanner and the matcher share one list)', () => {
+  const cases = [
+    '<p>Prøv mela\u0001<span style="font-size:1px">zz</span>tonin i kveld</p>',
+    '<p>Prøv mela&#1;<span style="font-size:1px">zz</span>tonin i kveld</p>',
+    '<p>Prøv mela<span style="font-size:1px">zz</span>&#129;tonin i kveld</p>',
+    '<p>Prøv mela<span style="font-size:1px">zz</span>\u007ftonin i kveld</p>',
+  ];
+  for (const html of cases) assert.equal(refusedHtml(html).ok, false, JSON.stringify(html));
+});
+
+test('CSS that paints letters without a quoted string is refused for marketing mail', () => {
+  const cases = {
+    'counter with lower-alpha': '<style>.x::before{counter-reset:m 13;content:counter(m,lower-alpha)}</style><p class="x">elatonin hjelper deg å sove</p>',
+    'counters with upper-roman': '<style>.x::before{content:counters(m,".",upper-roman)}</style><p class="x">Sov</p>',
+    'counter style through var()': '<style>.x::before{content:counter(m,var(--s))}</style><p class="x">Sov</p>',
+    '@counter-style': '<style>@counter-style z{system:extends lower-alpha;suffix:""}</style><ol style="list-style:z inside;padding:0"><li value="13">elatonin</li></ol>',
+    'attr() through a custom property': '<style>.x::before{--a:attr(data-m);content:var(--a)}</style><p class="x" data-m="Mela">tonin hjelper</p>',
+    'escaped attr()': '<style>.x::before{content:\\61 ttr(data-m)}</style><p class="x" data-m="Mela">tonin hjelper</p>',
+    'attr() in quotes': '<style>q{quotes:attr(data-o) attr(data-c)}</style><p>Prøv <q data-o="mela" data-c="">tonin</q> i kveld</p>',
+    'escaped counter()': '<style>.x::before{counter-reset:m 13;content:\\63 ounter(m,lower-alpha)}</style><p class="x">elatonin</p>',
+    'circled letters in content': '<style>.x::before{content:"\\24DC\\24D4\\24DB\\24D0"}</style><p class="x">tonin hjelper</p>',
+    'attr() value as a character reference': '<style>.x::before{content:attr(data-m)}</style><p class="x" data-m="&#109;">elatonin</p>',
+  };
+  for (const [label, html] of Object.entries(cases)) {
+    const result = refusedHtml(html, {});
+    assert.equal(result.ok, false, label);
+    assert.equal(result.reason, 'css_text', label);
+  }
+  const accepted = {
+    'decimal counter': '<style>ol{counter-reset:item}li.n::before{counter-increment:item;content:counter(item) ". "}</style><ol><li class="n">Kaffe</li></ol>',
+    'lettered list': '<ol style="list-style-type:lower-alpha"><li>Kaffe</li><li>Te</li></ol>',
+    'print link address (Bootstrap)': '<style>@media print{a[href]::after{content:" (" attr(href) ")"}}</style><p><a href="https://shop.example.com/">Butikken</a></p>',
+    'Word font names': '<p class="MsoNormal" style="font-family:&quot;Calibri&quot;,sans-serif;mso-fareast-font-family:Calibri;mso-bidi-font-family:&quot;Times New Roman&quot;">Hei</p>',
+    'Word style names': '<style>p.MsoNormal{mso-style-unhide:no;mso-style-parent:"";mso-style-name:"Normal \\(Web\\)";font-family:"Calibri",sans-serif}</style><p class="MsoNormal">Hei</p>',
+    'grid areas': '<style>.g{display:grid;grid-template-areas:"head head" "main side"}</style><div class="g">Hei</div>',
+    'animation name': '<style>.a{animation-name:"fade"}</style><p class="a">Hei</p>',
+  };
+  for (const [label, html] of Object.entries(accepted)) {
+    assert.equal(refusedHtml(html).ok, true, label);
+    assert.equal(refusedHtml(html, {}).ok, true, label);
+  }
+  // attr() outside @media print still counts, also for href.
+  assert.equal(refusedHtml('<style>a::after{content:" (" attr(href) ")"}</style><p><a href="https://shop.example.com/">Butikken</a></p>', {}).reason, 'css_text');
+});
+
+test('Latin small capitals fold like the other look-alike letters', () => {
+  assert.equal(refusedHtml('<p>Prøv ᴍᴇʟᴀᴛᴏɴɪɴ i kveld</p>').ok, false);
+  assert.equal(refusedHtml('<p>Prøv ᴍelatonin i kveld</p>').ok, false);
+  assert.equal(lintEmailClaims({ subject: 'ᴍᴇʟᴀᴛᴏɴɪɴ' }, { regulatedClaims: true }).ok, false);
+});
+
+test('the unsubscribe link counts as visible only when both readings show it with text', () => {
+  const hidden = {
+    'class hidden by a style block': '<style>.x{display:none}</style><p class="x"><a href="{{unsubscribeUrl}}">Meld deg av</a></p>',
+    'id hidden by a style block': '<style>#f{display:none}</style><div id="f"><a href="{{unsubscribeUrl}}">Meld deg av</a></div>',
+    'inline display:none': '<p style="display:none"><a href="{{unsubscribeUrl}}">Meld deg av</a></p>',
+    'a 1px font': '<p style="font-size:1px;color:#fff"><a href="{{unsubscribeUrl}}" style="color:#fff">x</a></p>',
+    'only in the branch Outlook hides': '<!--[if !mso]><!--><p><a href="{{unsubscribeUrl}}">Meld deg av</a></p><!--<![endif]-->',
+    'only in an Outlook conditional': '<!--[if mso]><p><a href="{{unsubscribeUrl}}">Meld deg av</a></p><![endif]-->',
+    'mso-hide:all': '<p style="mso-hide:all"><a href="{{unsubscribeUrl}}">Meld deg av</a></p>',
+    'a style block only Outlook applies': '<!--[if mso]><style>.f{display:none}</style><![endif]--><p class="f"><a href="{{unsubscribeUrl}}">Meld deg av</a></p>',
+    'no text': '<p><a href="{{unsubscribeUrl}}"></a></p>',
+  };
+  for (const [label, html] of Object.entries(hidden)) assert.equal(relay.unsubscribeLinkVisible(html), false, label);
+  const shown = {
+    'omitted </head>': '<html><head><title>x</title><body><p><a href="{{unsubscribeUrl}}">Meld deg av</a></p>',
+    'one link per branch': '<!--[if mso]><a href="{{unsubscribeUrl}}">Meld deg av</a><![endif]--><!--[if !mso]><!--><a href="{{unsubscribeUrl}}">Meld deg av</a><!--<![endif]-->',
+    'a style block in a decoy comment hides nothing': '<!-- <style>.f{display:none}</style> --><p class="f"><a href="{{unsubscribeUrl}}">Meld deg av</a></p>',
+    'a 12px footer': '<p style="font-size:12px;color:#777">Du får denne e-posten. <a href="{{unsubscribeUrl}}">Meld deg av</a></p>',
+  };
+  for (const [label, html] of Object.entries(shown)) assert.equal(relay.unsubscribeLinkVisible(html), true, label);
+});
+
+const CLAIM_TERMS = (() => {
+  const read = (file) => JSON.parse(readFileSync(join(root, 'lib/seo-ops/claims', file), 'utf8'));
+  const nb = read('disease-terms.nb.json');
+  const en = read('disease-terms.en.json');
+  return [...read('regulated-substances.json').substances.flatMap((s) => s.terms || []), ...(nb.diseases || []), ...(en.diseases || []), ...(nb.treatWording || [])];
+})();
+
+test('200 KB of hit-dense mail is checked in under 500 ms by the lint, checkLinks and the unsubscribe check', () => {
+  lintEmailClaims({ subject: 'warm' }, { regulatedClaims: true });
+  const views = '<!--[if !mso]><!-->q<!--<![endif]--><p>a<span hidden>h</span>b<img alt="z">c</p><p>x<b>y</b>z</p>';
+  const unique = (unit) => {
+    let html = views;
+    for (let k = 0; Buffer.byteLength(html) < LIMIT - 600; k += 1) html += unit(k);
+    return html;
+  };
+  const cases = {
+    'every term as its own sentence': views + fillTo(CLAIM_TERMS.map((term) => `${term}. `).join(''), LIMIT - 400),
+    'every term in its own block': views + fillTo(CLAIM_TERMS.map((term) => `<p>${term}.</p>`).join(''), LIMIT - 400),
+    'melatonin. Sov<i>x</i>godt. repeated': views + fillTo('<p>melatonin. Sov<i>x</i>godt. </p>', LIMIT - 400),
+    'many small conditionals with hits': fillTo(`<!--[if mso]><p>${CLAIM_TERMS.slice(0, 8).join(' ')}. <span hidden>x</span>a<b>c</b>d<img alt="e"></p><![endif]-->`, LIMIT - 400),
+    'mela<i>x</i>tonin. repeated': fillTo('mela<i>x</i>tonin. ', LIMIT - 400),
+    'every reading differs in every sentence': unique((k) => `<p>${CLAIM_TERMS[k % CLAIM_TERMS.length]} ${k}<span hidden>h</span>k<img alt="z">x</p><p>y<b>q</b>w${k}. </p>`),
+    'every reading differs, Outlook too, no hit': unique((k) => `<p>Sov${k}<!--[if !mso]><!-->q<!--<![endif]--><span style="mso-hide:all">m</span><span hidden>h</span>k<img alt="z">x</p><p>y<b>q</b>w${k}<!--[if mso]>o<![endif]-->. </p>`),
+  };
+  for (const [label, html] of Object.entries(cases)) {
+    const ms = lintMs(html, { regulatedClaims: true });
+    assert.ok(ms < 500, `${label}: ${ms.toFixed(0)} ms`);
+  }
+});
+
+test('a mail with more distinct text than the check reads is refused with claims_overflow', async () => {
+  const { CLAIM_TEXT_CAP } = await import('../lib/email-claims.js');
+  assert.equal(CLAIM_TEXT_CAP >= 1_000_000, true);
+  // Every line unique, and a hidden element, an image, an inline element, a conditional comment and a
+  // block tag on each make every reading of it different: past the cap the check refuses instead of
+  // reading on, and it still finishes quickly.
+  let html = '';
+  for (let k = 0; Buffer.byteLength(html) < LIMIT - 400; k += 1) html += `${k}<i hidden>h</i>${k}<img alt=z>${k}<b>e</b>${k}<!--[if mso]>o<![endif]-->${k}<p>${k}\n`;
+  let text = '';
+  for (let k = 0; Buffer.byteLength(text) < LIMIT - 40; k += 1) text += `Linje ${k} i teksten.\n`;
+  const t0 = performance.now();
+  const result = lintEmailClaims({ kind: 'campaign', subject: 'Hei', html, text }, {});
+  const ms = performance.now() - t0;
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'claims_overflow');
+  assert.ok(ms < 500, `${ms.toFixed(0)} ms`);
+  // The same body without the text part stays under the cap and is read in full.
+  assert.equal(lintEmailClaims({ kind: 'campaign', subject: 'Hei', html }, {}).ok, true);
+});
+
+test('inside one word, each element can be shown or dropped on its own (fillers next to styled parts, at an edge)', () => {
+  const tiny = 'style="font-size:1px"';
+  const caught = {
+    'filler next to a bold part': `<p>Prøv mela<span ${tiny}>zz</span><b>to</b>nin i kveld</p>`,
+    'filler at the word start': `<p>Prøv <span ${tiny}>x</span>melatonin i kveld</p>`,
+    'two fillers at the word start': `<p>Prøv <span ${tiny}>x</span><span ${tiny}>y</span>melatonin i kveld</p>`,
+    'filler at the start + a bold part': `<p>Prøv <span ${tiny}>x</span>mela<b>to</b>nin i kveld</p>`,
+    'whole-word term + a trailing filler': `<p>Hjelper mot kreft<span ${tiny}>x</span> i dag</p>`,
+    'hidden + tiny + bold': `<p>Prøv mela<span hidden>x</span><span ${tiny}>y</span><b>to</b>nin</p>`,
+    'two-word term, one word with a filler and a bold part': `<p>Mot høyt blod<i ${tiny}>y</i><b>tr</b>ykk</p>`,
+    'alt part + filler + bold part': `<p>Prøv <img alt="me" ${IMG}>la<i ${tiny}>x</i><b>to</b>nin</p>`,
+    'image on before the word + tiny filler': `<p>Prøv <img alt="x" ${IMG}><span ${tiny}>y</span>melatonin</p>`,
+    'tiny space between two halves': `<p>Prøv mela<span ${tiny}> </span>tonin i kveld</p>`,
+  };
+  for (const [label, html] of Object.entries(caught)) assert.equal(refusedHtml(html).ok, false, label);
+});
+
+test('words in per-letter coloured spans and words with bold parts are not read as other words', () => {
+  const rainbow = (word) => [...word].map((ch, k) => `<span style="color:hsl(${k * 40},80%,40%)">${ch}</span>`).join('');
+  const accepted = [
+    `<h1>${rainbow('SUPERTILBUD')} på ${rainbow('KOSTTILSKUDD')}</h1>`,
+    `<h1>${rainbow('Vitaminer mineraler omega og proteinpulver for trening')}</h1>`,
+    `<p>${rainbow('Bekreft')} bestillingen din</p>`,
+    '<p><b>Super</b>tilbud på <b>vit</b>aminer, <i>mag</i>nesium og <u>sink</u>tabletter. <b>Fri</b>frakt over kr&nbsp;500,-.</p>',
+    '<p class=MsoNormal><span class=SpellE>Kosttilskudd</span> med vit<span class=SpellE>amin</span> D og <span lang=EN-US>omega</span>-3.</p>',
+    '<p>Hei<img alt="👋" src="https://shop.example.com/e.png">! Sommer<img alt="☀️" src="https://shop.example.com/s.png">salg på <b>blå</b>bær.</p>',
+    '<p><b>Free</b>shipping on <i>multi</i>vitamins and <b>pro</b>biotics.</p>',
+  ];
+  for (const html of accepted) {
+    assert.equal(refusedHtml(html).ok, true, html);
+    assert.equal(refusedHtml(html, {}).ok, true, html);
+  }
+});

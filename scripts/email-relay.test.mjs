@@ -480,7 +480,16 @@ test('the footer is added unless {{unsubscribeUrl}} is a visible link, and goes 
     ['a link in a 0 by 0 hidden block', '<html><body><div style="width:0;height:0;overflow:hidden"><a href="{{unsubscribeUrl}}">x</a></div></body></html>', true],
     ['a visible link', '<html><body><p>Hei</p><a href="{{unsubscribeUrl}}">Meld deg av</a></body></html>', false],
     ['a visible link after a closed hidden preheader', '<html><body><div style="display:none;max-height:0">Forhåndstekst</div><a href="{{unsubscribeUrl}}">Meld deg av</a></body></html>', false],
-    ['a visible link in the non-Outlook branch', '<html><body><!--[if !mso]><!--><a href="{{unsubscribeUrl}}">Meld deg av</a><!--<![endif]--></body></html>', false],
+    // Outlook hides the non-Outlook branch, so a link only there is hidden in the Outlook reading.
+    ['a link only in the non-Outlook branch', '<html><body><!--[if !mso]><!--><a href="{{unsubscribeUrl}}">Meld deg av</a><!--<![endif]--></body></html>', true],
+    ['a link in both branches (one for Outlook, one for the rest)', '<html><body><!--[if mso]><a href="{{unsubscribeUrl}}">Meld deg av</a><![endif]--><!--[if !mso]><!--><a href="{{unsubscribeUrl}}">Meld deg av</a><!--<![endif]--></body></html>', false],
+    ['a link hidden by a class rule in a style block', '<html><head><style>.x{display:none}</style></head><body><p class="x"><a href="{{unsubscribeUrl}}">Meld deg av</a></p></body></html>', true],
+    ['a link hidden by an #id rule in a style block', '<html><head><style>#f{display:none}</style></head><body><div id="f"><a href="{{unsubscribeUrl}}">Meld deg av</a></div></body></html>', true],
+    ['a link in a 1px font', '<html><body><p style="font-size:1px;color:#fff"><a href="{{unsubscribeUrl}}" style="color:#fff">x</a></p></body></html>', true],
+    ['a link with no text', '<html><body><p>Hei</p><a href="{{unsubscribeUrl}}"></a></body></html>', true],
+    ['a link hidden for Outlook only (mso-hide:all)', '<html><body><p style="mso-hide:all"><a href="{{unsubscribeUrl}}">Meld deg av</a></p></body></html>', true],
+    ['a link in a [if mso]><!--> branch Outlook shows too', '<html><body><!--[if mso]><!--><a href="{{unsubscribeUrl}}">Meld deg av</a><!--<![endif]--></body></html>', false],
+    ['a visible link in a 12px footer', '<html><body><p style="font-size:12px;color:#777">Du får denne e-posten. <a href="{{unsubscribeUrl}}">Meld deg av</a></p></body></html>', false],
     ['a visible link after an unclosed head', '<html><head><title>Hei</title><body><a href="{{unsubscribeUrl}}">Meld deg av</a></body></html>', false],
   ];
   for (const [name, html, footer] of cases) {
