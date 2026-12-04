@@ -75,7 +75,7 @@ test('keyword rotation waits 30 days and allows at most two uses in 90 days', ()
     keyword, createdAt: new Date(now - daysAgo * DAY).toISOString(), status,
   });
   assert.equal(queue.keywordBlock('kafé', [post('Kafé', 10)], now), 'cooldown-30d');
-  for (const status of ['queued', 'ready', 'delivered', 'pending-client']) {
+  for (const status of ['queued', 'ready', 'delivered', 'pending-client', 'pending-asoldi', 'ready-client', 'drafting']) {
     assert.equal(queue.keywordBlock('kafé', [post('Kafé', 40, status)], now), 'cooldown-30d', status);
   }
   assert.equal(queue.keywordBlock('kafé', [post('Kafé', 30, 'published')], now), '');

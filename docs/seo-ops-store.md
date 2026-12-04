@@ -42,7 +42,7 @@ Each site and client file keeps its own backups under a path-qualified name in `
 |---|---|
 | Rank snapshots | 12 months in full; older ones become monthly aggregates (average and best organic position, average Maps position, AI Overview citations per keyword, with the sums and counts behind the averages, so a month aggregated over several writes gets the same averages as in one); aggregates go after 24 months |
 | Reports | The last 26 |
-| Blog queue | Every open item, plus the last 50 finished ones (`published`, `expired`, `failed`, `stopped`, `ack-failed`). `delivered` stays until the CMS answers. Once it has (`published`, `pending-client`, `ack-failed`) the HTML is dropped and the metadata stays. `pending-client` expires after 60 days. |
+| Blog queue | Every open item. Retention is 90 days from creation for finished rows (status time for published/ack-failed) plus the last 10 failed. `delivered` stays until the CMS answers. Once it has (`published`, `pending-client`, `ack-failed`) the HTML is dropped and the metadata stays. `pending-client` expires after 60 days. |
 | AI visibility checks | 12 months |
 | Site file | Under 2 MB. Finished posts can be dropped to fit. Rank snapshots, reports and other site data are not dropped to make room for posts; the write fails with code `too-large`. |
 | Client history | The last 200 rows; older rows are counted in `historyArchivedCount` |

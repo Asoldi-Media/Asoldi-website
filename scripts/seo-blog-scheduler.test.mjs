@@ -928,6 +928,12 @@ test('a missing slug is derived from the title', async () => {
     generate: () => ({ ok: true, title: 'Ærlig øyeblikk i Ås', html: '<p>x</p>' }),
   });
   assert.equal(queueOf('site-slug')[0].slug, 'aerlig-oyeblikk-i-as');
+  await tick({
+    site: site('site-slug-accent', { keywords: ['lunsj'] }),
+    now: '2026-05-05T10:00:00.000Z',
+    generate: () => ({ ok: true, title: 'Kafétips', html: '<p>x</p>' }),
+  });
+  assert.equal(queueOf('site-slug-accent')[0].slug, 'kafetips');
   const longTitle = Array.from({ length: 40 }, (_, i) => `ord${i}`).join(' ');
   await tick({
     site: site('site-slug-long', { keywords: ['lunsj', 'brød', 'kake'] }),
@@ -963,6 +969,71 @@ test('a town matches a word, including a genitive s, and not a longer word', asy
     generate: () => ({ ok: true, title: 'T', html: '<p>x</p>' }),
   });
   assert.equal(queueOf('site-town-genitive')[0].keyword, 'skis tak');
+});
+
+test('a published post ages from its status time, so one published on day 73 is still present on day 100', () => {
+  const day0 = Date.parse('2026-01-01T00:00:00.000Z');
+  const statusAt = new Date(day0 + 73 * DAY).toISOString();
+  const createdAt = new Date(day0).toISOString();
+  const doc = {
+    blogQueue: [
+      { id: 'pub', status: 'published', keyword: 'kafé', createdAt, updatedAt: statusAt, html: '', slug: 'kafe', contentHash: 'abc' },
+      { id: 'ack', status: 'ack-failed', keyword: 'lunsj', createdAt, updatedAt: statusAt, html: '', slug: 'lunsj', contentHash: 'def' },
+      { id: 'old-expired', status: 'expired', keyword: 'brød', createdAt, updatedAt: statusAt },
+    ],
+  };
+  applySiteRetention(doc, new Date(day0 + 100 * DAY));
+  assert.deepEqual(doc.blogQueue.map((item) => item.id), ['pub', 'ack']);
+});
+
+test('auto mode applies retention on not-entitled, no-client and cadence-0 sites, and does not write when nothing aged out', async () => {
+  const now = Date.parse('2026-06-01T10:00:00.000Z');
+  const old = new Date(now - 100 * DAY).toISOString();
+  const fresh = new Date(now - 10 * DAY).toISOString();
+  const row = (id, at) => ({
+    id, status: 'published', keyword: id, createdAt: at, updatedAt: at, html: '', slug: id, contentHash: id,
+  });
+  const seed = async (key) => {
+    store.setNow(() => new Date(fresh));
+    await store.updateSite(key, (doc) => {
+      doc.blogQueue.push(row('old', old), row('fresh', fresh));
+    });
+    assert.deepEqual(queueOf(key).map((item) => item.id), ['old', 'fresh']);
+  };
+  await seed('site-ret-tier');
+  await seed('site-ret-none');
+  await seed('site-ret-zero');
+  store.setNow(() => new Date(fresh));
+  await store.updateSite('site-ret-quiet', (doc) => {
+    doc.blogQueue.push(row('fresh', fresh));
+  });
+  const quietBefore = readFileSync(store.sitePath('site-ret-quiet'), 'utf8');
+
+  const tier = await runBlogQueueTick({
+    store, settings: settingsFor('auto'), seoSettings: allow(['site-ret-tier']),
+    sites: [site('site-ret-tier', { websitePlan: 'tier-1-standard' })],
+    clientForSite: () => null, now: new Date(now).toISOString(),
+  });
+  assert.equal(tier.results[0].action, 'not-entitled');
+  assert.equal(tier.results[0].wrote, true);
+  assert.deepEqual(queueOf('site-ret-tier').map((item) => item.id), ['fresh']);
+
+  const none = await runBlogQueueTick({
+    store, settings: settingsFor('auto'), seoSettings: allow(['site-ret-none']),
+    sites: [site('site-ret-none')], clients: [], now: new Date(now).toISOString(),
+  });
+  assert.equal(none.results[0].reason, 'no-client');
+  assert.equal(none.results[0].wrote, true);
+  assert.deepEqual(queueOf('site-ret-none').map((item) => item.id), ['fresh']);
+
+  const zero = await tick({ site: site('site-ret-zero', { postsPerWeek: 0 }), now: new Date(now).toISOString() });
+  assert.equal(zero.results[0].wrote, true);
+  assert.deepEqual(queueOf('site-ret-zero').map((item) => item.id), ['fresh']);
+
+  const quiet = await tick({ site: site('site-ret-quiet', { postsPerWeek: 0 }), now: new Date(now).toISOString() });
+  assert.equal(quiet.results[0].wrote, false);
+  assert.equal(readFileSync(store.sitePath('site-ret-quiet'), 'utf8'), quietBefore);
+  assert.deepEqual(queueOf('site-ret-quiet').map((item) => item.id), ['fresh']);
 });
 
 test('a paused site still drops finished posts older than 90 days', async () => {
