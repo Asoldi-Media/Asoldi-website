@@ -1,7 +1,6 @@
 // Cumulative regression corpus for the owner's hard rule (client-internal data never in the delivery
-// brief) and for the build text it must not damage. One table of the adversarial inputs from the review
-// rounds 2-10 (their probes and findings) and of the inputs that must stay unchanged; every future
-// finding gets a row here. Each row puts one input into one field, runs the full pipeline
+// brief) and for the build text it must not damage. One table of adversarial inputs (every case found so
+// far) and of the inputs that must stay unchanged; every new case gets a row here. Each row puts one input into one field, runs the full pipeline
 // (assembleBrief: the per-field pass and the brief-wide backstop), and checks
 //   - the field's output: exact (`expect`), a pattern (`match`), or both with `absent`;
 //   - the whole brief, as JSON and as rendered markdown: no stored name part (case- and accent-folded,
@@ -9,7 +8,7 @@
 //     E-mail addresses, URLs and domains are taken out first (names inside them stay by design). A row
 //     with `keep` skips this scan and says why (a must-stay-unchanged row or a documented limit);
 //   - that the brief validates against the schema.
-// Nav-fact rows (route, parent: P3 fields the brief does not carry yet) check the per-field item pass
+// Nav-fact rows (route, parent: fields the brief does not carry yet) check the per-field item pass
 // (redactMeetingItems) and still build and scan a full brief. Names from the internal profile store are
 // given as known names, the way gatherBriefSources passes them. Fictional data only.
 import test from 'node:test';
@@ -43,7 +42,7 @@ const BASE = { meetingId: 'm-ws', purpose: 'workshop', startedAt: '2026-11-20T09
 // pattern; absent: strings the output must not contain. names: stored client names (first is the
 // contact person); staff: extra staff names; internal: names only the internal profile store holds.
 const ROWS = [
-  // Full names in any form (rounds 2-8).
+  // Full names in any form.
   { id: 'full name', field: 'ask', input: 'Kari Fiktivsen vil ha blå knapp', expect: 'kunden vil ha blå knapp' },
   { id: 'capitals', field: 'ask', input: 'KARI FIKTIVSEN ringer', expect: 'kunden ringer' },
   { id: 'lower case', field: 'ask', input: 'kari fiktivsen ringer', expect: 'kunden ringer' },
@@ -81,7 +80,7 @@ const ROWS = [
   { id: 'stored in capitals', names: ['KARI FIKTIVSEN'], field: 'ask', input: 'Kari ringer', expect: 'kunden ringer' },
   { id: 'title after the stored name', names: ['Kari Fiktivsen, daglig leder'], field: 'ask', input: 'Daglig leder Kari Fiktivsen ringer', expect: 'Daglig leder kunden ringer' },
 
-  // Words, streets and build text that must stay (rounds 3-6).
+  // Words, streets and build text that must stay.
   { id: 'per måned', names: ['Per Strand'], field: 'ask', input: 'Det koster 500 kr per måned', expect: 'Det koster 500 kr per måned' },
   { id: 'hver dag', names: ['Dag Lie'], field: 'ask', input: 'Åpent hver dag', expect: 'Åpent hver dag' },
   { id: 'Karl Johans gate', names: ['Karl Fiktivsen'], field: 'ask', input: 'Vi holder til i Karl Johans gate', expect: 'Vi holder til i Karl Johans gate' , keep: 'must stay: a street name' },
@@ -104,7 +103,7 @@ const ROWS = [
   { id: 'the surname in capitals', names: ['Tor Ås'], field: 'ask', input: 'TOR ÅS ringer', expect: 'kunden ringer' },
   { id: 'a surname that is a company form', names: ['Per Da'], field: 'ask', input: 'Per DA ringer', expect: 'kunden ringer' },
 
-  // Call numbers (rounds 2-8).
+  // Call numbers.
   { id: 'number', field: 'ask', input: 'Ring 400 00 123', expect: 'Ring [nummer]' },
   { id: 'country code', field: 'ask', input: 'Ring +47 400 00 123', expect: 'Ring [nummer]' },
   { id: 'country code glued', field: 'ask', input: 'Ring 4740000123', expect: 'Ring [nummer]' },
@@ -132,7 +131,7 @@ const ROWS = [
   { id: 'stat with the number', field: 'stat', input: 40000123, expect: 0 },
   { id: 'stat without the number', field: 'stat', input: 25, expect: 1 },
 
-  // Every kind of field (rounds 3-8).
+  // Every kind of field.
   { id: 'due text with a name', field: 'dueAt', input: 'etter Kari Fiktivsen er tilbake', expect: 'etter kunden er tilbake' },
   { id: 'due text with a number', field: 'dueAt', input: 'fredag, ring 400 00 123', expect: 'fredag, ring [nummer]' },
   { id: 'channel', field: 'channel', input: 'sms 400 00 123', expect: 'sms [nummer]' },
@@ -151,7 +150,7 @@ const ROWS = [
   { id: 'story fact', field: 'fact:positioning.story', input: 'Kari Fiktivsen startet i 1999', expect: 'kunden startet i 1999' },
   { id: 'link label', field: 'fact:importantLinks', input: 'Bestill hos Kari Fiktivsen https://booking.example/x', expect: 'Bestill hos kunden' },
 
-  // E-mail addresses, URLs and domains (rounds 8-9).
+  // E-mail addresses, URLs and domains.
   { id: 'meeting e-mail with a hyphenated name', field: 'fact:contact.email', input: 'kari-fiktivsen@mail.example', expect: 'kari-fiktivsen@mail.example' },
   { id: 'social URL', field: 'fact:socials.instagram', input: 'https://instagram.example/kari-fiktivsen', expect: 'https://instagram.example/kari-fiktivsen' },
   { id: 'social handle', field: 'fact:socials.instagram', input: 'kari-fiktivsen', expect: 'kari-fiktivsen' , keep: 'must stay: a handle' },
@@ -173,7 +172,7 @@ const ROWS = [
   { id: 'www domain in text', field: 'ask', input: 'Kari Fiktivsen sin side www.kari.example', expect: 'kunden sin side www.kari.example' },
   { id: 'file name in text', field: 'ask', input: 'Bilde: kari-fiktivsen.jpg', expect: 'Bilde: kunden.jpg' },
 
-  // Free text at address fields (round 9).
+  // Free text at address fields.
   { id: 'free text at contact.email', field: 'fact:contact.email', input: 'Kari Fiktivsen sin jobbmail', expect: 'kunden sin jobbmail' },
   { id: 'free text at socials', field: 'fact:socials.facebook', input: 'Kari Fiktivsen sin private side', expect: 'kunden sin private side' },
   { id: 'bare name at socials', field: 'fact:socials.facebook', input: 'Kari Fiktivsen', expect: 'kunden' },
@@ -192,7 +191,7 @@ const ROWS = [
   { id: 'listed domain.ownership stays', field: 'fact:website.domain.ownership', input: 'owned', expect: 'owned' },
   { id: 'off-list domain.setup', field: 'fact:website.domain.setup', input: 'venter på Kari', expect: undefined },
 
-  // Fact routes and parents (P3 nav facts; round 10).
+  // Fact routes and parents (nav facts).
   { id: 'nav fact route with a name is made again', field: 'navFact:route', input: { value: 'Om Kari', route: '/om-kari', parent: 'Kari sine tjenester' }, match: /^\/om-[0-9a-f]{6}$/ },
   { id: 'nav fact route from a full name', field: 'navFact:route', input: { value: 'Om Kari Fiktivsen', route: '/kari-fiktivsen', parent: 'Om oss' }, match: /^\/om-[0-9a-f]{6}$/ },
   { id: 'nav fact parent with a name', field: 'navFact:parent', input: { value: 'Om Kari', route: '/om-kari', parent: 'Kari sine tjenester' }, expect: 'kunden sine tjenester' },
@@ -200,7 +199,7 @@ const ROWS = [
   { id: 'nav fact route without a name stays', field: 'navFact:route', input: { value: 'Priser', route: '/priser', parent: 'Tjenester' }, expect: '/priser' },
   { id: 'nav fact parent without a name stays', field: 'navFact:parent', input: { value: 'Priser', route: '/priser', parent: 'Tjenester' }, expect: 'Tjenester' },
 
-  // Round 10: capital letters after a dot are a new sentence, not a domain; aa/oe spellings.
+  // Capital letters after a dot are a new sentence, not a domain; aa/oe spellings; new TLDs.
   { id: 'sentence after a name: .De', field: 'ask', input: 'Ring Kari Fiktivsen.De vil ha ny logo', expect: 'Ring kunden.De vil ha ny logo' },
   { id: 'sentence after a name: .Se', field: 'ask', input: 'Snakk med Kari Fiktivsen.Se forslaget', expect: 'Snakk med kunden.Se forslaget' },
   { id: 'lower-case .se after a name', field: 'ask', input: 'Kari Fiktivsen.se på saken', expect: 'kunden.se på saken' },
@@ -214,36 +213,36 @@ const ROWS = [
   { id: 'å written as aa', names: ['Håkon Åsen'], field: 'ask', input: 'Haakon Aasen ringer', expect: 'kunden ringer' },
   { id: 'ø written as oe', names: ['Bjørn Sørensen'], field: 'ask', input: 'Bjoern Soerensen ringer', expect: 'kunden ringer' },
 
-  // Links that call or message the number (rounds 3-4).
+  // Links that call or message the number.
   { id: 'tel: link', field: 'linkCount', input: 'Ring oss tel:+4740000123', expect: 0 },
   { id: 'sms: link', field: 'linkCount', input: 'Send SMS sms:+4740000123', expect: 0 },
   { id: 'wa.me link', field: 'linkCount', input: 'WhatsApp https://wa.me/4740000123', expect: 0 },
   { id: 'a booking link stays', field: 'linkCount', input: 'Bestill https://booking.example/x', expect: 1 },
   { id: 'tel: goal link', field: 'fact:website.goal.url', input: 'tel:+4740000123', expect: undefined },
 
-  // Directive targets (rounds 3-4).
+  // Directive targets.
   { id: 'page area with a name', field: 'area', input: 'page:om-kari', expect: 'page:om-kunden' },
   { id: 'route with a name', field: 'route', input: '/om-kari', match: /^\/om-[0-9a-f]{6}$/ },
   { id: 'route without a name stays', field: 'route', input: '/priser', expect: '/priser' },
   { id: 'sectionKind with a name', field: 'sectionKind', input: 'kari-portrett', expect: 'portrett' },
   { id: 'pageKind with a name', field: 'pageKind', input: 'kari-side', expect: 'side' },
 
-  // Offer text (round 3).
+  // Offer text.
   { id: 'offer intent headline', field: 'intentHeadline', input: 'Kari Fiktivsen vil ha booking', expect: 'kunden vil ha booking' },
   { id: 'offer intent want', field: 'intentWant', input: 'Ring 400 00 123', expect: 'Ring [nummer]' },
   { id: 'offer includes', field: 'include', input: 'Opplæring for Kari Fiktivsen', expect: 'Opplæring for kunden' },
 
-  // Meeting notes (round 2).
+  // Meeting notes.
   { id: 'promise', field: 'promise', input: 'Vi ringer Kari Fiktivsen på 400 00 123', expect: 'Vi ringer kunden på [nummer]' },
   { id: 'request', field: 'request', input: 'Kari Fiktivsen ønsker nettbutikk', expect: 'kunden ønsker nettbutikk' },
   { id: 'open question', field: 'openQuestion', input: 'Har Kari Fiktivsen egne bilder?', expect: 'Har kunden egne bilder?' },
   { id: 'approval signal', field: 'approvalSignal', input: 'Kari Fiktivsen sa ja', expect: 'kunden sa ja' },
 
-  // Identity and address values (rounds 3-6).
+  // Identity and address values.
   { id: 'brand name from a meeting', field: 'fact:identity.brandName', input: 'Salong Kari Fiktivsen', expect: 'Salong kunden' },
   { id: 'address with c/o', field: 'fact:contact.address', input: 'c/o Kari Fiktivsen, Storgata 1', expect: 'c/o kunden, Storgata 1' },
 
-  // Particles and common-word names (rounds 4-6).
+  // Particles and common-word names.
   { id: 'name with particles', names: ['Anna van der Berg'], field: 'ask', input: 'Anna van der Berg ringer', expect: 'kunden ringer' },
   { id: 'first name of a name with particles', names: ['Anna van der Berg'], field: 'ask', input: 'Snakk med Anna', expect: 'Snakk med kunden' },
   { id: 'particles and a common surname stay', names: ['Anna van der Berg'], field: 'ask', input: 'Hos van der Berg', expect: 'Hos van der Berg' },
@@ -253,12 +252,12 @@ const ROWS = [
   { id: 'Live as a word', names: ['Live Fiktivsen'], field: 'ask', input: 'Live-sending på fredag', expect: 'Live-sending på fredag' },
   { id: 'Max as a word', names: ['Max Fiktivsen'], field: 'ask', input: 'Max 20 bilder', expect: 'Max 20 bilder' },
 
-  // Other name sources (rounds 1-5).
+  // Other name sources.
   { id: 'name from the internal profile store', internal: ['Ola Eiersen'], field: 'ask', input: 'Ola Eiersen ringer', expect: 'kunden ringer' },
   { id: 'first name from the internal profile store', internal: ['Ola Eiersen'], field: 'ask', input: 'Eiersen sa ja', expect: 'kunden sa ja' },
   { id: 'first name shared by the client and staff', staff: ['Kari Selgersen'], field: 'ask', input: 'Kari ringer', expect: 'personen ringer' },
 
-  // Round 11 (reviewer's rows).
+  // File endings, commas before lower-case words or domains, æøå domains, compounds.
   { id: 'Illustrator file is no domain', field: 'fileName', input: 'kari-fiktivsen-logo.ai', expect: 'kunden-logo.ai' },
   { id: 'comma before a lower-case word', names: ['Stein Sand'], field: 'ask', input: 'Vi leverer sand, stein og grus', expect: 'Vi leverer sand, stein og grus' },
   { id: 'comma before a domain', field: 'fact:positioning.story', input: 'Siden til Kari, fiktivsen.no, er fra 2012', expect: 'Siden til kunden, fiktivsen.no, er fra 2012' },
@@ -277,7 +276,7 @@ const ROWS = [
   { id: 'capital TLD after a hyphenated name', field: 'ask', input: 'Se Kari-Fiktivsen.NO', expect: 'Se kunden.NO' },
   { id: 'country code in brackets', field: 'ask', input: 'Ring (+47) 400 00 123', match: /^Ring \(?\[nummer\]\)?$/ },
 
-  // Kundedata and admin values stay (rounds 1-8).
+  // Kundedata and admin values stay.
   { id: 'Kundedata e-mail', field: 'kundedata:companyEmail:contact.email', input: 'post@kari-fiktivsen.example', expect: 'post@kari-fiktivsen.example' },
   { id: 'Kundedata phone equal to the call number', field: 'kundedata:companyPhone:contact.phone', input: '400 00 123', expect: '400 00 123' , keep: 'must stay: Kundedata' },
   { id: 'admin review value', field: 'admin:positioning.toneOfVoice', input: 'Varm, slik Kari Fiktivsen snakker', expect: 'Varm, slik Kari Fiktivsen snakker' , keep: 'must stay: an admin value' },

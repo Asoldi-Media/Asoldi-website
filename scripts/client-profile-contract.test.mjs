@@ -1,4 +1,4 @@
-// Profile contract checks written apart from the builder (intakemgr). They pin the contract, not the implementation.
+// Profile contract checks written apart from the builder. They pin the contract, not the implementation.
 // Contract: docs/contracts/client-profile.md (P0 f3da78d2). Fictional data only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -322,7 +322,7 @@ test('ordinary words, the brand name, emails and links stay as written', () => {
   assert.deepEqual(brief.directives.map((row) => row.ask), ['Skriv Hansen Rør i logoen', 'Bytt e-post til ola@hansenror.example og lenke til facebook.com/ola.hansen', 'kunden vil ha blått']);
   assert.deepEqual(brief.profile.website.edits.map((row) => row.ask).slice(0, 2), ['Skriv Hansen Rør i logoen', 'Bytt e-post til ola@hansenror.example og lenke til facebook.com/ola.hansen']);
   brief = namesBrief({ cl: { contactPerson: 'Kari Fiktiv' }, items: [followUp('Send til kari.fiktiv@firma.example og Kari.Fiktiv@firma.example, bilde Kari-portrett.jpg')] });
-  assert.equal(brief.followUps[0].text, 'Send til kari.fiktiv@firma.example og Kari.Fiktiv@firma.example, bilde kunden-portrett.jpg', 'a lower-case word after the hyphen makes a compound (round 12)');
+  assert.equal(brief.followUps[0].text, 'Send til kari.fiktiv@firma.example og Kari.Fiktiv@firma.example, bilde kunden-portrett.jpg', 'a lower-case word after the hyphen makes a compound');
   brief = namesBrief({ cl: { contactPerson: 'Kari Fiktiv', businessName: 'Kari Fiktiv Frisør AS' }, items: [fact('identity.brandName', 'Kari Fiktiv Frisør', 'workshop'), fact('contact.email', 'kari@fiktiv.example', 'workshop')] });
   assert.equal(brief.facts.identity.brandName, 'Kari Fiktiv Frisør', 'the card brand is kept as written');
   assert.equal(brief.facts.contact.email, 'kari@fiktiv.example');
@@ -365,7 +365,7 @@ test("a '*' block list (defence in depth) blocks meeting phones, phone links and
   assert.deepEqual(brief.facts.importantLinks, []);
 });
 
-// ---------------------------------------------------------------- round 3: more places the pass covers
+// ---------------------------------------------------------------- more places the pass covers
 
 const KARI = { contactPerson: 'Kari Fiktivsen', contactPhone: '+47 000 00 123' };
 
@@ -463,7 +463,7 @@ test('a three-part name is also matched as first + last, and repeated role words
   assert.deepEqual(brief.directives.map((row) => row.ask), ['kunden sender bilder', 'kundens salong', 'kunden ringer']);
 });
 
-// ---------------------------------------------------------------- round 4
+// ---------------------------------------------------------------- streets, capitals and stoplist words
 
 test('ordinary words after a name never count as a street: "alle", "plass" and "vei" right after a name are replaced', () => {
   let brief = namesBrief({ cl: { contactPerson: 'Torleif Fiktivsen' }, items: [ask('Gi Torleif Fiktivsen alle passordene'), ask('Gi Torleif alle passordene'), ask('Torleif Fiktivsen Ola alle'), ask('Torleif vei til suksess')] });
@@ -491,7 +491,7 @@ test('first names that are only names are replaced; a call number written with c
   assert.deepEqual(brief.directives.map((row) => row.ask), ['Ring [nummer]', 'Ring [nummer]', 'Ring 22, 00, 00, 00']);
 });
 
-// ---------------------------------------------------------------- round 6
+// ---------------------------------------------------------------- next-word streets, stored-name forms and comma lists
 
 test('a known name as the next genitive word never makes a street; real streets stay', () => {
   for (const owner of ['Anne Kristine Holt', 'Holt Kristine', 'Kristine Holt']) {
@@ -540,7 +540,7 @@ test('in a comma list only the piece that holds the blocked number is replaced',
   assert.deepEqual(brief.directives.map((row) => row.ask), ['Numrene er 22 33 44 55, [nummer]', 'Åpent 9-16, [nummer]', 'Priser 450, 550, 650. Ring [nummer]', 'Ring [nummer]']);
 });
 
-// ---------------------------------------------------------------- round 7: source fixes and the brief-wide backstop
+// ---------------------------------------------------------------- source fixes and the brief-wide backstop
 
 test('titles and descriptions after a stored name are no name parts', () => {
   const cases = [
@@ -674,21 +674,21 @@ test('the backstop leaves Kundedata and admin-review values alone and counts not
   assert.equal(brief.factSources['positioning.audience'].quote, 'Ring [nummer]');
 });
 
-// Round 8: dueAt, project-document scope rows, dashes and accents in names, number values, published
+// dueAt, project-document scope rows, dashes and accents in names, number values, published
 // fields, newline lists, placeholder numbers and the admin kind.
-const R8_NOW = new Date('2026-12-04T03:00:00Z');
-function r8Brief({ cl = {}, items = [], extra = {}, reviews = {} } = {}) {
+const FIXED_NOW = new Date('2026-12-04T03:00:00Z');
+function fixtureBrief({ cl = {}, items = [], extra = {}, reviews = {} } = {}) {
   return assembleBrief({
     client: { id: 'syn-r8', contactPerson: 'Kari Fiktivsen', contactPhone: '+47 000 00 123', businessName: 'Eksempel Salong AS', ...cl },
     sources: { ...sources({}), ...extra },
     extraction: { items },
     reviews,
-    now: R8_NOW,
+    now: FIXED_NOW,
   });
 }
 
 test('a follow-up due text (LLM free text) loses names and numbers in the brief and in the markdown', () => {
-  const brief = r8Brief({ items: [
+  const brief = fixtureBrief({ items: [
     { ...followUp('Sende tilbud'), dueAt: 'etter Kari Fiktivsen er tilbake' },
     { ...followUp('Ringe kunden'), dueAt: 'fredag, ring 000 00 123' },
     { ...followUp('Ringe igjen'), dueAt: 'fredag, ring 000·00·123' },
@@ -701,7 +701,7 @@ test('a follow-up due text (LLM free text) loses names and numbers in the brief 
 });
 
 test('out-of-scope rows from the project document are meeting text in the brief and in the profile', () => {
-  const brief = r8Brief({ extra: { projectDocument: { todos: [
+  const brief = fixtureBrief({ extra: { projectDocument: { todos: [
     { id: 't1', category: 'Utenfor scope', title: 'Ingen SMS-varsling til 000·00·123', detail: 'x' },
     { id: 't2', category: 'Utenfor scope', title: 'Ikke egen side for Ｋａｒｉ Ｆｉｋｔｉｖｓｅｎ', detail: 'y' },
   ] } } });
@@ -725,7 +725,7 @@ test('a dash between letters is a space in full names, in both layers and both d
     assert.equal(buildRedactor(opts).text(text), 'kunden ringer', `field pass ${stored} / ${text}`);
     assert.equal(createBackstop(opts).clean(text), 'kunden ringer', `backstop ${stored} / ${text}`);
   }
-  const brief = r8Brief({ cl: { contactPerson: 'Anne Kari Berg' }, items: [ask('Anne-Kari Berg vil ha blå knapp')] });
+  const brief = fixtureBrief({ cl: { contactPerson: 'Anne Kari Berg' }, items: [ask('Anne-Kari Berg vil ha blå knapp')] });
   assert.equal(brief.directives[0].ask, 'kunden vil ha blå knapp');
 });
 
@@ -739,7 +739,7 @@ test('full names match without accents in both layers and map back over the whol
   assert.deepEqual(run('Andre Kundesen', 'André Kundesen ringer'), ['kunden ringer', 'kunden ringer']);
   assert.deepEqual(run('André Kundesen', 'Andre\u0301 Kundese\u0301n ringer'), ['kunden ringer', 'kunden ringer']);
   assert.deepEqual(run('André Kundesen', 'Andre Kundesens bilder'), ['kundens bilder', 'kundens bilder']);
-  const brief = r8Brief({ cl: { contactPerson: 'André Kundesen' }, items: [ask('Andre Kundesen skal stå i heroen')] });
+  const brief = fixtureBrief({ cl: { contactPerson: 'André Kundesen' }, items: [ask('Andre Kundesen skal stå i heroen')] });
   assert.equal(brief.directives[0].ask, 'kunden skal stå i heroen');
   // A single name part still follows the per-field rules (accents are for full names only).
   assert.deepEqual(run('André Kundesen', 'Andre ringer'), ['Andre ringer', 'Andre ringer']);
@@ -748,7 +748,7 @@ test('full names match without accents in both layers and map back over the whol
 test('a number value that holds a blocked key drops its stat, and the stat sources follow their entries', () => {
   const blocked = { ...fact('claims.stats', '40000123', 'workshop'), number: 40000123, unit: '', label: 'mobil', quote: 'ring meg på 40000123 etter fem' };
   const kept = { ...fact('claims.stats', '25', 'workshop'), number: 25, unit: 'år', label: 'erfaring', quote: '25 år' };
-  const brief = r8Brief({ cl: { contactPhone: '400 00 123' }, items: [blocked, kept] });
+  const brief = fixtureBrief({ cl: { contactPhone: '400 00 123' }, items: [blocked, kept] });
   assert.deepEqual(brief.facts.claims.stats.map((row) => row.value), [25]);
   assert.equal(brief.factSources['claims.stats[0]'].factId, kept.id);
   assert.equal(brief.factSources['claims.stats[1]'], undefined);
@@ -763,7 +763,7 @@ test('a number value that holds a blocked key drops its stat, and the stat sourc
 });
 
 test('published fields never carry a role word: keywords are dropped and credits emptied; file names and change requests keep it', () => {
-  const brief = r8Brief({ extra: {
+  const brief = fixtureBrief({ extra: {
     seo: { agreedKeywords: [{ keyword: 'fotograf kari fiktivsen', status: 'approved', source: 'sales' }, { keyword: 'portrett oslo', status: 'approved', source: 'sales' }, { keyword: 'ring 000 00 123', status: 'approved', source: 'sales' }] },
     media: [{ id: 'a1', source: 'portal', bucket: 'gallery', fileName: 'Kari Fiktivsen portrett.jpg', credit: 'Foto: Kari Fiktivsen', mime: 'image/jpeg', bytes: 1000, sha256: 'b'.repeat(64) },
       { id: 'a2', source: 'portal', bucket: 'gallery', fileName: 'salong.jpg', credit: 'Foto: Eksempel Studio', mime: 'image/jpeg', bytes: 1000, sha256: 'c'.repeat(64) }],
@@ -799,12 +799,12 @@ test('a placeholder number (one digit repeated) never makes a block key and neve
     assert.equal(buildRedactor(opts).text(text), text);
     assert.equal(createBackstop(opts).clean(text), text);
   }
-  const brief = r8Brief({ cl: { contactPhone: '000 00 000' }, items: [ask('Kr 400 001 230 og Kr 4 000 000 000 i måneden')] });
+  const brief = fixtureBrief({ cl: { contactPhone: '000 00 000' }, items: [ask('Kr 400 001 230 og Kr 4 000 000 000 i måneden')] });
   assert.equal(brief.directives[0].ask, 'Kr 400 001 230 og Kr 4 000 000 000 i måneden');
 });
 
 test('an admin review value is kind admin in factSources, whatever the fact came from', () => {
-  const brief = r8Brief({
+  const brief = fixtureBrief({
     items: [fact('positioning.toneOfVoice', 'Som en venn', 'workshop')],
     reviews: { facts: { 'positioning.toneOfVoice': { status: 'accepted', value: 'Varm og rolig', by: 'anna', at: '2026-12-01T10:00:00.000Z' } } },
   });
@@ -837,11 +837,11 @@ test('the per-field pass replaces only the blocked key and the separators inside
     ['Kr 400 001 230', 'Kr [nummer]'],
   ];
   for (const [text, expected] of cases) assert.equal(redactor.text(text), expected, text);
-  const brief = r8Brief({ cl: { contactPhone: '400 00 123' }, items: [ask('Åpent kl. 10.00 - 16.00 / 400 00 123'), ask('Man-fre 09-17 (400 00 123)')] });
+  const brief = fixtureBrief({ cl: { contactPhone: '400 00 123' }, items: [ask('Åpent kl. 10.00 - 16.00 / 400 00 123'), ask('Man-fre 09-17 (400 00 123)')] });
   assert.deepEqual(brief.directives.map((row) => row.ask), ['Åpent kl. 10.00 - 16.00 / [nummer]', 'Man-fre 09-17 ([nummer])']);
 });
 
-// Round 9: names inside e-mail addresses, URLs and domains, hyphenated brands, ø/æ in names, admin sources.
+// Names inside e-mail addresses, URLs and domains, hyphenated brands, ø/æ in names, admin sources.
 test('a name inside an e-mail address, URL or domain is never changed, in meeting facts, the CMS setup or Kundedata', () => {
   const MBASE = { meetingId: 'm-sales', purpose: 'sales', startedAt: '2026-11-10T09:00:00Z', status: 'active', confidence: 0.9, speaker: 'Kunde' };
   const brief = assembleBrief({
@@ -854,7 +854,7 @@ test('a name inside an e-mail address, URL or domain is never changed, in meetin
       { ...MBASE, id: 'f-000000000004', type: 'fact', path: 'positioning.story', value: 'Kari Fiktivsen ringer, se kari-fiktivsen.example', quote: 'Kari Fiktivsen ringer' },
     ] },
     reviews: {},
-    now: R8_NOW,
+    now: FIXED_NOW,
   });
   assert.equal(brief.facts.contact.email, 'kari-fiktivsen@mail.example');
   assert.equal(brief.facts.socials.instagram, 'https://instagram.example/kari-fiktivsen');
@@ -885,7 +885,7 @@ test('Kundedata addresses, a hyphenated brand and published fields keep their na
     },
     extraction: { items: [{ ...MBASE, id: 'd-000000000001', type: 'directive', kind: 'change', scope: 'element', area: 'hero', ask: 'Bytt bildet i heroen', quote: 'bytt bildet' }] },
     reviews: {},
-    now: R8_NOW,
+    now: FIXED_NOW,
   });
   assert.equal(brief.cmsSetup.productionDomain, 'kari-fiktivsen.example');
   assert.equal(brief.facts.contact.email, 'post@kari-fiktivsen.example');
@@ -933,7 +933,7 @@ test('ø, æ, å and other letters without a mark match their plain form in full
 
 test('an admin review value drops the meeting quote, speaker and meeting from its source and keeps the fact id', () => {
   const item = fact('positioning.toneOfVoice', 'Som en venn', 'workshop');
-  const brief = r8Brief({
+  const brief = fixtureBrief({
     items: [item],
     reviews: { facts: { 'positioning.toneOfVoice': { status: 'accepted', value: 'Varm og rolig', by: 'anna', at: '2026-12-01T10:00:00.000Z' } } },
   });
@@ -944,9 +944,9 @@ test('an admin review value drops the meeting quote, speaker and meeting from it
   assert.equal(validateDeliveryBrief(brief).valid, true, JSON.stringify(validateDeliveryBrief(brief).errors));
 });
 
-// Round 10: the admin logo source and the "domain" key.
+// The admin logo source and the "domain" key.
 test('an admin review of the logo text leaves no meeting quote in the logo source', () => {
-  const brief = r8Brief({
+  const brief = fixtureBrief({
     items: [fact('logo.wordmarkSpec.text', 'Salong Eksempel', 'workshop')],
     reviews: { facts: { 'logo.wordmarkSpec.text': { status: 'accepted', value: 'Eksempel', by: 'anna', at: '2026-12-01T10:00:00.000Z' } } },
   });
@@ -967,4 +967,19 @@ test('a plain "domain" key is no address key; a one-token address value keeps a 
   assert.equal(brief.facts.contact.email, 'kunden', 'a capitalised one-token name at an e-mail key is a name');
   assert.equal(brief.cmsSetup.productionDomain, 'kari-fiktivsen.example');
   assert.equal(brief.seo.url, 'kunden');
+});
+
+test('the profile is trimmed before directives and media: a brief that fits without the profile keeps every directive and media entry', async () => {
+  const { MAX_BRIEF_BYTES, storedBytes } = await import('../lib/delivery-brief/store.js');
+  const ask = (i) => `Endre teksten i seksjon ${i} slik at den forklarer tilbudet tydeligere, med kortere setninger, en tydelig knapp til bestilling og et bilde av lokalet som viser stemningen bedre enn dagens bilde gjør nå.`;
+  for (const [directiveCount, mediaCount] of [[160, 400], [230, 60], [300, 20]]) {
+    const items = Array.from({ length: directiveCount }, (_, i) => ({ id: `dir-${String(i).padStart(12, '0')}`, type: 'directive', kind: 'change', scope: i % 4 ? 'element' : 'section', area: `seksjon-${i}`, route: `/side-${i % 12}`, sectionKind: 'tekst', ask: ask(i), quote: ask(i), speaker: 'Kunde', meetingId: `m${i % 4}`, purpose: 'workshop', startedAt: '2026-11-20T09:00:00Z', confidence: 0.9, status: 'active', priority: 'should' }));
+    const media = Array.from({ length: mediaCount }, (_, i) => ({ id: `media-${i}`, fileName: `bilde-${i}.jpg`, bucket: 'gallery', url: `https://cdn.example/media/${i}.jpg`, bytes: 200000, mime: 'image/jpeg', credit: '' }));
+    const brief = assembleBrief({ client: { id: 'syn-size', businessName: 'Str Salong AS', contactPerson: 'Kari Fiktivsen' }, sources: { ...sources({}), media, staff: [] }, extraction: { items }, reviews: {}, now: new Date('2026-12-04T10:00:00Z') });
+    const withoutProfile = { ...brief, profile: undefined };
+    assert.ok(storedBytes(withoutProfile) <= MAX_BRIEF_BYTES - 8 * 1024, `${directiveCount}/${mediaCount} fits without the profile`);
+    assert.equal(brief.directives.length, directiveCount, `${directiveCount}/${mediaCount} directives`);
+    assert.equal(brief.facts.media.manifest.length, mediaCount, `${directiveCount}/${mediaCount} media`);
+    assert.ok(storedBytes(brief) <= MAX_BRIEF_BYTES, 'the brief fits the store limit');
+  }
 });

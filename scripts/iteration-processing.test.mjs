@@ -415,3 +415,50 @@ test('an empty transcript or a failed extraction keeps pendingIteration for the 
   assert.equal(good.result.wrote, true);
   assert.equal(good.pending || '', '');
 });
+
+// The iteration brief is redacted like the delivery-loop brief (shared briefRedactionInputs).
+const { saveInternalProfilePatch } = await import('../lib/internal-profile/store.js');
+const { mkdirSync, writeFileSync } = await import('node:fs');
+
+function storeOnlyMeeting() {
+  const Q1 = 'Torleif Fiktivsen vil at Sigrid Fiktivdatter skal stå på forsiden.';
+  const Q2 = 'Ring oss på 400 00 222 for bestilling.';
+  const map = {
+    ...emptyMap(),
+    facts: [{ path: 'contact.phone', value: '400 00 222', quote: Q2, speaker: 'Kunde', confidence: 0.9 }],
+    iterations: [{ area: 'forside', ask: 'Torleif Fiktivsen vil ha Sigrid Fiktivdatter på forsiden', keepAsIs: false, quote: Q1, speaker: 'Kunde', confidence: 0.9 }],
+  };
+  return { transcript: [`Kunde: ${Q1}`, `Kunde: ${Q2}`].join('\n'), map };
+}
+
+test('a call number and names only the internal profile store holds never reach the iteration brief', async () => {
+  const dataDir = dataDirFor('iteration-store-');
+  const id = 'client-store-only';
+  const sales = memorySales({ ...clientSeed(id), contactPhone: '+47 400 00 111', contactPerson: 'Ola Fiktivsen' });
+  saveInternalProfilePatch(id, { path: 'internal.callNumber', value: '+47 400 00 222' }, { by: 'admin', dataDir });
+  saveInternalProfilePatch(id, { path: 'internal.ownerName', value: 'Torleif Fiktivsen' }, { by: 'admin', dataDir });
+  saveInternalProfilePatch(id, { path: 'internal.contactPersons', value: [{ name: 'Sigrid Fiktivdatter', role: 'daglig leder', phone: '+47 400 00 333' }] }, { by: 'admin', dataDir });
+  const { transcript, map } = storeOnlyMeeting();
+  await processIterationMeeting({ clientId: id, meetingId: 'meet-store-1', transcript, now: '2026-12-04T10:00:00.000Z', deps: { sales, dataDir, settings: settingsFor(id, 'auto'), llm: llmOf(map), archive: async () => {}, staff: [] } });
+  const latest = join(dataDir, 'delivery-briefs', id, 'latest.json');
+  assert.ok(existsSync(latest), 'the brief is written');
+  const json = readFileSync(latest, 'utf8');
+  assert.equal(json.replace(/\D/g, '').includes('40000222'), false, 'the stored call number');
+  for (const name of ['Torleif', 'Sigrid', 'Fiktivdatter', 'Fiktivsen']) assert.equal(json.includes(name), false, name);
+  assert.equal(JSON.parse(json).facts.contact.phone, '');
+});
+
+test('an unreadable internal profile store writes no iteration brief, and the job is still queued', async () => {
+  const dataDir = dataDirFor('iteration-unreadable-');
+  const id = 'client-store-broken';
+  const sales = memorySales(clientSeed(id));
+  mkdirSync(join(dataDir, 'internal-profiles'), { recursive: true });
+  writeFileSync(join(dataDir, 'internal-profiles', `${id}.json`), '{ not json');
+  const { transcript, map } = storeOnlyMeeting();
+  const warnings = [];
+  const result = await processIterationMeeting({ clientId: id, meetingId: 'meet-broken-1', transcript, now: '2026-12-04T10:00:00.000Z', deps: { sales, dataDir, settings: settingsFor(id, 'auto'), llm: llmOf(map), archive: async () => {}, staff: [], log: { warn: (line) => warnings.push(line) } } });
+  assert.equal(existsSync(join(dataDir, 'delivery-briefs', id, 'latest.json')), false, 'no brief');
+  assert.ok(warnings.some((line) => line.includes('internal-profile-unreadable')), 'logged');
+  assert.ok(result.jobs >= 1, 'the iteration job is queued');
+  assert.equal(listJobs({ dataDir, clientId: id, fresh: true }).length >= 1, true);
+});

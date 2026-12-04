@@ -704,7 +704,7 @@ test('the profile review route rejects internal and unknown paths and records an
   }
 });
 
-// ---------------------------------------------------------------- P1 review round 3
+// ---------------------------------------------------------------- more places the name and number pass covers
 
 const BRIEF_LOG = { warn() {}, info() {}, log() {}, error() {} };
 
