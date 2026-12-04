@@ -62,3 +62,10 @@ Du omformulerer spørsmål for en utvikler som holder et workshop-møte med en k
 - Kundedata is a source, not a speaker: «I Kundedata står det A, workshopen sa B».
 - A single `{kundedata: 'address'}` slot joins address and town, as the Kundedata lens does.
 - Unreadable internal store: besides the lenient loader, the adapter calls `readInternalProfileStoreStrict`. On failure it logs the error code once (no values) and the response carries `staffBox.unreadable: true` and `staffBox.notice` "Interne data kunne ikke leses". Filled or conflicting staff lines are marked `unverified` with a note, because a stored override may be missing from the card-only values. The panel shows the notice in the staff box.
+
+### Kundedata is not redacted, redacted lines are marked, hashed routes are dropped
+
+- The redaction check is skipped for Kundedata (bank values and facts of kind client), because P1 never redacts them. Admin values are still checked: an accepted review can copy redacted derived lists. A conflict candidate of kind client is never redacted.
+- A redacted filled line carries `redacted: true`, and a redacted conflict candidate carries `redacted: true`. The panel summary reads "Spør (verdien er redigert)" without the value, and the conflict list shows "verdien er redigert" in place of the value.
+- A route that ends in `-` plus six hex characters (for example `/side-1711e1`) is a hashed route from P1. It is dropped from spoken route lists; when nothing is left the line says "en ny side". Section and edit routes speak "en ny side".
+- The unreadable-store notice is shown in the staff box summary, so it is visible while the box is collapsed.

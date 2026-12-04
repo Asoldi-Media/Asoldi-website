@@ -46,7 +46,8 @@ function assertCleanSpokenQuotes(guide) {
     assert.doesNotMatch(quote, /står i\s+\./);
     assert.doesNotMatch(quote, /  /);
     assert.doesNotMatch(quote, /\{source\}|\{value\}/);
-    assert.doesNotMatch(quote, /(?<![\p{L}\p{N}])(?:kunden|kundens|selgeren|selgerens|utvikleren|utviklerens|personen|personens)(?![\p{L}\p{N}])/iu);
+    // Kundedata text is never redacted by P1, so a quote that names Kundedata may hold client words.
+    if (!/Kundedata/.test(quote)) assert.doesNotMatch(quote, /(?<![\p{L}\p{N}])(?:kunden|kundens|selgeren|selgerens|utvikleren|utviklerens|personen|personens)(?![\p{L}\p{N}])/iu);
     assert.doesNotMatch(quote, /\[nummer\]/);
     assert.doesNotMatch(quote, /^Kundedata sa |, Kundedata sa /);
   }
@@ -1112,4 +1113,83 @@ test('a single Kundedata address slot joins address and town', () => {
   const line = lineAt(guide, 'business.address');
   assert.equal(line.value, 'Gate 1, Oslo');
   assert.equal(line.quote, 'Adressen er Gate 1, Oslo ifølge Kundedata. Stemmer det?');
+});
+
+test('Kundedata words are spoken, meeting words are not, and redacted lines carry a mark', () => {
+  const bank = { generalInfo: { companyName: 'Fiktiv Bil AS' }, websiteCreatorQuestions: { businessWhat: 'Vi henter kundens bil og leverer den vasket', targetAudience: 'Kunden er ofte en travel småbarnsforelder' } };
+  const clientGuide = buildWorkshopGuide({ questionBank, profile: null, bank });
+  const what = lineAt(clientGuide, 'business.businessWhat');
+  assert.equal(what.status, 'filled');
+  assert.match(what.quote, /Vi henter kundens bil og leverer den vasket/);
+  assert.ok(!what.redacted);
+  assert.doesNotMatch(what.text, /redigert/);
+  assert.match(lineAt(clientGuide, 'business.audience').quote, /Kunden er ofte en travel småbarnsforelder/);
+  const sourced = buildWorkshopGuide({
+    questionBank,
+    profile: { business: { businessWhat: { ref: 'facts.positioning.businessWhat' } }, fieldStatus: { 'business.businessWhat': 'filled' } },
+    facts: { positioning: { businessWhat: 'Vi henter kundens bil' } },
+    factSources: { 'positioning.businessWhat': { kind: 'client' } },
+  });
+  assert.match(lineAt(sourced, 'business.businessWhat').quote, /kundens bil/);
+  const conflict = (kind, purpose) => buildWorkshopGuide({
+    questionBank,
+    profile: {
+      fieldStatus: { 'business.audience': 'conflict' },
+      openQuestions: [{ path: 'business.audience', candidates: [
+        { value: 'Selgeren av en bolig i Oslo', kind },
+        { value: 'Boligselgere i Oslo', kind: 'transcript', purpose: 'workshop' },
+      ].map((candidate) => (purpose ? { ...candidate, purpose } : candidate)) }],
+    },
+  });
+  const clientConflict = lineAt(conflict('client'), 'business.audience');
+  assert.match(clientConflict.quote, /^I Kundedata står det Selgeren av en bolig i Oslo, workshopen sa Boligselgere i Oslo/);
+  assert.ok(!clientConflict.candidates[0].redacted);
+  assertCleanSpokenQuotes(conflict('client'));
+  const meeting = buildWorkshopGuide({
+    questionBank,
+    profile: { business: { businessWhat: 'kunden driver salongen' }, fieldStatus: { 'business.businessWhat': 'filled' }, factSources: { 'business.businessWhat': { kind: 'transcript', purpose: 'workshop' } } },
+  });
+  const spokenOnly = lineAt(meeting, 'business.businessWhat');
+  assert.equal(spokenOnly.redacted, true);
+  assert.doesNotMatch(spokenOnly.quote, /kunden/);
+  const admin = buildWorkshopGuide({
+    questionBank,
+    profile: { business: { businessWhat: 'kunden driver salongen' }, fieldStatus: { 'business.businessWhat': 'filled' }, setBy: { 'business.businessWhat': 'admin:fiktiv' } },
+  });
+  assert.equal(lineAt(admin, 'business.businessWhat').redacted, true);
+  const meetingConflict = lineAt(conflict('transcript', 'sales'), 'business.audience');
+  assert.equal(meetingConflict.candidates[0].redacted, true);
+  assert.equal(meetingConflict.candidates[1].redacted, undefined);
+  assert.match(meetingConflict.text, /^Brukes nå: verdien er redigert/);
+  assert.doesNotMatch(meetingConflict.quote, /Selgeren/);
+});
+
+test('a route that P1 hashed is not spoken in route lists; an empty result says en ny side', () => {
+  const some = buildWorkshopGuide({
+    questionBank,
+    profile: { website: { pages: { important: ['/side-1711e1', '/kontakt'] } }, fieldStatus: { 'website.pages.important': 'filled' }, setBy: { 'website.pages.important': 'admin:fiktiv' } },
+  });
+  const line = lineAt(some, 'website.pages.important');
+  assert.match(line.quote, /kontaktsiden/);
+  assert.doesNotMatch(line.quote, /side-1711e1|siden \//);
+  const none = buildWorkshopGuide({
+    questionBank,
+    profile: { website: { pages: { important: ['/side-1711e1'] } }, fieldStatus: { 'website.pages.important': 'filled' }, setBy: { 'website.pages.important': 'admin:fiktiv' } },
+  });
+  const empty = lineAt(none, 'website.pages.important');
+  assert.equal(empty.status, 'filled');
+  assert.match(empty.quote, /en ny side/);
+  assert.doesNotMatch(empty.quote, /side-1711e1/);
+  const text = buildWorkshopGuide({
+    questionBank,
+    profile: { website: { pages: { important: '/om-81327a, /priser' } }, fieldStatus: { 'website.pages.important': 'filled' }, setBy: { 'website.pages.important': 'admin:fiktiv' } },
+  });
+  assert.doesNotMatch(lineAt(text, 'website.pages.important').quote, /81327a/);
+  assert.match(lineAt(text, 'website.pages.important').quote, /prissiden/);
+  const edit = buildWorkshopGuide({
+    questionBank,
+    profile: { website: { edits: [{ target: '/side-1711e1', ask: 'Ny overskrift' }] }, fieldStatus: { 'website.edits': 'filled' }, setBy: { 'website.edits': 'admin:fiktiv' } },
+  });
+  assert.doesNotMatch(lineAt(edit, 'website.edits').quote, /side-1711e1/);
+  assert.match(lineAt(edit, 'website.edits').quote, /en ny side/);
 });

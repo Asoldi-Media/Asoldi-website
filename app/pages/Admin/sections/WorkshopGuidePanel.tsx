@@ -12,7 +12,8 @@ type GuideLine = {
   status?: 'open' | 'filled' | 'conflict';
   value?: string;
   source?: string;
-  candidates?: { value?: string; source?: string }[];
+  redacted?: boolean;
+  candidates?: { value?: string; source?: string; redacted?: boolean }[];
   spoken?: boolean;
   staffLine?: string;
   dataSet?: string;
@@ -50,6 +51,7 @@ function toLine(line: GuideLine) {
     fieldPath: line.fieldPath,
     status: line.status,
     value: line.value,
+    redacted: line.redacted,
     source: line.source,
     candidates: line.candidates,
     spoken: line.spoken,

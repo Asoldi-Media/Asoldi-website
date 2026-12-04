@@ -2,7 +2,7 @@ import { type ReactNode } from 'react';
 import { AlertCircle, ChevronRight } from 'lucide-react';
 
 export type ScriptItem = { lead?: string; text?: string; quote?: string };
-export type ScriptCandidate = { value?: string; source?: string };
+export type ScriptCandidate = { value?: string; source?: string; redacted?: boolean };
 export type ScriptLine = {
   text?: string;
   quote?: string;
@@ -11,6 +11,7 @@ export type ScriptLine = {
   fieldPath?: string;
   status?: 'open' | 'filled' | 'conflict';
   value?: string;
+  redacted?: boolean;
   source?: string;
   candidates?: ScriptCandidate[];
   spoken?: boolean;
@@ -29,6 +30,10 @@ type Props = {
 };
 
 function bekreftSummary(line: ScriptLine) {
+  if (line.redacted) {
+    const from = String(line.source || '').trim();
+    return from ? `Spør (verdien er redigert, fra ${from})` : 'Spør (verdien er redigert)';
+  }
   const value = String(line.value || '').trim();
   const source = String(line.source || '').trim();
   if (value && source) return `Bekreft: ${value} (fra ${source})`;
@@ -125,7 +130,7 @@ function renderLine(
                 key={`${stageTitle}-${lineIndex}-${index}`}
                 className={index === 0 && !muted ? 'font-medium text-[#FF5B00]' : muted ? 'text-[#6B7280]' : 'text-[#374151]'}
               >
-                {candidate.value}
+                {candidate.redacted ? 'verdien er redigert' : candidate.value}
                 {candidate.source ? ` (${candidate.source})` : ''}
                 {index === 0 ? ' — brukes nå' : ''}
               </li>
@@ -174,8 +179,8 @@ function StaffBox({ box, onLineAction }: { box: ScriptSection; onLineAction?: Pr
       <summary className="cursor-pointer font-medium text-[#374151]">
         {box.title || 'Internt'}
         {box.goal ? <span className="font-normal text-[#6B7280]"> ({box.goal})</span> : null}
+        {box.notice ? <span className="ml-2 font-medium text-[#B45309]">{box.notice}</span> : null}
       </summary>
-      {box.notice ? <p className="mt-1.5 font-medium text-[#B45309]">{box.notice}</p> : null}
       <ul className="mt-1.5 list-disc space-y-1.5 pl-4">
         {(box.lines || []).map((line, lineIndex) => renderLine(line, box.title || 'Internt', lineIndex, onLineAction))}
       </ul>

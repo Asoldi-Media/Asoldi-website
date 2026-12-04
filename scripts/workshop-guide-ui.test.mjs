@@ -429,3 +429,30 @@ test('WorkshopGuidePanel renders the open and confirm counts from fetch', async 
     globalThis.fetch = previous;
   }
 });
+
+test('the unreadable notice sits in the staff box summary, and a redacted line hides its value', () => {
+  const html = renderToStaticMarkup(createElement(MeetingScriptAside, {
+    title: 'Workshop-guide',
+    sections: [{
+      title: 'Bedrift',
+      lines: [
+        { status: 'filled', spoken: true, value: 'kunden driver salongen', source: 'workshopen', redacted: true, text: 'kunden driver salongen (fra workshopen) (redigert, ikke les opp)', quote: 'Hva gjør dere?' },
+        {
+          status: 'conflict',
+          spoken: true,
+          text: 'Brukes nå: verdien er redigert (salgsmøtet)',
+          quote: 'Hva er riktig?',
+          candidates: [{ value: 'Ring kunden', source: 'salgsmøtet', redacted: true }, { value: 'Book time', source: 'demoen' }],
+        },
+      ],
+    }],
+    staffBox: { title: 'Internt', goal: '1 felt åpne', notice: 'Interne data kunne ikke leses', lines: [{ dataSet: 'internal', status: 'open', spoken: false, text: 'Hvilket nummer ringer vi?' }] },
+  }));
+  const summaries = [...html.matchAll(/<summary[^>]*>(.*?)<\/summary>/g)].map((match) => match[1].replace(/<[^>]+>/g, ''));
+  assert.ok(summaries.some((text) => text === 'Spør (verdien er redigert, fra workshopen)'), summaries.join(' | '));
+  assert.ok(summaries.every((text) => !/Bekreft: kunden/.test(text)));
+  assert.ok(summaries.some((text) => /Internt.*Interne data kunne ikke leses/.test(text)), 'notice is in the summary');
+  assert.doesNotMatch(html, /Ring kunden/);
+  assert.match(html, /verdien er redigert \(salgsmøtet\)/);
+  assert.match(html, /Book time \(demoen\)/);
+});
