@@ -116,8 +116,27 @@ test('email includes a video link and the summary, never the transcript text or 
     assert.equal(email.text.includes(line), false, `transcript line in text: ${line}`);
     assert.equal(email.html.includes(line), false, `transcript line in html: ${line}`);
   }
+  for (const sentence of TRANSCRIPT.sentences) {
+    assert.equal(email.text.includes(sentence.text), false, `transcript text in text: ${sentence.text}`);
+    assert.equal(email.html.includes(sentence.text), false, `transcript text in html: ${sentence.text}`);
+  }
+  assert.match(email.text, /Sammendrag:\nVi gikk gjennom nettsiden\./);
+  assert.match(email.text, /- Send tilbud/);
   assert.match(email.text, /Fullt transkript: åpne møtet i Fireflies/);
+  assert.match(email.html, /Fullt transkript: åpne møtet i Fireflies/);
   assert.deepEqual(record.actionItems, ['Send tilbud', 'Book oppfølging']);
+});
+
+test('a meeting without a summary still mails no transcript text', () => {
+  const record = buildFirefliesMeetingRecord({ event: 'meeting.summarized' }, { ...TRANSCRIPT, summary: {} });
+  const email = buildFirefliesNotifyEmail(record, 'ansatte@asoldi.com');
+  assert.equal(email.attachments.length, 0);
+  assert.equal('transcript' in email, false);
+  for (const sentence of TRANSCRIPT.sentences) {
+    assert.equal(email.text.includes(sentence.text), false, `transcript text in text: ${sentence.text}`);
+    assert.equal(email.html.includes(sentence.text), false, `transcript text in html: ${sentence.text}`);
+  }
+  assert.match(email.text, /Fullt transkript: åpne møtet i Fireflies/);
 });
 
 test('transcript lines keep speaker names', () => {
@@ -737,6 +756,9 @@ test('a copy that is not final is stored and linked, and e-mailed once it is fin
   assert.equal(second.sent, true);
   assert.equal(sent.length, 1);
   assert.match(sent[0].text, /Sammendrag:\nKunden vil ha ny nettside\./);
+  assert.equal(sent[0].text.includes('Vi trenger en ny nettside'), false, 'transcript text in the sent mail');
+  assert.equal(sent[0].html.includes('Vi trenger en ny nettside'), false, 'transcript text in the sent html');
+  assert.equal((sent[0].attachments || []).length, 0);
   assert.equal(ff.readFirefliesNotifyState(id).state, 'sent');
 });
 

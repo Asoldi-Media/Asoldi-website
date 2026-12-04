@@ -37,6 +37,18 @@ test('Fathom email includes a video link, not a video file', () => {
     assert.equal(email.html.includes(words), false, `transcript in html: ${words}`);
   }
   assert.match(email.text, /Fullt transkript: åpne møtet i Fathom/);
+  assert.match(email.text, /Vi gikk gjennom nettsiden\./);
+  assert.match(email.text, /- Send tilbud/);
+});
+
+test('a Fathom meeting without a summary still mails no transcript text', () => {
+  const email = buildFathomNotifyEmail({ ...SAMPLE, summary: null }, 'ansatte@asoldi.com');
+  assert.equal(email.attachments.length, 0);
+  for (const words of ['Hei, takk for møtet.', 'Takk selv.']) {
+    assert.equal(email.text.includes(words), false, `transcript in text: ${words}`);
+    assert.equal(email.html.includes(words), false, `transcript in html: ${words}`);
+  }
+  assert.match(email.text, /Fullt transkript: åpne møtet i Fathom/);
 });
 
 test('transcript lines keep speaker names', () => {
