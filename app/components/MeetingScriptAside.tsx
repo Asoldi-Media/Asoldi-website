@@ -12,6 +12,7 @@ export type ScriptLine = {
   status?: 'open' | 'filled' | 'conflict';
   value?: string;
   redacted?: boolean;
+  redactedPart?: boolean;
   source?: string;
   candidates?: ScriptCandidate[];
   spoken?: boolean;
@@ -32,7 +33,8 @@ type Props = {
 function bekreftSummary(line: ScriptLine) {
   if (line.redacted) {
     const from = String(line.source || '').trim();
-    return from ? `Spør (verdien er redigert, fra ${from})` : 'Spør (verdien er redigert)';
+    const lead = line.redactedPart ? 'Bekreft (noe er redigert' : 'Spør (verdien er redigert';
+    return from ? `${lead}, fra ${from})` : `${lead})`;
   }
   const value = String(line.value || '').trim();
   const source = String(line.source || '').trim();

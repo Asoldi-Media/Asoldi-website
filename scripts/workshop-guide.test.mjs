@@ -46,8 +46,12 @@ function assertCleanSpokenQuotes(guide) {
     assert.doesNotMatch(quote, /står i\s+\./);
     assert.doesNotMatch(quote, /  /);
     assert.doesNotMatch(quote, /\{source\}|\{value\}/);
-    // Kundedata text is never redacted by P1, so a quote that names Kundedata may hold client words.
-    if (!/Kundedata/.test(quote)) assert.doesNotMatch(quote, /(?<![\p{L}\p{N}])(?:kunden|kundens|selgeren|selgerens|utvikleren|utviklerens|personen|personens)(?![\p{L}\p{N}])/iu);
+    // Kundedata text is never redacted by P1: strip only the Kundedata clause or sentence and check the rest.
+    const rest = quote.includes('Kundedata')
+      ? quote.replace(/[Ii] Kundedata står det .*?(?=, [^,]*? sa |\. (?:Hva|Hvilken|Stemmer)|\.$)/, '')
+        .split(/(?<=[.?!])\s+/).filter((sentence) => !sentence.includes('Kundedata')).join(' ')
+      : quote;
+    assert.doesNotMatch(rest, /(?<![\p{L}\p{N}])(?:kunden|kundens|selgeren|selgerens|utvikleren|utviklerens|personen|personens)(?![\p{L}\p{N}])/iu);
     assert.doesNotMatch(quote, /\[nummer\]/);
     assert.doesNotMatch(quote, /^Kundedata sa |, Kundedata sa /);
   }
@@ -1192,4 +1196,49 @@ test('a route that P1 hashed is not spoken in route lists; an empty result says 
   });
   assert.doesNotMatch(lineAt(edit, 'website.edits').quote, /side-1711e1/);
   assert.match(lineAt(edit, 'website.edits').quote, /en ny side/);
+});
+
+test('an admin accept of a redacted meeting value over a Kundedata fact is not spoken or labelled Kundedata', async () => {
+  const { assembleBrief } = await import('../lib/delivery-brief/assemble.js');
+  const client = { id: 'syn-p2-r6', businessName: 'Fiktiv Bil AS', contactPerson: 'Kari Fiktivsen', contactPhone: '+47 000 00 123' };
+  const bank = { generalInfo: { companyName: 'Fiktiv Bil AS' }, websiteCreatorQuestions: { businessWhat: 'Vi vasker biler', toneOfVoice: 'Rolig' } };
+  const sources = { meetings: [], parts: { meetings: [] }, bank, media: [], seo: {}, cmsSetup: null, changeRequests: [], projectDocument: null, staff: [] };
+  const item = { id: 'f-000000000001', type: 'fact', path: 'positioning.businessWhat', value: 'Kari Fiktivsen driver salongen alene', quote: 'Kari driver', speaker: 'Kunde', meetingId: 'm-workshop', purpose: 'workshop', startedAt: '2026-11-20T09:00:00Z', status: 'active', confidence: 0.9 };
+  const reviews = { facts: { 'positioning.businessWhat': { status: 'accepted', value: 'kunden driver salongen alene', by: 'admin:ada' } } };
+  const brief = assembleBrief({ client, sources, extraction: { items: [item] }, reviews, now: new Date('2026-12-04T03:00:00Z') });
+  const guide = buildWorkshopGuide({ questionBank, profile: brief.profile, facts: brief.facts, factSources: brief.factSources, bank });
+  const line = lineAt(guide, 'business.businessWhat');
+  assert.equal(line.redacted, true);
+  assert.equal(line.quote, questionBank.entries.find((row) => row.fieldPath === 'business.businessWhat').question);
+  assert.notEqual(line.source, 'Kundedata');
+  assert.doesNotMatch(line.quote, /Kundedata|kunden/);
+  assertCleanSpokenQuotes(guide);
+  const plain = assembleBrief({ client, sources, extraction: { items: [item] }, reviews: {}, now: new Date('2026-12-04T03:00:00Z') });
+  const unreviewed = buildWorkshopGuide({ questionBank, profile: plain.profile, facts: plain.facts, factSources: plain.factSources, bank });
+  assertCleanSpokenQuotes(unreviewed);
+  const reviewedCandidate = buildWorkshopGuide({
+    questionBank,
+    bank: { websiteCreatorQuestions: { targetAudience: 'Selgeren av en bolig' } },
+    profile: {
+      fieldStatus: { 'business.audience': 'conflict' },
+      openQuestions: [{ path: 'business.audience', candidates: [
+        { value: 'Selgeren av en bolig', kind: 'client', reviewedBy: 'admin:ada' },
+        { value: 'Boligselgere', kind: 'transcript', purpose: 'workshop' },
+      ] }],
+    },
+  });
+  assert.equal(lineAt(reviewedCandidate, 'business.audience').candidates[0].redacted, true);
+});
+
+test('hashed routes need a hex letter, and dropped ones are counted in the spoken list', () => {
+  const guide = (important) => buildWorkshopGuide({
+    questionBank,
+    profile: { website: { pages: { important } }, fieldStatus: { 'website.pages.important': 'filled' }, setBy: { 'website.pages.important': 'admin:fiktiv' } },
+  });
+  assert.match(lineAt(guide(['/julesalg-241224']), 'website.pages.important').quote, /siden \/julesalg-241224/);
+  assert.match(lineAt(guide(['/kontakt', '/side-1711e1', '/om-81327a']), 'website.pages.important').quote, /kontaktsiden og 2 nye sider/);
+  assert.match(lineAt(guide(['/kontakt', '/side-1711e1']), 'website.pages.important').quote, /kontaktsiden og en ny side/);
+  const two = lineAt(guide(['/side-1711e1', '/om-81327a']), 'website.pages.important').quote;
+  assert.match(two, /2 nye sider/);
+  assert.doesNotMatch(two, /en ny side/);
 });

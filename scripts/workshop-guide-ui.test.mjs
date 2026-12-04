@@ -456,3 +456,16 @@ test('the unreadable notice sits in the staff box summary, and a redacted line h
   assert.match(html, /verdien er redigert \(salgsmøtet\)/);
   assert.match(html, /Book time \(demoen\)/);
 });
+
+test('a partly redacted list says Bekreft (noe er redigert) and a fully redacted one says Spør', () => {
+  const html = renderToStaticMarkup(createElement(MeetingScriptAside, {
+    title: 'Workshop-guide',
+    sections: [{ title: 'Sider', lines: [
+      { status: 'filled', spoken: true, value: 'kontaktsiden, Om kunden', source: 'workshopen', redacted: true, redactedPart: true, text: 'x', quote: 'Vi har kontaktsiden. Stemmer det?' },
+      { status: 'filled', spoken: true, value: 'Om kunden', source: 'workshopen', redacted: true, text: 'x', quote: 'Trenger dere nye sider?' },
+    ] }],
+  }));
+  const summaries = [...html.matchAll(/<summary[^>]*>(.*?)<\/summary>/g)].map((match) => match[1].replace(/<[^>]+>/g, ''));
+  assert.ok(summaries.includes('Bekreft (noe er redigert, fra workshopen)'), summaries.join(' | '));
+  assert.ok(summaries.includes('Spør (verdien er redigert, fra workshopen)'));
+});

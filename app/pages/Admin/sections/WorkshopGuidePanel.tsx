@@ -13,6 +13,7 @@ type GuideLine = {
   value?: string;
   source?: string;
   redacted?: boolean;
+  redactedPart?: boolean;
   candidates?: { value?: string; source?: string; redacted?: boolean }[];
   spoken?: boolean;
   staffLine?: string;
@@ -52,6 +53,7 @@ function toLine(line: GuideLine) {
     status: line.status,
     value: line.value,
     redacted: line.redacted,
+    redactedPart: line.redactedPart,
     source: line.source,
     candidates: line.candidates,
     spoken: line.spoken,

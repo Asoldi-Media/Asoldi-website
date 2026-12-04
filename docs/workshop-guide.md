@@ -69,3 +69,7 @@ Du omformulerer spørsmål for en utvikler som holder et workshop-møte med en k
 - A redacted filled line carries `redacted: true`, and a redacted conflict candidate carries `redacted: true`. The panel summary reads "Spør (verdien er redigert)" without the value, and the conflict list shows "verdien er redigert" in place of the value.
 - A route that ends in `-` plus six hex characters (for example `/side-1711e1`) is a hashed route from P1. It is dropped from spoken route lists; when nothing is left the line says "en ny side". Section and edit routes speak "en ny side".
 - The unreadable-store notice is shown in the staff box summary, so it is visible while the box is collapsed.
+
+- A fact of kind client counts as Kundedata only when it has no `reviewedBy` and its value equals the Kundedata value for that field (when there is one). An admin accept of a meeting value keeps kind client but is checked for redaction and is not labelled Kundedata. The same holds for conflict candidates of kind client.
+- A hashed route needs a hex letter in its six-character suffix (`/julesalg-241224` is a real route). Dropped hashed routes are counted: "kontaktsiden og 2 nye sider", or "2 nye sider" alone, and "en ny side" for one.
+- A partly redacted list sets `redactedPart`; the panel summary then reads "Bekreft (noe er redigert…)" instead of "Spør (verdien er redigert…)".
