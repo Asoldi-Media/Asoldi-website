@@ -7,12 +7,12 @@
   "website.goal.category": "call",
   "website.goal.text": "Ring oss",
   "website.goal.url": "tel:+47000000111",
-  "website.domain.name": "rorlegger-nord.example.no",
+  "website.domain.name": "rorlegger-nord.example",
   "website.domain.ownership": "buy",
   "website.outOfScope": ["Nettbutikk"],
   "website.sections": [
     { "route": "/", "sectionKind": "blog", "action": "drop", "note": "Bloggen bort" },
-    { "route": "/", "sectionKind": "reviews", "action": "keep", "note": "Behold anmeldelsene" }
+    { "route": "/", "sectionKind": "reviews", "action": "keep", "note": "" }
   ],
   "website.pages.important": ["/kontakt"],
   "website.pages.new": [{ "title": "Vakttelefon", "route": "/vakt", "cloneFrom": "" }],

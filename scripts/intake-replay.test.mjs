@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,7 +31,7 @@ test('stub replay scores the fixture and does not print the transcript', () => {
     assert.equal(client.fields['website.goal.category'].status, 'conflict');
     assert.equal(client.fields['website.goal.category'].quoteVerified, true);
     assert.equal(client.fields['website.goal.category'].match, true);
-    assert.equal(client.fields['website.domain.name'].got, 'rorlegger-nord.example.no');
+    assert.equal(client.fields['website.domain.name'].got, 'rorlegger-nord.example');
     assert.equal(client.fields['website.domain.ownership'].got, 'buy');
     assert.deepEqual(client.conflicts.sort(), ['website.goal.category', 'website.goal.text']);
     const expected = JSON.parse(readFileSync(join(fixtures, 'rorlegger-nord', 'expected.json'), 'utf8'));
@@ -42,7 +42,25 @@ test('stub replay scores the fixture and does not print the transcript', () => {
     assert.equal(report.overall.filledPct >= 80, true);
     const printed = `${result.stdout}${result.stderr}`;
     assert.equal(printed.includes(sentence), false);
+    assert.equal(printed.includes('+47000000111'), false);
+    assert.equal(printed.includes('•••11'), true);
     assert.equal(readFileSync(join(out, 'report.json'), 'utf8').includes(sentence), false);
+    assert.equal(readFileSync(join(out, 'report.json'), 'utf8').includes('+47000000111'), true);
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test('record without live is refused and writes nothing into the fixtures', () => {
+  const out = mkdtempSync(join(tmpdir(), 'asoldi-intake-replay-'));
+  const answers = join(fixtures, 'rorlegger-nord', 'answers');
+  const before = readdirSync(answers).sort();
+  try {
+    const result = spawnSync(process.execPath, [script, '--fixtures', fixtures, '--out', out, '--record'], { cwd: repo, encoding: 'utf8' });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /--record needs --live/);
+    assert.equal(existsSync(join(out, 'answers')), false);
+    assert.deepEqual(readdirSync(answers).sort(), before);
   } finally {
     rmSync(out, { recursive: true, force: true });
   }

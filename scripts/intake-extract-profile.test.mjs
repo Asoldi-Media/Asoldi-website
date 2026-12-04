@@ -45,6 +45,12 @@ test('prompts differ by purpose, carry the goal rules, and the hash follows the 
     assert.match(prompt.system, /never guessed/);
   }
   assert.match(booker.system, /meeting booker/);
+  assert.match(booker.system, /only when the client states it/);
+  assert.equal(/any hint/.test(booker.system), false);
+  assert.match(booker.system, /bestille time/);
+  assert.match(booker.system, /pris på jobben/);
+  assert.match(booker.system, /vakttelefon/);
+  assert.match(booker.system, /quote, not contact/);
   assert.match(sales.system, /website\.outOfScope/);
   assert.match(sales.system, /website\.routing\.nav/);
   assert.match(workshop.system, /website\.outOfScope/);
@@ -82,6 +88,20 @@ test('an invalid goal category is dropped, call is kept, and a domain url become
     ['website.goal.category', 'call'],
     ['website.domain.name', 'example.no'],
   ]);
+});
+
+test('a domain keeps unicode, and a mail address or a free-mail or agency host is dropped', () => {
+  const fact = (value) => ({ path: 'website.domain.name', value, quote: 'et sitat', speaker: 'Kunde' });
+  const kept = (value) => normalizeMapOutput({ ...emptyAnswer(), facts: [fact(value)] }).items.map((item) => item.value);
+  assert.deepEqual(kept('rørlegger-nord.example'), ['rørlegger-nord.example']);
+  assert.deepEqual(kept('https://www.Rørlegger-Nord.example/om'), ['rørlegger-nord.example']);
+  assert.deepEqual(kept('example.no'), ['example.no']);
+  for (const blocked of [
+    'gmail.com', 'hotmail.com', 'outlook.com', 'live.no', 'online.no', 'yahoo.com', 'icloud.com',
+    'asoldi.com', 'asoldi.no', 'www.gmail.com', 'post@verksted.example', 'navn@rorlegger.example',
+  ]) {
+    assert.deepEqual(kept(blocked), [], blocked);
+  }
 });
 
 test('nav and out-of-scope facts parse, and invalid ones are dropped', () => {
@@ -212,7 +232,10 @@ const sales = await import('../data/sales.js');
 const routes = await import('../lib/routes/brief-routes.js');
 const { defaultAutomationSettings } = await import('../data/automation-settings.js');
 const { testReleases } = await import('./fixtures/test-releases.mjs');
-const { readStoredFirefliesMeeting } = await import('../lib/fireflies-webhook.js');
+const fireflies = await import('../lib/fireflies-webhook.js');
+const { readStoredFirefliesMeeting } = fireflies;
+const followUp = await import('../lib/fireflies-pull-followup.js');
+const { createFirefliesLinker, setFirefliesLinkerProvider } = await import('../lib/fireflies-linking.js');
 
 function settingsWith(brief, extra = {}) {
   const settings = defaultAutomationSettings();
@@ -294,6 +317,12 @@ test('the booker transcript route follows the Maker guards, stores once, and nev
 
   const on = await serveBooker({ settings: settingsWith({ enabled: true, mode: 'auto' }, { pilotClientIds: ['syn-booker'] }) });
   const spy = spyConsole();
+  const linkedCalls = [];
+  const linker = createFirefliesLinker({
+    sales,
+    onLinked: (clientId, meetingId) => linkedCalls.push({ clientId, meetingId }),
+  });
+  setFirefliesLinkerProvider(() => linker);
   try {
     const missing = await on.call('/api/maker/clients/syn-missing/booker-transcript', { body: { provider: 'soniox', transcript: TRANSCRIPT } });
     assert.equal(missing.status, 403);
@@ -307,29 +336,124 @@ test('the booker transcript route follows the Maker guards, stores once, and nev
     assert.equal(huge.status, 413);
     assert.equal((await huge.json()).code, 'transcript-too-large');
 
+    const meetingId = `booker-${sha256(TRANSCRIPT).slice(0, 16)}`;
     const stored = await on.call('/api/maker/clients/syn-booker/booker-transcript', {
-      body: { provider: 'soniox', meetingId: 'ror-booker-1', startedAt: '2026-09-01T09:00:00.000Z', transcript: TRANSCRIPT, durationSec: 180, language: 'nb' },
+      body: { provider: 'soniox', meetingId: 'ror-booker-1', startedAt: new Date().toISOString(), transcript: TRANSCRIPT, durationSec: 180, language: 'nb' },
     });
     assert.equal(stored.status, 200);
     const first = await stored.json();
-    assert.deepEqual(first, { stored: true, meetingId: 'ror-booker-1' });
-    const record = readStoredFirefliesMeeting('ror-booker-1');
+    assert.deepEqual(first, { stored: true, meetingId });
+    const record = readStoredFirefliesMeeting(meetingId);
     assert.equal(record.transcript, TRANSCRIPT);
     assert.equal(record.purpose, 'booker');
+    assert.equal(record.title, 'Booker-samtale');
+    assert.equal(record.sourceMeetingId, 'ror-booker-1');
+    assert.notEqual(record.meetingId, 'ror-booker-1');
     const linked = sales.getSalesClientById('syn-booker');
-    assert.equal(linked.meetings.find((row) => row.meetingId === 'ror-booker-1').purpose, 'booker');
+    assert.equal(linked.meetings.find((row) => row.meetingId === meetingId).purpose, 'booker');
+    assert.equal(linkedCalls.length, 1);
+    assert.deepEqual(linkedCalls[0], { clientId: 'syn-booker', meetingId });
+    assert.equal(fireflies.wasFirefliesMeetingNotified(meetingId), true);
+    const candidates = followUp.firefliesFollowUpCandidates([record], { isNotified: () => false });
+    assert.equal(candidates.notify.includes(meetingId), false);
 
     const again = await on.call('/api/maker/clients/syn-booker/booker-transcript', {
       body: { provider: 'soniox', meetingId: 'ror-booker-2', transcript: TRANSCRIPT },
     });
     assert.equal(again.status, 200);
-    assert.deepEqual(await again.json(), { stored: false, duplicate: true, meetingId: 'ror-booker-1' });
+    assert.deepEqual(await again.json(), { stored: false, duplicate: true, meetingId });
     assert.equal(sales.getSalesClientById('syn-booker').meetings.filter((row) => row.purpose === 'booker').length, 1);
+
+    const padded = await on.call('/api/maker/clients/syn-booker/booker-transcript', {
+      body: { provider: 'soniox', meetingId: 'ror-booker-3', transcript: `${TRANSCRIPT}\n` },
+    });
+    assert.equal(padded.status, 200);
+    assert.deepEqual(await padded.json(), { stored: false, duplicate: true, meetingId });
+    assert.equal(sales.getSalesClientById('syn-booker').meetings.filter((row) => row.meetingId === meetingId).length, 1);
+
+    const otherClient = sales.createSalesClient({ id: 'syn-booker-b', businessName: 'Synk Bakeri' });
+    const salesId = 'ff-syn-sales';
+    const workshopId = 'ff-syn-workshop';
+    fireflies.storeFirefliesMeeting({
+      meetingId: salesId, purpose: 'sales', title: 'Salgsmøte', transcript: 'Selger: En salgssamtale om nettsiden.',
+      summaryStatus: 'processed', final: true, startedAt: new Date().toISOString(),
+    });
+    fireflies.storeFirefliesMeeting({
+      meetingId: workshopId, purpose: 'workshop', title: 'Verksted', transcript: 'Verksted: Vi går gjennom siden.',
+      summaryStatus: 'processed', final: true, startedAt: new Date().toISOString(),
+    });
+    sales.linkMeetingToSalesClient(otherClient.id, { meetingId: salesId, purpose: 'sales', title: 'Salgsmøte', hasTranscript: true, sentenceCount: 1, linkedBy: 'manual' });
+    sales.linkMeetingToSalesClient(otherClient.id, { meetingId: workshopId, purpose: 'workshop', title: 'Verksted', hasTranscript: true, sentenceCount: 1, linkedBy: 'manual' });
+    const beforeRows = JSON.stringify(sales.getSalesClientById(otherClient.id).meetings);
+    const named = await on.call('/api/maker/clients/syn-booker/booker-transcript', {
+      body: { provider: 'soniox', meetingId: salesId, transcript: 'Kunde: Dette er en annen bookersamtale om rør.' },
+    });
+    assert.equal(named.status, 200);
+    const namedBody = await named.json();
+    assert.equal(namedBody.stored, true);
+    assert.equal(namedBody.meetingId.startsWith('booker-'), true);
+    assert.notEqual(namedBody.meetingId, salesId);
+    const namedWorkshop = await on.call('/api/maker/clients/syn-booker/booker-transcript', {
+      body: { provider: 'soniox', meetingId: workshopId, transcript: 'Kunde: Enda en bookersamtale om varme.' },
+    });
+    assert.equal(namedWorkshop.status, 200);
+    assert.notEqual((await namedWorkshop.json()).meetingId, workshopId);
+    assert.equal(JSON.stringify(sales.getSalesClientById(otherClient.id).meetings), beforeRows);
+    assert.equal(readStoredFirefliesMeeting(salesId).purpose, 'sales');
+    assert.equal(readStoredFirefliesMeeting(salesId).title, 'Salgsmøte');
+    assert.equal(readStoredFirefliesMeeting(workshopId).purpose, 'workshop');
+    assert.equal(readStoredFirefliesMeeting(workshopId).title, 'Verksted');
+
+    const clashText = 'Kunde: Bookeren snakket med bakeriet først.';
+    const clashId = `booker-${sha256(clashText).slice(0, 16)}`;
+    fireflies.storeFirefliesMeeting({
+      meetingId: clashId, purpose: 'booker', title: 'Booker-samtale', transcript: clashText, provider: 'soniox',
+      summaryStatus: 'processed', final: true, startedAt: new Date().toISOString(),
+      match: { clientId: otherClient.id, businessName: 'Synk Bakeri', linkedBy: 'maker', purpose: 'booker' },
+    });
+    sales.linkMeetingToSalesClient(otherClient.id, { meetingId: clashId, purpose: 'booker', title: 'Booker-samtale', hasTranscript: true, sentenceCount: 1, linkedBy: 'maker' });
+    const beforeOther = JSON.stringify(sales.getSalesClientById(otherClient.id));
+    const beforeClash = JSON.stringify(readStoredFirefliesMeeting(clashId));
+    const callsBefore = linkedCalls.length;
+    const clash = await on.call('/api/maker/clients/syn-booker/booker-transcript', {
+      body: { provider: 'soniox', meetingId: 'maker-chosen', transcript: clashText },
+    });
+    assert.equal(clash.status, 409);
+    assert.equal((await clash.json()).code, 'meeting-other-client');
+    assert.equal(JSON.stringify(sales.getSalesClientById(otherClient.id)), beforeOther);
+    assert.equal(JSON.stringify(readStoredFirefliesMeeting(clashId)), beforeClash);
+    assert.equal(linkedCalls.length, callsBefore);
+    assert.equal(sales.getSalesClientById('syn-booker').meetings.some((row) => row.meetingId === clashId), false);
+
+    const storeOnly = 'Kunde: Bare lagret hos bakeriet uten rad.';
+    const storeOnlyId = `booker-${sha256(storeOnly).slice(0, 16)}`;
+    fireflies.storeFirefliesMeeting({
+      meetingId: storeOnlyId,
+      purpose: 'sales',
+      title: 'Salgsmøte',
+      transcript: storeOnly,
+      summaryStatus: 'processed',
+      final: true,
+      startedAt: new Date().toISOString(),
+      match: { clientId: otherClient.id, businessName: 'Synk Bakeri', linkedBy: 'auto', purpose: 'sales' },
+    });
+    const beforeStoreOnly = JSON.stringify(readStoredFirefliesMeeting(storeOnlyId));
+    const beforeSalesRecord = JSON.stringify(readStoredFirefliesMeeting(salesId));
+    const storeClash = await on.call('/api/maker/clients/syn-booker/booker-transcript', {
+      body: { provider: 'soniox', meetingId: salesId, transcript: storeOnly },
+    });
+    assert.equal(storeClash.status, 409);
+    assert.equal((await storeClash.json()).code, 'meeting-other-client');
+    assert.equal(JSON.stringify(readStoredFirefliesMeeting(storeOnlyId)), beforeStoreOnly);
+    assert.equal(JSON.stringify(readStoredFirefliesMeeting(salesId)), beforeSalesRecord);
+    assert.equal(sales.getSalesClientById(otherClient.id).meetings.some((row) => row.meetingId === storeOnlyId), false);
+    assert.equal(sales.getSalesClientById('syn-booker').meetings.some((row) => row.meetingId === storeOnlyId), false);
 
     const logged = [...spy.lines, ...on.seen].join('\n');
     assert.equal(logged.includes(TOKEN), false);
     assert.equal(logged.includes(TRANSCRIPT), false);
   } finally {
+    setFirefliesLinkerProvider(null);
     spy.restore();
     await on.close();
   }

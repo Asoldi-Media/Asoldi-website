@@ -481,8 +481,11 @@ One versioned brief per client (`asoldi.delivery-brief/1`, schema in `scripts/sc
 | `PATCH /api/admin/development/:id/brief/facts` `{path, status, value?, note?}` | developmentAuth (assigned developer or admin) | Review a fact; 400 `bad-fact-path` for a list position or another path, 400 `invalid-review` when the value would break the schema |
 | `GET /api/maker/clients/:id/brief` | Maker host token (scope `jobs`) with a routed job or the client's linked run | The newest brief, with ETag and 304 |
 | `GET /api/maker/clients/:id/transcripts/:sha256` | same | One transcript, on demand |
+| `POST /api/maker/clients/:id/booker-transcript` | same, and brief mode auto | Store one booker-call transcript |
 
 Every Maker request for a client's brief or transcript is written to the Maker access log (ids only), allowed or refused. A host without a routed job or the client's run gets 403.
+
+The booker endpoint accepts a call only when the Maker has access to that client: brief mode auto, and a routed job or the client's linked run. A client outside that access gets 403. The Template Maker integration must handle that 403.
 
 The ETag is the brief hash, which leaves URL signatures out. When the build signs media URLs (the media manifest's `signMediaUrl`, while `media.signedUrls` is on), each fetch signs the hub media items again with an expiry on the next full hour at least 24 hours away, so fetches within the same hour send the same links; the ETag also covers the signed URLs sent, so a client never keeps expired links through a 304.
 

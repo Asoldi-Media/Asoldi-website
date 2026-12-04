@@ -1717,7 +1717,7 @@ function heldOfferLock(client = {}) {
   if (!lock || lock.toLowerCase().startsWith('live:')) return '';
   const meetings = Array.isArray(client.meetings) ? client.meetings : [];
   const row = meetings.find((item) => item?.meetingId === lock);
-  if (!row || !(talkOfRow(row).sentences > 0)) return '';
+  if (!row || sanitizeText(row.purpose) === 'booker' || !(talkOfRow(row).sentences > 0)) return '';
   if (talkCoversPlaceholder(talkOfRow(row))) return lock;
   const best = meetings.find((item) => item?.meetingId === pickLockedOfferMeetingId(client));
   return best && best !== row && talkCoversPlaceholder(talkOfRow(best)) ? '' : lock;
@@ -1727,8 +1727,8 @@ function heldOfferLock(client = {}) {
  * The recording the offer is locked to once "Møtet hatt" is ticked: of the sales meeting's recordings
  * with talk, the one a person picked as the sales meeting first, then one with more than a fragment of
  * talk (lib/fireflies-slots.js talkCoversPlaceholder), then the booked slot's, then the most talk; else
- * the first other recording with talk that is not a workshop or iteration. Never a live-join placeholder
- * or a recording without talk: '' until one is linked, which re-points it.
+ * the first other recording with talk that is not a workshop, an iteration or a booker call. Never a
+ * live-join placeholder or a recording without talk: '' until one is linked, which re-points it.
  * `talkOf(row)` → { sentences, minutes, known }; server code reads the stored copy.
  */
 export function pickLockedOfferMeetingId(client = {}, { talkOf = talkOfRow } = {}) {
@@ -1748,7 +1748,7 @@ export function pickLockedOfferMeetingId(client = {}, { talkOf = talkOfRow } = {
     .map((item) => ({ item, rank: rank(item) }))
     .sort((a, b) => b.rank.reduce((diff, value, i) => diff || value - a.rank[i], 0))[0]?.item;
   if (sales) return sanitizeText(sales.meetingId);
-  const other = meetings.find((item) => sentencesOf(item) > 0 && item.purpose !== 'workshop' && item.purpose !== 'iteration');
+  const other = meetings.find((item) => sentencesOf(item) > 0 && item.purpose !== 'workshop' && item.purpose !== 'iteration' && item.purpose !== 'booker');
   return sanitizeText(other?.meetingId);
 }
 

@@ -10,14 +10,16 @@
 // <dir>/<client>/client.json and bank.json are optional.
 //
 // Default: a stub reads answers/ and never calls a provider. A missing answer is a gap.
-// --live uses the hub LLM facade the way a brief rebuild does. --record writes answers/.
-// The report goes under --out. Transcript text and quotes are not printed.
+// --live uses the hub LLM facade the way a brief rebuild does: the same feature keys and the
+// same merge step. --record needs --live and writes answers under --out/answers/<client>/,
+// never into the fixtures folder. The report goes under --out. Transcript text and quotes are
+// not printed. Stdout masks contact.*, identity.orgNumber and any email or phone-looking value.
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { createMemoryChunkCache, extractMeeting, promptFor } from '../lib/delivery-brief/extract.js';
-import { reduceItems } from '../lib/delivery-brief/reduce.js';
+import { llmMergeItems, reduceItems } from '../lib/delivery-brief/reduce.js';
 import { CLIENT_DATA_POINTS } from '../lib/client-data-points.js';
 import { isPlainObject, jaccard, normalizeSpace, sha256, tokenSet } from '../lib/delivery-brief/text.js';
 
@@ -68,6 +70,35 @@ export function outAllowed(outDir, root = repoRoot) {
 function clip(value) {
   const raw = value == null ? '' : typeof value === 'string' ? value : JSON.stringify(value);
   return raw.length > CLIP ? `${raw.slice(0, CLIP)}…` : raw;
+}
+
+function maskTail(value) {
+  return `•••${String(value ?? '').slice(-2)}`;
+}
+
+const EMAIL_RE = /[^\s@]+@[^\s@]+\.[^\s@]+/g;
+const PHONE_RE = /\+\d[\d\s().-]{6,}\d/g;
+
+function maskLookalikes(value) {
+  return String(value ?? '')
+    .replace(EMAIL_RE, (match) => maskTail(match))
+    .replace(PHONE_RE, (match) => maskTail(match));
+}
+
+/** What stdout may show for one scored value. The report file keeps the real value. */
+export function maskStdoutValue(path, value) {
+  if (value == null || value === '') return value == null ? '' : value;
+  if (String(path).startsWith('contact.') || path === 'identity.orgNumber') {
+    const raw = typeof value === 'string' ? value : JSON.stringify(value);
+    return maskTail(raw);
+  }
+  if (typeof value === 'string') return maskLookalikes(value);
+  return maskLookalikes(JSON.stringify(value));
+}
+
+/** --record writes here, under the report directory, never beside the fixtures. */
+export function recordedAnswersDir(outDir, clientId) {
+  return join(outDir, 'answers', clientId);
 }
 
 function pct(part, whole) {
@@ -225,7 +256,7 @@ function derivedList(path, active) {
       route: item.route || '',
       sectionKind: item.sectionKind || '',
       action: item.kind === 'keep' ? 'keep' : item.kind === 'remove' ? 'drop' : 'custom',
-      note: item.ask,
+      note: item.kind === 'keep' ? '' : item.ask,
     }));
   }
   if (path === 'website.pages.important') {
@@ -413,33 +444,47 @@ function tally(fields) {
 function printClient(id, summary, fields) {
   console.log(`${id}: expected ${summary.fieldsExpected}, filled ${summary.filledPct}%, matched ${summary.matchedPct}%, verified ${summary.verifiedQuotePct}%, conflicts ${summary.conflicts.length}`);
   for (const [path, field] of Object.entries(fields)) {
-    console.log(`  ${path} expected=${clip(field.expected)} got=${clip(field.got)} status=${field.status} quoteVerified=${field.quoteVerified} match=${field.match}`);
+    console.log(`  ${path} expected=${clip(maskStdoutValue(path, field.expected))} got=${clip(maskStdoutValue(path, field.got))} status=${field.status} quoteVerified=${field.quoteVerified} match=${field.match}`);
   }
 }
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
+  if (args.record && !args.live) fail('--record needs --live');
   const out = outAllowed(args.out);
   if (!out) fail('refusing --out inside the repository');
   const clients = loadClients(args.fixtures);
   if (args.live) console.warn('warning: live mode sends transcripts to the routed provider');
   let llm = null;
+  let featureKeys = [];
   if (args.live) {
     const { getHubLlm } = await import('../lib/llm/index.js');
     llm = getHubLlm();
+    const features = await import('../lib/cms-features.js');
+    featureKeys = (features?.FEATURE_NODES || []).map((node) => String(node?.key || '').trim()).filter(Boolean);
   }
   const reportClients = [];
   for (const bundle of clients) {
     const gaps = { count: 0 };
-    const answersDir = join(bundle.dir, 'answers');
+    const answersDir = args.record ? recordedAnswersDir(out, bundle.id) : join(bundle.dir, 'answers');
     let clientLlm = args.live ? llm : stubLlm(answersDir, gaps);
-    if (args.record && args.live) clientLlm = recordingLlm(clientLlm, answersDir);
+    if (args.record) clientLlm = recordingLlm(clientLlm, answersDir);
     const extracted = [];
     const cache = createMemoryChunkCache();
     for (const meeting of bundle.meetings) {
-      extracted.push(await extractMeeting({ meeting, llm: clientLlm, cache, clientId: bundle.id }));
+      extracted.push(await extractMeeting({
+        meeting,
+        llm: clientLlm,
+        cache,
+        clientId: bundle.id,
+        ...(args.live ? { featureKeys } : {}),
+      }));
     }
-    const reduced = reduceItems(extracted.flatMap((meeting) => meeting.items));
+    let reduced = reduceItems(extracted.flatMap((meeting) => meeting.items));
+    if (args.live) {
+      const merge = await llmMergeItems(reduced, { llm: clientLlm, cache, clientId: bundle.id });
+      reduced = merge.reduced;
+    }
     const brief = await briefFor(bundle, reduced);
     const fields = {};
     for (const [path, expected] of Object.entries(bundle.expected)) {

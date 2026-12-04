@@ -16,15 +16,15 @@
     },
     {
       "path": "website.domain.name",
-      "value": "rorlegger-nord.example.no",
-      "quote": "Domenet er rorlegger-nord.example.no",
+      "value": "rorlegger-nord.example",
+      "quote": "Domenet er rorlegger-nord.example",
       "speaker": "Kunde",
       "confidence": 0.9
     },
     {
       "path": "website.domain.ownership",
       "value": "buy",
-      "quote": "Domenet er rorlegger-nord.example.no og vi må kjøpe det",
+      "quote": "Domenet er rorlegger-nord.example og vi må kjøpe det",
       "speaker": "Kunde",
       "confidence": 0.8
     },

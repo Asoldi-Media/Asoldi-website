@@ -215,6 +215,18 @@ test('live captions are never e-mailed, and the twenty minutes count from the en
   assert.equal(followUp.readyToNotify(rows[0], now + 24 * HOUR), false, 'captions wait for the finished copy');
 });
 
+test('a booker call is not a follow-up candidate', () => {
+  const now = Date.now();
+  const recent = new Date(now - HOUR).toISOString();
+  const row = (meetingId, extra) => ({ meetingId, startedAt: recent, transcript: 'Kari Test: hei', summaryStatus: 'processed', final: true, ...extra });
+  const rows = [
+    row('BOOKER1', { purpose: 'booker' }),
+    row('SONIOX1', { provider: 'soniox', purpose: 'sales' }),
+    row('NORMAL1', { purpose: 'sales' }),
+  ];
+  assert.deepEqual(followUp.firefliesFollowUpCandidates(rows, { nowMs: now, isNotified: () => false }).notify, ['NORMAL1']);
+});
+
 test('an old meeting whose notified entry was pruned is never e-mailed again', () => {
   const now = Date.now();
   const rows = [{ meetingId: 'ANCIENT1', startedAt: new Date(now - 100 * 24 * HOUR).toISOString(), transcript: 'x', summaryStatus: 'processed' }];

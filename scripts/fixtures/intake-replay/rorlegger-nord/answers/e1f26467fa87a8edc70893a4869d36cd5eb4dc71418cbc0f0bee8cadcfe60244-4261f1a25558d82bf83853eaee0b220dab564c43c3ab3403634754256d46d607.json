@@ -37,15 +37,15 @@
     },
     {
       "path": "website.domain.name",
-      "value": "https://www.Rorlegger-nord.example.no/start",
-      "quote": "Domenet vi vil kjøpe er rorlegger-nord.example.no",
+      "value": "https://www.Rorlegger-nord.example/start",
+      "quote": "Domenet vi vil kjøpe er rorlegger-nord.example",
       "speaker": "Kunde",
       "confidence": 0.9
     },
     {
       "path": "website.domain.ownership",
       "value": "buy",
-      "quote": "Domenet vi vil kjøpe er rorlegger-nord.example.no",
+      "quote": "Domenet vi vil kjøpe er rorlegger-nord.example",
       "speaker": "Kunde",
       "confidence": 0.8
     },

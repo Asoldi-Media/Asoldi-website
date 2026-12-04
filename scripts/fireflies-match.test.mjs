@@ -340,6 +340,31 @@ test('M10: the offer lock never names a placeholder and prefers the sales record
   assert.equal(sales.pickLockedOfferMeetingId(picked, { talkOf }), 'ff-picked');
 });
 
+test('a booker call is not the offer lock', () => {
+  const talkOf = (row) => ({ sentences: Number(row.sentenceCount) || 0, minutes: Number(row.durationMinutes) || 0 });
+  const bookerOnly = bookedClient({
+    meetings: [
+      { meetingId: 'ff-booker', purpose: 'booker', hasTranscript: true, sentenceCount: 80, durationMinutes: 12 },
+      { meetingId: 'ff-ws-only', purpose: 'workshop', hasTranscript: true, sentenceCount: 400 },
+    ],
+  });
+  assert.equal(sales.pickLockedOfferMeetingId(bookerOnly, { talkOf }), '');
+  assert.equal(meetings.offerLockIsStale({ ...bookerOnly, lockedOfferMeetingId: 'ff-booker' }, { talkOf }), true);
+  const withSales = bookedClient({
+    meetings: [
+      ...bookerOnly.meetings,
+      { meetingId: 'ff-real-sales', purpose: 'sales', hasTranscript: true, sentenceCount: 40, durationMinutes: 30 },
+    ],
+  });
+  assert.equal(sales.pickLockedOfferMeetingId(withSales, { talkOf }), 'ff-real-sales');
+  assert.equal(meetings.offerLockIsStale({ ...withSales, lockedOfferMeetingId: 'ff-booker' }, { talkOf }), true);
+  const created = sales.createSalesClient({ businessName: 'Synk Verksted', agreedTime: true, meetingAt: iso(SALES_AT), meetingMode: 'online' });
+  sales.linkMeetingToSalesClient(created.id, { meetingId: 'ff-booker-lock', purpose: 'booker', hasTranscript: true, sentenceCount: 40, linkedBy: 'maker' });
+  sales.updateSalesClient(created.id, { lockedOfferMeetingId: 'ff-booker-lock' });
+  sales.linkMeetingToSalesClient(created.id, { meetingId: 'ff-sales-lock', purpose: 'sales', hasTranscript: true, sentenceCount: 20, forSalesMeeting: true, linkedBy: 'meet-link' });
+  assert.equal(sales.setSalesProgress(created.id, 'meetingHeld', true).lockedOfferMeetingId, 'ff-sales-lock');
+});
+
 test('M10: ticking "Møtet hatt" never keeps a placeholder lock', () => {
   const created = sales.createSalesClient({ businessName: 'Testfirma C AS', agreedTime: true, meetingAt: iso(SALES_AT), meetingMode: 'online' });
   const stubId = `live:${created.id}:${SALES_AT}`;
@@ -684,7 +709,7 @@ test('server.js: the purpose, exclude and unlink routes check access and go thro
   const purpose = between("app.post('/api/admin/sales/:id/meetings/:meetingId/purpose'", "app.post('/api/admin/fireflies/meetings/:meetingId/refresh'");
   assert.match(purpose, /salesAuth/);
   assert.match(purpose, /if \(!canAccessSalesClient\(req, client\)\) return res\.status\(403\)/);
-  assert.match(purpose, /\['', 'sales', 'workshop', 'iteration'\]\.includes\(purpose\)/);
+  assert.match(purpose, /\['', 'sales', 'workshop', 'iteration', 'booker'\]\.includes\(purpose\)/);
   assert.match(purpose, /firefliesLinker\(\)\.setPurpose\(client\.id, meetingId, purpose, \{/);
   assert.match(purpose, /res\.json\(\{ client: jsonSalesClient\(updated \|\| client\) \}\);/);
   const exclude = between("app.post('/api/admin/fireflies/meetings/:meetingId/exclude'", "app.post('/api/admin/sales/:id/meetings/:meetingId/purpose'");

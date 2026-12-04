@@ -19008,7 +19008,7 @@ app.post('/api/admin/sales/:id/meetings/:meetingId/purpose', salesAuth, (req, re
   const purpose = sanitizeText(req.body?.purpose).toLowerCase();
   const demoAllowed = purpose === 'demo' && firefliesRankSettings().rankerEnabled;
   if (!demoAllowed && !['', 'sales', 'workshop', 'iteration', 'booker'].includes(purpose)) {
-    return res.status(400).json({ message: 'Velg salgsmøte, workshop, iterasjon eller automatisk.' });
+    return res.status(400).json({ message: 'Velg salgsmøte, workshop, iterasjon, booker eller automatisk.' });
   }
   const meetingId = sanitizeText(req.params.meetingId);
   if (isPlaceholderMeetingId(meetingId)) {

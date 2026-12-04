@@ -59,7 +59,7 @@ test('privacy switches off on the real hub: new routes are disabled, demo is ref
     assert.equal((await erase.json()).code, 'purge-disabled');
     const demo = await call('POST', '/api/admin/sales/boot-client/meetings/boot-rec/purpose', { purpose: 'demo' });
     assert.equal(demo.status, 400);
-    assert.equal((await demo.json()).message, 'Velg salgsmøte, workshop, iterasjon eller automatisk.');
+    assert.equal((await demo.json()).message, 'Velg salgsmøte, workshop, iterasjon, booker eller automatisk.');
     const exported = await call('GET', '/api/admin/sales/boot-client/personal-data-export');
     assert.equal(exported.status, 200, 'export is read-only and superadmin-only');
     assert.equal((await call('GET', '/api/admin/sales/boot-client/personal-data-export', undefined, '')).status, 401);
