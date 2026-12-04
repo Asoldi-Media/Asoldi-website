@@ -22,21 +22,27 @@ const PREP_SNAPSHOT = JSON.parse(readFileSync(new URL('./fixtures/prep-need-line
 const QUESTION_BANK = JSON.parse(readFileSync(new URL('../lib/workshop-guide/question-bank.json', import.meta.url), 'utf8'));
 const TRANSCRIPT = 'Den hemmelige oppskriften paa kanelbolle fra ovnen i bakgaarden.';
 
-function settingsFor(id, mode) {
+function settingsFor(id, mode, loop = 'on') {
   const settings = withReleases(defaultAutomationSettings());
   settings.brief = {
     enabled: mode !== 'off',
     mode: mode === 'auto' ? 'auto' : 'shadow',
   };
   settings.pilotClientIds = mode === 'auto' ? [id] : [];
+  settings.delivery.loop = {
+    enabled: loop !== 'off',
+    mode: 'shadow',
+    paused: loop === 'paused' ? { reason: 'test' } : null,
+  };
   return settings;
 }
 
-function seed(id, { stage = '' } = {}) {
+function seed(id, { stage = '', product = 'asoldi' } = {}) {
   const created = sales.createSalesClient({
     id,
     businessName: 'Fjord Bakeri',
-    product: 'asoldi',
+    product,
+    ...(stage ? { progression: { contractSigned: true } } : {}),
   });
   if (!stage) return created;
   return sales.setSalesDelivery(id, { stage }, { by: 'test', reason: 'test' });
@@ -333,7 +339,7 @@ test('a shadow client who has not signed and is not a pilot does not rebuild', a
   });
   assert.deepEqual(out, { rebuilt: false, reason: 'no-input' });
   assert.deepEqual(calls, []);
-  assert.equal(getWorkshopRecord(sales.getSalesClientById(client.id)).briefRebuildFor, '');
+  assert.equal(Object.hasOwn(getWorkshopRecord(sales.getSalesClientById(client.id)), 'briefRebuildFor'), false);
 });
 
 test('a forced regenerate with no stored eval rebuilds once, and the next force is already', async () => {
@@ -421,6 +427,35 @@ test('brief-busy keeps rebuild bookkeeping and skips a brief that is already cur
   );
   assert.deepEqual(skipped, { rebuilt: false, reason: 'brief-busy' });
   assert.deepEqual(readBriefState(client.id, { dataDir }), current);
+});
+
+test('a loop that is off or paused does not rebuild and stores nothing', async () => {
+  const calls = [];
+  const rebuildBrief = async () => { calls.push(1); };
+  for (const loop of ['off', 'paused']) {
+    const client = seed(`fjord-after-loop-${loop}`, { stage: 'signed' });
+    const out = await afterWorkshopTranscript(client, validResult(`meet-loop-${loop}`, '2026-11-10T09:00:00.000Z'), {
+      settings: settingsFor(client.id, 'auto', loop),
+      dataDir,
+      rebuildBrief,
+    });
+    assert.deepEqual(out, { rebuilt: false, reason: 'loop-off' });
+    assert.equal(Object.hasOwn(getWorkshopRecord(sales.getSalesClientById(client.id)), 'briefRebuildFor'), false);
+  }
+  assert.deepEqual(calls, []);
+});
+
+test('an ssu client is outside the delivery loop and does not rebuild', async () => {
+  const calls = [];
+  const client = seed('fjord-after-ssu', { stage: 'signed', product: 'ssu' });
+  const out = await afterWorkshopTranscript(client, validResult('meet-ssu', '2026-11-10T10:00:00.000Z'), {
+    settings: settingsFor(client.id, 'auto'),
+    dataDir,
+    rebuildBrief: async () => { calls.push(1); },
+  });
+  assert.deepEqual(out, { rebuilt: false, reason: 'out-of-scope' });
+  assert.deepEqual(calls, []);
+  assert.equal(Object.hasOwn(getWorkshopRecord(sales.getSalesClientById(client.id)), 'briefRebuildFor'), false);
 });
 
 test('both workshop save paths call the after-workshop hook', () => {
