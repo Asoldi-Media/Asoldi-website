@@ -242,6 +242,46 @@ test('MeetingScriptAside renders open, filled and conflict lines', () => {
   assert.match(html, /#FF5B00/);
 });
 
+test('staff notes stay muted and the staff box is collapsed, not a numbered stage', () => {
+  const html = renderToStaticMarkup(createElement(MeetingScriptAside, {
+    title: 'Workshop-guide',
+    sections: [{
+      title: 'Mål og CTA',
+      goal: '1 felt åpne',
+      lines: [
+        { text: 'Hva er målet?', quote: 'Hva er målet?', status: 'open', spoken: true },
+        {
+          dataSet: 'internal',
+          status: 'filled',
+          spoken: false,
+          staffLine: 'Intern: Ola Fiktiv (admin)',
+          value: 'Ola Fiktiv',
+          source: 'admin',
+          text: 'Intern: Ola Fiktiv (admin)',
+        },
+      ],
+    }],
+    staffBox: {
+      title: 'Internt',
+      goal: '1 felt åpne',
+      lines: [
+        { dataSet: 'internal', status: 'open', spoken: false, text: 'Hvilket nummer ringer vi?' },
+        { dataSet: 'internal', status: 'open', spoken: true, text: 'Hva heter eieren?', quote: 'Hva heter eieren?' },
+      ],
+    },
+  }));
+  assert.match(html, /1\. Mål og CTA/);
+  assert.doesNotMatch(html, /2\. Internt|7\. Internt/);
+  assert.match(html, /<details/);
+  assert.doesNotMatch(html, /<details[^>]*open/);
+  assert.match(html, /Internt/);
+  assert.match(html, /Intern: Ola Fiktiv \(admin\)/);
+  assert.doesNotMatch(html, /Bekreft: Ola Fiktiv/);
+  assert.match(html, /Hvilket nummer ringer vi\?/);
+  assert.match(html, /«Hva heter eieren\?»/);
+  assert.match(html, /text-\[#6B7280\]/);
+});
+
 test('MeetingNotesModal keeps the sales script text and the project start box', () => {
   const html = renderToStaticMarkup(createElement(MeetingNotesModal, {
     businessName: 'Eksempel Verksted',
@@ -280,6 +320,11 @@ test('WorkshopGuidePanel renders the open and confirm counts from fetch', async 
           goal: '3 felt åpne',
           lines: [{ id: 'website-goal-category', fieldPath: 'website.goal.category', dataSet: 'website', status: 'open', text: 'Hva er målet?', spoken: true }],
         }],
+        staffBox: {
+          title: 'Internt',
+          goal: '1 felt åpne',
+          lines: [{ fieldPath: 'internal.callNumber', dataSet: 'internal', status: 'filled', spoken: false, staffLine: 'Intern: +4700000002', text: 'Intern: +4700000002' }],
+        },
       }),
     };
   };
@@ -299,6 +344,9 @@ test('WorkshopGuidePanel renders the open and confirm counts from fetch', async 
     }
     assert.match(text, /3 felt åpne · 1 å bekrefte/);
     assert.match(text, /Hva er målet\?/);
+    assert.match(text, /Internt/);
+    assert.match(text, /Intern: \+4700000002/);
+    assert.doesNotMatch(text, /7\. Internt/);
   } finally {
     globalThis.fetch = previous;
   }

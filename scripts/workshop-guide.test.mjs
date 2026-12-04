@@ -11,6 +11,7 @@ process.env.APP_DATA_DIR = dataDir;
 process.env.HUB_SAFE_MODE = '1';
 
 const { buildWorkshopGuide } = await import('../lib/workshop-guide/build-guide.js');
+const { loadInternalProfile } = await import('../lib/workshop-guide/internal-source.js');
 const { handleWorkshopGuideRequest } = await import('../lib/workshop-guide/http.js');
 const sales = await import('../data/sales.js');
 const express = (await import('express')).default;
@@ -21,7 +22,31 @@ const fixtures = ['cafe', 'plumber', 'law-firm'].map((name) => (
 ));
 
 function linesOf(guide) {
-  return guide.sections.flatMap((section) => section.lines);
+  const sections = [...(guide.sections || [])];
+  if (guide.staffBox?.lines?.length) sections.push(guide.staffBox);
+  return sections.flatMap((section) => section.lines);
+}
+
+function spokenQuotes(guide) {
+  const quotes = [];
+  for (const line of linesOf(guide)) {
+    if (line.spoken === false) continue;
+    if (line.quote) quotes.push(line.quote);
+    for (const item of line.items || []) {
+      if (item.quote) quotes.push(item.quote);
+    }
+  }
+  return quotes;
+}
+
+function assertCleanSpokenQuotes(guide) {
+  for (const quote of spokenQuotes(guide)) {
+    assert.doesNotMatch(quote, /salgskortet|malanalysen/);
+    assert.doesNotMatch(quote, /fra\s+\./);
+    assert.doesNotMatch(quote, /står i\s+\./);
+    assert.doesNotMatch(quote, /  /);
+    assert.doesNotMatch(quote, /\{source\}|\{value\}/);
+  }
 }
 
 function lineAt(guide, fieldPath) {
@@ -52,14 +77,19 @@ test('builder covers every bank entry once, in stage order, with fieldStatus cou
     const lines = linesOf(guide);
     assert.equal(guide.schema, 'asoldi.workshop-guide/1');
     assert.equal(lines.length, questionBank.entries.length);
-    assert.deepEqual(guide.sections.map((section) => section.stage), questionBank.stages);
+    assert.deepEqual(guide.sections.map((section) => section.stage), questionBank.spokenStages);
+    assert.equal(guide.staffBox.title, questionBank.staffBox);
+    assert.equal(guide.staffBox.box, 'staff-only-collapsed');
+    assert.ok(!guide.sections.some((section) => section.stage === questionBank.staffBox));
     for (const section of guide.sections) {
       const expectedIds = questionBank.entries.filter((entry) => entry.stage === section.stage).map((entry) => entry.id);
       assert.deepEqual(section.lines.map((row) => row.id), expectedIds);
     }
     for (const entry of questionBank.entries) {
       const row = lineAt(guide, entry.fieldPath);
-      assert.equal(row.status, expectedStatus(fixture, entry), `${fixture.name} ${entry.fieldPath}`);
+      const declared = expectedStatus(fixture, entry);
+      const unresolvedBusiness = entry.dataSet === 'business' && declared === 'filled';
+      assert.equal(row.status, unresolvedBusiness ? 'open' : declared, `${fixture.name} ${entry.fieldPath}`);
       assert.equal(row.dataSet, entry.dataSet);
     }
     assert.equal(guide.counts.total, lines.length);
@@ -71,40 +101,48 @@ test('builder covers every bank entry once, in stage order, with fieldStatus cou
       const sectionOpen = section.lines.filter((row) => row.status === 'open' || row.status === 'conflict').length;
       assert.equal(section.goal, `${sectionOpen} felt åpne`);
     }
+    const counted = guide.staffBox ? [...guide.sections, guide.staffBox] : guide.sections;
     assert.equal(
-      guide.sections.reduce((sum, section) => sum + section.lines.filter((row) => row.status !== 'filled').length, 0),
+      counted.reduce((sum, section) => sum + section.lines.filter((row) => row.status !== 'filled').length, 0),
       openHeader,
     );
+    assertCleanSpokenQuotes(guide);
   }
 });
 
-test('conflict lines list both candidates with the winner first, and filled lines carry source and quote', () => {
+test('conflict lines keep the given candidate order, and filled lines carry source and quote', () => {
   const law = fixtures.find((fixture) => fixture.profile.fieldStatus['website.goal.category'] === 'conflict');
   const guide = guideFor(law);
   const goal = lineAt(guide, 'website.goal.category');
   assert.equal(goal.status, 'conflict');
   assert.deepEqual(goal.candidates.map((candidate) => candidate.value), ['å be om tilbud', 'å ta kontakt']);
-  assert.deepEqual(goal.candidates.map((candidate) => candidate.source), ['workshop', 'bookersamtale']);
-  assert.equal(goal.quote, 'Vi vil helst at folk ber om en vurdering');
+  assert.deepEqual(goal.candidates.map((candidate) => candidate.source), ['workshopen', 'bookersamtalen']);
+  assert.equal(goal.quote, 'Workshopen sa å be om tilbud, bookersamtalen sa å ta kontakt. Hva er riktig?');
+  assert.equal(goal.text, 'Brukes nå: å be om tilbud (workshopen)');
+  assert.equal(goal.items.length, 2);
+  assert.equal(goal.items[0].lead, 'workshopen');
+  assert.equal(goal.items[0].quote, 'Workshopen sa å be om tilbud');
   const phone = lineAt(guide, 'business.phone');
   assert.equal(phone.status, 'conflict');
   assert.deepEqual(phone.candidates.map((candidate) => candidate.value), ['+4700000006', '+4700000007']);
   assert.equal(phone.candidates[0].source, 'kundeportalen');
-  assert.equal(phone.candidates[1].source, 'workshop');
+  assert.equal(phone.candidates[1].source, 'workshopen');
 
   const reversed = structuredClone(law);
   const question = reversed.profile.openQuestions.find((row) => row.path === 'website.goal.category');
   question.candidates.reverse();
+  question.winner = 'workshop';
   const reordered = lineAt(guideFor(reversed), 'website.goal.category');
-  assert.equal(reordered.candidates[0].source, 'workshop');
-  assert.equal(reordered.candidates[1].source, 'bookersamtale');
+  assert.equal(reordered.candidates[0].source, 'bookersamtalen');
+  assert.equal(reordered.candidates[1].source, 'workshopen');
 
   const cafe = fixtures.find((fixture) => fixture.profile.website.goal.category === 'visit');
   const cafeGoal = lineAt(guideFor(cafe), 'website.goal.category');
   assert.equal(cafeGoal.status, 'filled');
-  assert.equal(cafeGoal.source, 'salgsmøte');
+  assert.equal(cafeGoal.source, 'salgsmøtet');
   assert.equal(cafeGoal.value, 'å besøke dere');
-  assert.equal(cafeGoal.text, 'Fra salgsmøte har vi at hovedmålet er å besøke dere. Er det fortsatt riktig?');
+  assert.equal(cafeGoal.quote, 'Fra salgsmøtet har vi at hovedmålet er å besøke dere. Er det fortsatt riktig?');
+  assert.equal(cafeGoal.text, 'å besøke dere (fra salgsmøtet)');
 
   const plumber = fixtures.find((fixture) => fixture.profile.setBy['website.goal.category'] === 'admin:fiktiv-anna');
   const plumberGoal = lineAt(guideFor(plumber), 'website.goal.category');
@@ -114,34 +152,77 @@ test('conflict lines list both candidates with the winner first, and filled line
   const quoted = structuredClone(cafe);
   quoted.profile.factSources['website.goal.text'] = { purpose: 'workshop', quote: 'Finn oss på knappen' };
   quoted.profile.setBy['website.goal.text'] = 'ai:brief-workshop@abcd1234';
+  quoted.profile.setBy['website.goal.text'] = 'ai:extract-demo@abcd1234';
   const textLine = lineAt(guideFor(quoted), 'website.goal.text');
-  assert.equal(textLine.source, 'workshop');
-  assert.equal(textLine.quote, 'Finn oss på knappen');
-  assert.match(textLine.text, /Finn oss/);
+  assert.equal(textLine.source, 'workshopen');
+  assert.match(textLine.quote, /Finn oss/);
+  assert.doesNotMatch(textLine.quote, /demoen|assistenten/);
 
   const labeled = structuredClone(plumber);
   labeled.profile.setBy['website.goal.url'] = 'ai:extract-booker@abcd1234';
   labeled.profile.setBy['website.domain.name'] = 'ai:extract-iteration@abcd1234';
   labeled.profile.setBy['business.email'] = 'client';
-  const labeledGuide = guideFor(labeled);
-  assert.equal(lineAt(labeledGuide, 'website.goal.url').source, 'bookersamtale');
-  assert.equal(lineAt(labeledGuide, 'website.domain.name').source, 'iterasjon');
+  const labeledGuide = buildWorkshopGuide({
+    questionBank,
+    profile: labeled.profile,
+    internalProfile: labeled.internalProfile,
+    facts: { contact: { email: 'post@example.no' } },
+  });
+  assert.equal(lineAt(labeledGuide, 'website.goal.url').source, 'bookersamtalen');
+  assert.equal(lineAt(labeledGuide, 'website.domain.name').source, 'iterasjonen');
+  assert.equal(lineAt(labeledGuide, 'business.email').status, 'filled');
   assert.equal(lineAt(labeledGuide, 'business.email').source, 'Kundedata');
+  assert.equal(lineAt(labeledGuide, 'business.email').value, 'post@example.no');
 });
 
-test('internal lines are staff-only', () => {
+test('internal lines: open owner questions may be spoken, filled lines are staffLine only', () => {
   for (const fixture of fixtures) {
-    const internal = linesOf(guideFor(fixture)).filter((row) => row.dataSet === 'internal');
+    const guide = guideFor(fixture);
+    const internal = linesOf(guide).filter((row) => row.dataSet === 'internal');
     assert.equal(internal.length, questionBank.entries.filter((entry) => entry.dataSet === 'internal').length);
-    for (const row of internal) {
-      assert.equal(row.spoken, false);
-      assert.equal(typeof row.staffLine, 'string');
-      assert.match(row.staffLine, /^Intern:/);
-    }
+    assert.ok(guide.sections.every((section) => section.stage !== 'Internt'));
     const call = internal.find((row) => row.fieldPath === 'internal.callNumber');
     assert.equal(call.status, 'filled');
+    assert.equal(call.spoken, false);
     assert.match(call.staffLine, new RegExp(fixture.internalProfile.internal.callNumber.replace('+', '\\+')));
+    assert.equal(call.quote, undefined);
+    assert.doesNotMatch(call.staffLine, /Bekreft/);
+    const salesRead = internal.find((row) => row.fieldPath === 'internal.salesRead');
+    assert.equal(salesRead.spoken, false);
+    const owner = internal.find((row) => row.fieldPath === 'internal.ownerName');
+    if (owner.status === 'filled') {
+      assert.equal(owner.spoken, false);
+      assert.match(owner.staffLine, /^Intern:/);
+      assert.equal(owner.quote, undefined);
+    }
   }
+  const openOwner = structuredClone(fixtures[0]);
+  openOwner.internalProfile.internal.ownerName = '';
+  openOwner.internalProfile.internal.contactPersons = [];
+  openOwner.internalProfile.fieldStatus['internal.ownerName'] = 'open';
+  openOwner.internalProfile.fieldStatus['internal.contactPersons'] = 'open';
+  openOwner.internalProfile.fieldStatus['internal.callNumber'] = 'open';
+  openOwner.internalProfile.fieldStatus['internal.salesRead'] = 'open';
+  openOwner.internalProfile.internal.callNumber = '';
+  openOwner.internalProfile.internal.salesRead = '';
+  const opened = guideFor(openOwner);
+  const owner = lineAt(opened, 'internal.ownerName');
+  const people = lineAt(opened, 'internal.contactPersons');
+  const call = lineAt(opened, 'internal.callNumber');
+  const salesRead = lineAt(opened, 'internal.salesRead');
+  assert.equal(owner.spoken, true);
+  assert.equal(owner.status, 'open');
+  assert.equal(owner.quote, questionBank.entries.find((entry) => entry.fieldPath === 'internal.ownerName').question);
+  assert.equal(owner.staffLine, undefined);
+  assert.equal(people.spoken, true);
+  assert.equal(people.staffLine, undefined);
+  assert.equal(call.spoken, false);
+  assert.equal(call.quote, undefined);
+  assert.equal(call.staffLine, undefined);
+  assert.equal(salesRead.spoken, false);
+  assert.equal(salesRead.quote, undefined);
+  assert.notEqual(call.staffLine, 'Intern:');
+  assertCleanSpokenQuotes(opened);
 });
 
 test('no profile: Kundedata fills business email and phone, website stays open, nothing throws', () => {
@@ -162,19 +243,23 @@ test('no profile: Kundedata fills business email and phone, website stays open, 
   assert.equal(phone.value, '00000000');
   assert.equal(phone.source, 'Kundedata');
   assert.equal(goal.status, 'open');
-  assert.equal(goal.text, questionBank.entries.find((entry) => entry.fieldPath === 'website.goal.category').question);
+  const goalQuestion = questionBank.entries.find((entry) => entry.fieldPath === 'website.goal.category').question;
+  assert.equal(goal.quote, goalQuestion);
+  assert.equal(goal.text, goalQuestion);
   assert.ok(goal.items.length >= 1);
+  assert.equal(goal.items[0].text, goal.items[0].quote);
+  assert.ok(goal.items[0].text);
   assert.ok(linesOf(guide).filter((row) => row.dataSet === 'website').every((row) => row.status === 'open'));
 });
 
-test('assistant-gathered hours are labeled AI-assistent', () => {
+test('assistant-gathered hours are labeled assistenten', () => {
   const bank = {
     openingHours: { days: [{ day: 'Mandag', opensAt: '09:00', closesAt: '15:00', closed: false }] },
   };
   const done = buildWorkshopGuide({ questionBank, bank, assistant: { doneSteps: ['hours'] } });
   const hours = lineAt(done, 'business.openingHours');
   assert.equal(hours.status, 'filled');
-  assert.equal(hours.source, 'AI-assistent');
+  assert.equal(hours.source, 'assistenten');
   assert.match(hours.value, /09:00/);
   const plain = buildWorkshopGuide({ questionBank, bank });
   assert.equal(lineAt(plain, 'business.openingHours').source, 'Kundedata');
@@ -206,7 +291,14 @@ test('workshop-guide route: non-admin 403, unknown client 404, admin 200 with an
   const briefDir = join(dataDir, 'delivery-briefs', withBrief.id);
   mkdirSync(briefDir, { recursive: true });
   const cafe = fixtures.find((fixture) => fixture.profile.website.goal.category === 'visit');
-  writeFileSync(join(briefDir, 'latest.json'), JSON.stringify({ profile: cafe.profile }));
+  writeFileSync(join(briefDir, 'latest.json'), JSON.stringify({
+    profile: cafe.profile,
+    facts: { contact: { email: 'kafe@example.no', onlineOnly: true } },
+    factSources: {
+      'contact.email': { kind: 'client' },
+      'contact.onlineOnly': { kind: 'scrape' },
+    },
+  }));
 
   const app = express();
   app.get('/api/admin/sales/:id/workshop-guide', (req, res, next) => {
@@ -239,7 +331,12 @@ test('workshop-guide route: non-admin 403, unknown client 404, admin 200 with an
     assert.equal(body.schema, 'asoldi.workshop-guide/1');
     assert.equal(body.counts.total, questionBank.entries.length);
     assert.equal(lineAt(body, 'website.goal.category').status, 'filled');
-    assert.equal(lineAt(body, 'website.goal.category').source, 'salgsmøte');
+    assert.equal(lineAt(body, 'website.goal.category').source, 'salgsmøtet');
+    assert.equal(lineAt(body, 'business.email').status, 'filled');
+    assert.equal(lineAt(body, 'business.email').value, 'kafe@example.no');
+    assert.equal(lineAt(body, 'business.email').source, 'Kundedata');
+    assert.equal(lineAt(body, 'business.onlineOnly').value, 'bare på nett');
+    assert.equal(lineAt(body, 'business.onlineOnly').source, 'nettsiden deres');
     const empty = await fetch(`${base}/api/admin/sales/${bare.id}/workshop-guide`, {
       headers: { authorization: 'Bearer admin' },
     });
@@ -250,5 +347,257 @@ test('workshop-guide route: non-admin 403, unknown client 404, admin 200 with an
     assert.equal(emptyBody.counts.total, questionBank.entries.length);
   } finally {
     await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('empty scalars stay open, an empty filled list reads ingen, and a missing source is not spoken', () => {
+  const email = buildWorkshopGuide({
+    questionBank,
+    profile: {
+      business: { email: { ref: 'facts.contact.email' } },
+      fieldStatus: { 'business.email': 'filled' },
+    },
+    facts: { contact: { email: '' } },
+    factSources: {},
+  });
+  const emailLine = lineAt(email, 'business.email');
+  assert.equal(emailLine.status, 'open');
+  assert.equal(emailLine.quote, questionBank.entries.find((entry) => entry.fieldPath === 'business.email').question);
+  assert.doesNotMatch(JSON.stringify(emailLine), /fra \.|står i \./);
+
+  const online = buildWorkshopGuide({
+    questionBank,
+    profile: {
+      business: { onlineOnly: { ref: 'facts.contact.onlineOnly' } },
+      fieldStatus: { 'business.onlineOnly': 'filled' },
+    },
+    facts: { contact: { onlineOnly: true } },
+  });
+  const onlineLine = lineAt(online, 'business.onlineOnly');
+  assert.equal(onlineLine.status, 'filled');
+  assert.equal(onlineLine.value, 'bare på nett');
+  assert.equal(onlineLine.source, undefined);
+  assert.match(onlineLine.quote, /bare på nett/);
+  assert.doesNotMatch(onlineLine.quote, /fra\s+\.|står i\s+\.|\{source\}|  /);
+
+  const edits = buildWorkshopGuide({
+    questionBank,
+    profile: {
+      website: { edits: [] },
+      fieldStatus: { 'website.edits': 'filled' },
+    },
+  });
+  const editsLine = lineAt(edits, 'website.edits');
+  assert.equal(editsLine.status, 'filled');
+  assert.equal(editsLine.value, 'ingen');
+  assert.match(editsLine.quote, /ingen/);
+  assert.doesNotMatch(editsLine.quote, /fra\s+\.|står i\s+\.|  /);
+  assertCleanSpokenQuotes(email);
+  assertCleanSpokenQuotes(online);
+  assertCleanSpokenQuotes(edits);
+});
+
+test('address and socials objects of refs join the present parts', () => {
+  const guide = buildWorkshopGuide({
+    questionBank,
+    profile: {
+      business: {
+        address: {
+          address: { ref: 'facts.contact.address' },
+          town: { ref: 'facts.contact.town' },
+          addressVisibility: { ref: 'facts.contact.addressVisibility' },
+          serviceArea: { ref: 'facts.contact.serviceArea' },
+        },
+        socials: {
+          instagram: { ref: 'facts.socials.instagram' },
+          facebook: { ref: 'facts.socials.facebook' },
+        },
+      },
+      fieldStatus: { 'business.address': 'filled', 'business.socials': 'filled' },
+    },
+    facts: {
+      contact: { address: 'Gate 1', town: 'Oslo', addressVisibility: '', serviceArea: '' },
+      socials: { instagram: 'https://example.test/ig', facebook: '' },
+    },
+    factSources: { 'contact.address': { kind: 'client' } },
+  });
+  const address = lineAt(guide, 'business.address');
+  assert.equal(address.status, 'filled');
+  assert.equal(address.value, 'Gate 1, Oslo');
+  assert.equal(address.source, 'Kundedata');
+  assert.equal(lineAt(guide, 'business.socials').value, 'https://example.test/ig');
+  assertCleanSpokenQuotes(guide);
+});
+
+test('portal fills an empty website field and is not asked again', () => {
+  const bank = {
+    websiteCreatorQuestions: {
+      mainCtaText: 'Ring oss',
+      mainCtaUrl: 'tel:+4700000099',
+      wantedPages: '/priser',
+      customSections: 'Anmeldelser',
+      websiteDomain: 'fallback.example',
+    },
+    domainSetup: { domain: 'primary.example' },
+  };
+  const guide = buildWorkshopGuide({ questionBank, bank, profile: { website: {}, fieldStatus: {} } });
+  assert.equal(lineAt(guide, 'website.goal.text').status, 'filled');
+  assert.equal(lineAt(guide, 'website.goal.text').value, 'Ring oss');
+  assert.equal(lineAt(guide, 'website.goal.text').source, 'Kundedata');
+  assert.match(lineAt(guide, 'website.goal.text').quote, /Ring oss/);
+  assert.equal(lineAt(guide, 'website.goal.url').value, 'tel:+4700000099');
+  assert.equal(lineAt(guide, 'website.pages.important').value, '/priser');
+  assert.equal(lineAt(guide, 'website.sections').value, 'Anmeldelser');
+  assert.equal(lineAt(guide, 'website.domain.name').value, 'primary.example');
+  assert.equal(lineAt(guide, 'website.goal.category').status, 'open');
+
+  const fallback = buildWorkshopGuide({
+    questionBank,
+    bank: { websiteCreatorQuestions: { websiteDomain: 'fallback.example' } },
+    profile: { website: { domain: { name: '' } }, fieldStatus: {} },
+  });
+  assert.equal(lineAt(fallback, 'website.domain.name').value, 'fallback.example');
+  assert.equal(lineAt(fallback, 'website.domain.name').status, 'filled');
+
+  const kept = buildWorkshopGuide({
+    questionBank,
+    bank,
+    profile: { website: { goal: { text: 'Behold denne' } }, fieldStatus: { 'website.goal.text': 'filled' } },
+  });
+  assert.equal(lineAt(kept, 'website.goal.text').value, 'Behold denne');
+  assertCleanSpokenQuotes(guide);
+});
+
+test('conflict candidates keep the given order and internal conflicts adapt winner first', () => {
+  const brief = buildWorkshopGuide({
+    questionBank,
+    profile: {
+      website: { goal: { category: 'call' } },
+      fieldStatus: { 'website.goal.category': 'conflict' },
+      openQuestions: [{
+        path: 'website.goal.category',
+        winner: 'sales',
+        candidates: [
+          { value: 'call', kind: 'transcript', purpose: 'demo', meetingId: 'meet-1' },
+          { value: 'book', kind: 'transcript', purpose: 'sales', quote: 'de vil booke' },
+        ],
+      }],
+    },
+  });
+  const goal = lineAt(brief, 'website.goal.category');
+  assert.deepEqual(goal.candidates.map((candidate) => candidate.source), ['demoen', 'salgsmøtet']);
+  assert.deepEqual(goal.candidates.map((candidate) => candidate.value), ['å ringe', 'å booke time']);
+  assert.equal(goal.quote, 'Demoen sa å ringe, salgsmøtet sa å booke time. Hva er riktig?');
+  assert.doesNotMatch(goal.quote, /scrape|transcript/);
+
+  const unknown = buildWorkshopGuide({
+    questionBank,
+    profile: {
+      website: { goal: { text: 'Ring oss' } },
+      fieldStatus: { 'website.goal.text': 'filled' },
+      factSources: { 'website.goal.text': { kind: 'transcript', purpose: 'scrape' } },
+      setBy: { 'website.goal.text': 'admin:fiktiv' },
+    },
+  });
+  const unknownLine = lineAt(unknown, 'website.goal.text');
+  assert.equal(unknownLine.source, 'admin');
+  assert.doesNotMatch(unknownLine.quote, /scrape/);
+
+  const card = buildWorkshopGuide({
+    questionBank,
+    profile: {
+      website: { goal: { text: 'Ring oss' } },
+      fieldStatus: { 'website.goal.text': 'filled' },
+      factSources: { 'website.goal.text': { kind: 'card' } },
+    },
+  });
+  const cardLine = lineAt(card, 'website.goal.text');
+  assert.equal(cardLine.source, 'salgskortet');
+  assert.match(cardLine.text, /salgskortet/);
+  assert.doesNotMatch(cardLine.quote, /salgskortet/);
+  const templateLine = lineAt(buildWorkshopGuide({
+    questionBank,
+    profile: {
+      website: { goal: { url: 'https://example.test/book' } },
+      fieldStatus: { 'website.goal.url': 'filled' },
+      factSources: { 'website.goal.url': { kind: 'template' } },
+    },
+  }), 'website.goal.url');
+  assert.equal(templateLine.source, 'malanalysen');
+  assert.match(templateLine.text, /malanalysen/);
+  assert.doesNotMatch(templateLine.quote, /malanalysen/);
+
+  const internal = buildWorkshopGuide({
+    questionBank,
+    internalProfile: {
+      internal: { ownerName: 'Kari Fiktiv' },
+      fieldStatus: { 'internal.ownerName': 'conflict' },
+      conflicts: [{ path: 'internal.ownerName', winner: 'stored', card: 'stored', stored: 'Kari Fiktiv' }],
+    },
+  });
+  const storedFirst = lineAt(internal, 'internal.ownerName');
+  assert.equal(storedFirst.status, 'conflict');
+  assert.equal(storedFirst.candidates[0].value, 'Kari Fiktiv');
+  assert.equal(storedFirst.candidates[0].source, 'admin');
+  assert.equal(storedFirst.candidates[1].value, 'stored');
+  assert.equal(storedFirst.candidates[1].source, 'salgskortet');
+  assert.equal(storedFirst.quote, undefined);
+  assert.match(storedFirst.text, /Kari Fiktiv/);
+
+  const cardFirst = buildWorkshopGuide({
+    questionBank,
+    internalProfile: {
+      internal: { ownerName: 'Kari Fiktiv' },
+      conflicts: [{ path: 'internal.ownerName', winner: 'card', card: 'Kari Fiktiv', stored: 'card' }],
+    },
+  });
+  const flipped = lineAt(cardFirst, 'internal.ownerName');
+  assert.equal(flipped.candidates[0].value, 'Kari Fiktiv');
+  assert.equal(flipped.candidates[0].source, 'salgskortet');
+  assert.equal(flipped.candidates[1].value, 'card');
+  assert.equal(flipped.candidates[1].source, 'admin');
+  assert.doesNotMatch(String(flipped.quote || ''), /salgskortet|malanalysen/);
+  assertCleanSpokenQuotes(brief);
+  assertCleanSpokenQuotes(card);
+});
+
+test('a dollar sign in a value survives the confirm line', () => {
+  const guide = buildWorkshopGuide({
+    questionBank,
+    profile: {
+      website: { goal: { text: 'Cash$$Kings $& Co' } },
+      fieldStatus: { 'website.goal.text': 'filled' },
+      setBy: { 'website.goal.text': 'admin:fiktiv' },
+    },
+  });
+  const line = lineAt(guide, 'website.goal.text');
+  assert.equal(line.value, 'Cash$$Kings $& Co');
+  assert.ok(line.quote.includes('Cash$$Kings $& Co'));
+  assert.ok(line.text.includes('Cash$$Kings $& Co'));
+  assertCleanSpokenQuotes(guide);
+});
+
+test('missing internal profile is silent; a throwing module logs once and the guide still renders', async () => {
+  const logs = [];
+  const original = console.error;
+  console.error = (...args) => { logs.push(args.map(String).join(' ')); };
+  try {
+    const missing = await loadInternalProfile({ id: 'missing-client' });
+    assert.equal(missing, null);
+    assert.equal(logs.length, 0);
+    const boom = Object.assign(new Error('secret +4700001111'), { code: 'E_PROFILE' });
+    const first = await loadInternalProfile({ id: 'a' }, async () => { throw boom; });
+    const second = await loadInternalProfile({ id: 'b' }, async () => { throw boom; });
+    assert.equal(first, null);
+    assert.equal(second, null);
+    assert.deepEqual(logs, ['[workshop-guide] internal profile load failed: E_PROFILE']);
+    assert.ok(!logs[0].includes('4700001111'));
+    const guide = buildWorkshopGuide({ questionBank, internalProfile: first });
+    assert.equal(lineAt(guide, 'internal.ownerName').status, 'open');
+    assert.equal(lineAt(guide, 'internal.callNumber').status, 'open');
+    assert.equal(lineAt(guide, 'internal.callNumber').spoken, false);
+    assert.equal(guide.schema, 'asoldi.workshop-guide/1');
+  } finally {
+    console.error = original;
   }
 });

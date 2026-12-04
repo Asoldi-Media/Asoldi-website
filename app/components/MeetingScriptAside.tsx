@@ -13,6 +13,9 @@ export type ScriptLine = {
   value?: string;
   source?: string;
   candidates?: ScriptCandidate[];
+  spoken?: boolean;
+  staffLine?: string;
+  dataSet?: string;
 };
 export type ScriptSection = { title: string; goal?: string; lines: ScriptLine[] };
 
@@ -20,6 +23,7 @@ type Props = {
   title: string;
   sections: ScriptSection[];
   header?: ReactNode;
+  staffBox?: ScriptSection | null;
   onLineAction?: (action: string, line: ScriptLine) => void;
   children?: ReactNode;
 };
@@ -44,9 +48,10 @@ function OpenLine({
   lineIndex: number;
   onLineAction?: Props['onLineAction'];
 }) {
+  const same = Boolean(line.text && line.quote && line.text === line.quote);
   return (
     <li key={`${stageTitle}-${lineIndex}`}>
-      {line.text ? <span>{line.text}{line.quote || line.action ? ' ' : ''}</span> : null}
+      {line.text && !same ? <span>{line.text}{line.quote || line.action ? ' ' : ''}</span> : null}
       {line.action ? (
         <button
           type="button"
@@ -62,7 +67,7 @@ function OpenLine({
           {line.items.map((item, itemIndex) => (
             <li key={`${stageTitle}-${lineIndex}-${itemIndex}`}>
               {item.lead ? <span className="font-medium text-[#111827]">{item.lead}: </span> : null}
-              {item.text ? <span>{item.text}</span> : null}
+              {item.text && item.text !== item.quote ? <span>{item.text}</span> : null}
               {item.quote ? <span className="text-[#111827]">«{item.quote}»</span> : null}
             </li>
           ))}
@@ -72,12 +77,25 @@ function OpenLine({
   );
 }
 
+function isStaffNote(line: ScriptLine) {
+  return line.spoken === false || (line.dataSet === 'internal' && line.status === 'filled');
+}
+
 function renderLine(
   line: ScriptLine,
   stageTitle: string,
   lineIndex: number,
   onLineAction?: Props['onLineAction'],
 ) {
+  if (isStaffNote(line)) {
+    const note = line.staffLine || line.text || '';
+    return (
+      <li key={`${stageTitle}-${lineIndex}`} data-spoken="false" className="text-[#6B7280]">
+        <span className="font-medium">Internt</span>
+        {note ? <span> {note}</span> : null}
+      </li>
+    );
+  }
   if (line.status === 'filled') {
     return (
       <li key={`${stageTitle}-${lineIndex}`} data-status="filled">
@@ -124,7 +142,21 @@ function renderLine(
   return OpenLine({ line, stageTitle, lineIndex, onLineAction });
 }
 
-export function MeetingScriptAside({ title, sections, header, onLineAction, children }: Props) {
+function StaffBox({ box, onLineAction }: { box: ScriptSection; onLineAction?: Props['onLineAction'] }) {
+  return (
+    <details className="rounded-md bg-[#F3F4F6] px-2 py-1 text-[13px] text-[#6B7280]">
+      <summary className="cursor-pointer font-medium text-[#374151]">
+        {box.title || 'Internt'}
+        {box.goal ? <span className="font-normal text-[#6B7280]"> ({box.goal})</span> : null}
+      </summary>
+      <ul className="mt-1.5 list-disc space-y-1.5 pl-4">
+        {(box.lines || []).map((line, lineIndex) => renderLine(line, box.title || 'Internt', lineIndex, onLineAction))}
+      </ul>
+    </details>
+  );
+}
+
+export function MeetingScriptAside({ title, sections, header, staffBox, onLineAction, children }: Props) {
   const blocks = Array.isArray(sections) ? sections : [];
   return (
     <>
@@ -150,6 +182,7 @@ export function MeetingScriptAside({ title, sections, header, onLineAction, chil
             </li>
           ))}
         </ol>
+        {staffBox?.lines?.length ? <StaffBox box={staffBox} onLineAction={onLineAction} /> : null}
         {children}
       </div>
     </>

@@ -13,6 +13,9 @@ type GuideLine = {
   value?: string;
   source?: string;
   candidates?: { value?: string; source?: string }[];
+  spoken?: boolean;
+  staffLine?: string;
+  dataSet?: string;
 };
 
 type GuideSection = {
@@ -26,6 +29,7 @@ type WorkshopGuide = {
   schema?: string;
   counts?: { total?: number; open?: number; conflict?: number; filled?: number };
   sections?: GuideSection[];
+  staffBox?: GuideSection | null;
 };
 
 type Props = { clientId: string };
@@ -36,21 +40,38 @@ function guideHeader(counts: WorkshopGuide['counts']) {
   return `${open} felt åpne · ${filled} å bekrefte`;
 }
 
+function toLine(line: GuideLine) {
+  return {
+    text: line.text,
+    quote: line.quote,
+    items: line.items,
+    fieldPath: line.fieldPath,
+    status: line.status,
+    value: line.value,
+    source: line.source,
+    candidates: line.candidates,
+    spoken: line.spoken,
+    staffLine: line.staffLine,
+    dataSet: line.dataSet,
+  };
+}
+
 function toSections(guide: WorkshopGuide): ScriptSection[] {
   return (guide.sections || []).map((section) => ({
     title: section.title || section.stage || '',
     goal: section.goal,
-    lines: (section.lines || []).map((line) => ({
-      text: line.text,
-      quote: line.quote,
-      items: line.items,
-      fieldPath: line.fieldPath,
-      status: line.status,
-      value: line.value,
-      source: line.source,
-      candidates: line.candidates,
-    })),
+    lines: (section.lines || []).map(toLine),
   }));
+}
+
+function toStaffBox(guide: WorkshopGuide): ScriptSection | null {
+  const box = guide.staffBox;
+  if (!box?.lines?.length) return null;
+  return {
+    title: box.title || box.stage || 'Internt',
+    goal: box.goal,
+    lines: box.lines.map(toLine),
+  };
 }
 
 export function WorkshopGuidePanel({ clientId }: Props) {
@@ -108,6 +129,7 @@ export function WorkshopGuidePanel({ clientId }: Props) {
             title="Workshop-guide"
             header={guideHeader(guide.counts)}
             sections={toSections(guide)}
+            staffBox={toStaffBox(guide)}
           />
         </div>
       ) : null}
