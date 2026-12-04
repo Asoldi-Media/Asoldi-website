@@ -367,8 +367,8 @@ export function updateSite(id, patch = {}) {
 
 /**
  * Stores how many automatic posts this site wants per week (0, 1, 2 or 3). 0 stops the next
- * blog tick. The scheduler reads `postsPerWeek` off the site. A value that is not that integer
- * is refused and nothing is written.
+ * blog tick. The scheduler reads `cadence` and falls back to `postsPerWeek`, so both are written
+ * to this integer. A value that is not that integer is refused and nothing is written.
  */
 export function setSiteBlogCadence(id, cadence) {
   const n = typeof cadence === 'number' && Number.isInteger(cadence) && cadence >= 0 && cadence <= 3 ? cadence : null;
@@ -378,9 +378,11 @@ export function setSiteBlogCadence(id, cadence) {
   return withSitesLocked((sites) => {
     const i = sites.findIndex((site) => site.id === siteId);
     if (i === -1) return { result: { ok: false, error: 'Site not found' }, write: false };
-    if (sites[i].postsPerWeek === n) return { result: { ok: true, cadence: n, unchanged: true }, write: false };
-    sites[i] = normalizeSite({ ...sites[i], postsPerWeek: n });
-    return { result: { ok: true, cadence: sites[i].postsPerWeek }, write: true };
+    if (sites[i].cadence === n && sites[i].postsPerWeek === n) {
+      return { result: { ok: true, cadence: n, unchanged: true }, write: false };
+    }
+    sites[i] = normalizeSite({ ...sites[i], cadence: n, postsPerWeek: n });
+    return { result: { ok: true, cadence: sites[i].cadence }, write: true };
   });
 }
 

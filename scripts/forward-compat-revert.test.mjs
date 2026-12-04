@@ -74,6 +74,7 @@ const OWNED_SAMPLES = {
   cmsSpecHistory: [{ at: AT, by: 'admin:test', featureSpecRev: 3, cmsSpecRev: 2 }],
   featureEnforcement: 'log',
   postsPerWeek: 1,
+  cadence: 1,
   featuresRev: 3,
   clientFeaturesRev: 1,
   settingsRevApplied: 2,

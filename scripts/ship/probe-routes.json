@@ -45,6 +45,7 @@
     { "method": "GET", "path": "/api/admin/sales/sc-x/preview-files", "expect": "staff" },
     { "method": "GET", "path": "/api/hub/sites/me/blog-queue", "expect": "dark" },
     { "method": "POST", "path": "/api/hub/sites/me/blog-queue/post-x/ack", "body": { "status": "published", "slug": "x", "contentHash": "abc" }, "expect": "dark" },
+    { "method": "GET", "path": "/api/hub/sites/me/blog-settings", "expect": "dark" },
     { "method": "PUT", "path": "/api/hub/sites/me/blog-settings", "body": { "cadence": 1 }, "expect": "dark" },
     { "method": "GET", "path": "/api/admin/seo/blog/pending", "expect": "dark" },
     { "method": "POST", "path": "/api/admin/seo/blog/post-x/sign", "body": {}, "expect": "dark" }

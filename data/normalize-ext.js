@@ -72,6 +72,7 @@ export const FUTURE_SITE_KEYS = Object.freeze([
   'blogQueue', // Blog queue
   'shopConnectionRev', // Staging publish
   'postsPerWeek', // Blog posts per week
+  'cadence', // Blog posts per week chosen for the scheduler
   EXT_KEY,
 ]);
 

@@ -21,7 +21,7 @@ const sc = await import('../lib/site-credentials.js');
 const { saveAutomationSettings, getAutomationSettings } = await import('../data/automation-settings.js');
 const { updateGlobal, updateSite, readSite } = await import('../lib/seo-ops/store.js');
 const queue = await import('../lib/seo-ops/blog-queue.js');
-const { blogQueuePublicConfig } = await import('../lib/seo-ops/blog-scheduler.js');
+const { blogPostsPerWeek, blogQueuePublicConfig } = await import('../lib/seo-ops/blog-scheduler.js');
 const { runBlogQueueTick } = await import('../lib/seo-ops/blog-scheduler.js');
 const { INTERNAL_NOTICE_KINDS, sendOwnerNotice } = await import('../lib/email-owner.js');
 const { normalizeSite } = await import('../data/hub-model.js');
@@ -128,7 +128,16 @@ const AT = '2026-06-01T08:00:00.000Z';
 function readyPost(id, extra = {}) {
   let item = queue.newQueuedPost({ id, siteKey: site.site_key, keyword: extra.keyword || 'blåbær', at: AT, approval: extra.approval || 'auto' });
   item = queue.withBlogStatus(item, 'drafting', { at: AT });
-  item = { ...item, title: extra.title || 'Blåbærkake', html: extra.html || '<p>En rolig kake.</p>', excerpt: extra.excerpt || 'Kake med blåbær' };
+  const html = extra.html || '<p>En rolig kake.</p>';
+  item = {
+    ...item,
+    title: extra.title || 'Blåbærkake',
+    html,
+    excerpt: extra.excerpt || 'Kake med blåbær',
+    rel: extra.rel ?? 'nofollow',
+    allowedExternalDomains: extra.allowedExternalDomains || ['cdn.example.invalid'],
+    contentHash: extra.contentHash || 'ab'.repeat(32),
+  };
   const next = extra.approval === 'asoldi+client' ? 'pending-asoldi' : 'ready';
   return queue.withBlogStatus(item, next, { at: AT });
 }
@@ -136,8 +145,11 @@ function readyPost(id, extra = {}) {
 test('the switch is off by default and a site has no stored cadence until one is set', () => {
   assert.deepEqual(getAutomationSettings().seo.blogQueue, { enabled: false, mode: 'shadow', paused: null });
   assert.equal(normalizeSite({ id: '1', site_key: 'abc', name: 'Eksempel' }).postsPerWeek, undefined);
+  assert.equal(normalizeSite({ id: '1', site_key: 'abc', name: 'Eksempel' }).cadence, undefined);
   assert.equal(normalizeSite({ id: '1', site_key: 'abc', name: 'Eksempel', postsPerWeek: 0 }).postsPerWeek, 0);
   assert.equal(normalizeSite({ id: '1', site_key: 'abc', name: 'Eksempel', postsPerWeek: 4 }).postsPerWeek, undefined);
+  assert.equal(normalizeSite({ id: '1', site_key: 'abc', name: 'Eksempel', cadence: 0 }).cadence, 0);
+  assert.equal(normalizeSite({ id: '1', site_key: 'abc', name: 'Eksempel', cadence: 4 }).cadence, undefined);
   assert.deepEqual(blogQueuePublicConfig(site), { enabled: false });
   assert.ok(INTERNAL_NOTICE_KINDS.includes('post-approval'));
 });
@@ -160,6 +172,9 @@ test('while the switch is off every route answers 404 disabled, with or without 
     const settings = await call('PUT', '/api/hub/sites/me/blog-settings', headers, { cadence: 1 });
     assert.equal(settings.status, 404);
     assert.equal(settings.data.code, 'disabled');
+    const readSettings = await call('GET', '/api/hub/sites/me/blog-settings', headers);
+    assert.equal(readSettings.status, 404);
+    assert.equal(readSettings.data.code, 'disabled');
     const pending = await call('GET', '/api/admin/seo/blog/pending', headers);
     assert.equal(pending.status, 404);
     assert.equal(pending.data.code, 'disabled');
@@ -180,10 +195,15 @@ test('with the switch on, a missing credential or the site key alone is 401, and
     const res = await call('GET', '/api/hub/sites/me/blog-queue', headers);
     assert.equal(res.status, 401, JSON.stringify(headers));
     assert.equal(res.headers.get('cache-control'), 'no-store');
+    const settings = await call('GET', '/api/hub/sites/me/blog-settings', headers);
+    assert.equal(settings.status, 401, JSON.stringify(headers));
   }
   const listedOff = await call('GET', '/api/hub/sites/me/blog-queue', good);
   assert.equal(listedOff.status, 404);
   assert.equal(listedOff.data.code, 'disabled');
+  const settingsOff = await call('GET', '/api/hub/sites/me/blog-settings', good);
+  assert.equal(settingsOff.status, 404);
+  assert.equal(settingsOff.data.code, 'disabled');
   assert.deepEqual(blogQueuePublicConfig(site), { enabled: false });
   const pending = await call('GET', '/api/admin/seo/blog/pending');
   assert.equal(pending.status, 401);
@@ -206,10 +226,10 @@ test('an allow-listed site gets the queue, and a regulated post is absent until 
   assert.ok(substance);
   await updateSite(site.site_key, (doc) => {
     doc.blogQueue = [
-      readyPost('post-ready'),
-      readyPost('post-reg', { approval: 'asoldi+client', title: 'Klinikkens morgen', html: '<p>En rolig tekst.</p>', excerpt: 'Morgen' }),
-      readyPost('post-bad', { approval: 'asoldi+client', title: 'Tilskudd', html: `<p>Super ${substance} for deg</p>`, excerpt: 'Tilskudd' }),
-      readyPost('post-race'),
+      readyPost('post-ready', { contentHash: 'AB'.repeat(32) }),
+      readyPost('post-reg', { approval: 'asoldi+client', title: 'Klinikkens morgen', html: '<p>En rolig tekst.</p>', excerpt: 'Morgen', contentHash: 'cd'.repeat(32) }),
+      readyPost('post-bad', { approval: 'asoldi+client', title: 'Tilskudd', html: `<p>Super ${substance} for deg</p>`, excerpt: 'Tilskudd', contentHash: 'ef'.repeat(32) }),
+      readyPost('post-race', { contentHash: '12'.repeat(32) }),
     ];
   });
   const emptyOther = await call('GET', '/api/hub/sites/me/blog-queue', otherGood);
@@ -223,9 +243,16 @@ test('an allow-listed site gets the queue, and a regulated post is absent until 
   assert.equal(row.keyword, 'blåbær');
   assert.equal(row.title, 'Blåbærkake');
   assert.equal(row.approval, 'auto');
-  assert.equal(row.contentHash, routes.blogContentHash(readSite(site.site_key).blogQueue.find((item) => item.id === 'post-ready')));
+  assert.equal(row.contentHash, 'ab'.repeat(32));
+  assert.equal(row.rel, 'nofollow');
+  assert.deepEqual(row.allowedExternalDomains, ['cdn.example.invalid']);
+  const delivered = readSite(site.site_key).blogQueue.find((item) => item.id === 'post-ready');
+  assert.equal(delivered.status, 'delivered');
+  assert.equal(delivered.contentHash, 'ab'.repeat(32));
+  assert.equal(delivered.statuses.filter((entry) => entry.status === 'delivered').length, 1);
+  assert.equal(readSite(site.site_key).blogQueue.find((item) => item.id === 'post-reg').status, 'pending-asoldi');
   assert.equal(JSON.stringify(listed.data).includes('Ada Kontroll'), false);
-  assert.deepEqual(Object.keys(row).sort(), ['approval', 'contentHash', 'createdAt', 'excerpt', 'html', 'id', 'keyword', 'rel', 'slug', 'status', 'title']);
+  assert.deepEqual(Object.keys(row).sort(), ['allowedExternalDomains', 'approval', 'contentHash', 'createdAt', 'excerpt', 'html', 'id', 'keyword', 'rel', 'slug', 'status', 'title']);
 
   const hidden = await call('GET', '/api/admin/seo/blog/pending', { 'x-test-role': 'developer', 'x-test-user': '202' });
   assert.equal(hidden.status, 200);
@@ -260,9 +287,29 @@ test('an allow-listed site gets the queue, and a regulated post is absent until 
 });
 
 test('ack is idempotent for the same contentHash, and a pending-client ack sends one notice', async () => {
-  const listed = await call('GET', '/api/hub/sites/me/blog-queue', good);
-  const ready = listed.data.items.find((item) => item.id === 'post-ready');
-  const signed = listed.data.items.find((item) => item.id === 'post-reg');
+  const storedQueue = () => readSite(site.site_key).blogQueue;
+  const ready = storedQueue().find((item) => item.id === 'post-ready');
+  const signed = storedQueue().find((item) => item.id === 'post-reg');
+  assert.equal(ready.status, 'delivered');
+  assert.equal(signed.status, 'delivered');
+  await updateSite(site.site_key, (doc) => {
+    doc.blogQueue.push(readyPost('post-held'));
+  });
+  const heldEarly = await call('POST', '/api/hub/sites/me/blog-queue/post-held/ack', good, {
+    status: 'published', slug: 'holdt', contentHash: 'ab'.repeat(32),
+  });
+  assert.equal(heldEarly.status, 409);
+  assert.equal(heldEarly.data.code, 'not_delivered');
+  assert.equal(storedQueue().find((item) => item.id === 'post-held').status, 'ready');
+  const [leftGet, rightGet] = await Promise.all([
+    call('GET', '/api/hub/sites/me/blog-queue', good),
+    call('GET', '/api/hub/sites/me/blog-queue', good),
+  ]);
+  const sawHeld = [leftGet, rightGet].filter((res) => res.data.items.some((item) => item.id === 'post-held'));
+  assert.equal(sawHeld.length, 1);
+  assert.equal(sawHeld[0].data.items.find((item) => item.id === 'post-held').status, 'ready');
+  assert.equal(storedQueue().find((item) => item.id === 'post-held').status, 'delivered');
+  assert.equal(storedQueue().find((item) => item.id === 'post-held').statuses.filter((entry) => entry.status === 'delivered').length, 1);
   const wrong = await call('POST', `/api/hub/sites/me/blog-queue/${ready.id}/ack`, good, { status: 'published', slug: 'blåbærkake', contentHash: 'b'.repeat(64) });
   assert.equal(wrong.status, 409);
   assert.equal(wrong.data.code, 'content');
@@ -302,7 +349,7 @@ test('ack is idempotent for the same contentHash, and a pending-client ack sends
   assert.equal(repeat.data.idempotent, true);
   assert.equal(notices.length, 1);
 
-  const race = listed.data.items.find((item) => item.id === 'post-race');
+  const race = storedQueue().find((item) => item.id === 'post-race');
   const [left, right] = await Promise.all([
     call('POST', '/api/hub/sites/me/blog-queue/post-race/ack', good, { status: 'published', slug: 'om-igjen', contentHash: race.contentHash }),
     call('POST', '/api/hub/sites/me/blog-queue/post-race/ack', good, { status: 'published', slug: 'om-igjen', contentHash: race.contentHash }),
@@ -324,11 +371,20 @@ test('cadence outside 0-3 is 400, and 0 stops generation on the next tick', asyn
   const zero = await call('PUT', '/api/hub/sites/me/blog-settings', stopGood, { cadence: 0 });
   assert.equal(zero.status, 200);
   assert.deepEqual(zero.data, { cadence: 0 });
+  assert.equal(hub.getSiteById(stopSite.id).cadence, 0);
   assert.equal(hub.getSiteById(stopSite.id).postsPerWeek, 0);
-  assert.equal(hub.getAllSites().find((row) => row.id === stopSite.id).postsPerWeek, 0);
+  assert.equal(hub.getAllSites().find((row) => row.id === stopSite.id).cadence, 0);
+  const readZero = await call('GET', '/api/hub/sites/me/blog-settings', stopGood);
+  assert.equal(readZero.status, 200);
+  assert.deepEqual(readZero.data, { cadence: blogPostsPerWeek(hub.getSiteById(stopSite.id), null) });
+  assert.equal(readZero.data.cadence, 0);
+  assert.equal(readZero.headers.get('cache-control'), 'no-store');
   const three = await call('PUT', '/api/hub/sites/me/blog-settings', good, { cadence: 3 });
   assert.equal(three.status, 200);
+  assert.equal(hub.getSiteById(site.id).cadence, 3);
   assert.equal(hub.getSiteById(site.id).postsPerWeek, 3);
+  const readThree = await call('GET', '/api/hub/sites/me/blog-settings', good);
+  assert.deepEqual(readThree.data, { cadence: 3 });
   const back = await call('PUT', '/api/hub/sites/me/blog-settings', good, { cadence: 1 });
   assert.equal(back.status, 200);
 
@@ -342,7 +398,8 @@ test('cadence outside 0-3 is 400, and 0 stops generation on the next tick', asyn
     seoSettings: { safeMode: { schedulers: { 'blog-scheduler': { allowSites: [openSite.site_key, stopSite.site_key] } } } },
     sites: [
       { ...hub.getSiteById(openSite.id), keywords: ['kafé'] },
-      { ...hub.getSiteById(stopSite.id), keywords: ['kafé'] },
+      // A stale postsPerWeek must not override the cadence the PUT just stored.
+      { ...hub.getSiteById(stopSite.id), postsPerWeek: 3, keywords: ['kafé'] },
     ],
     clientForSite: () => null,
     generate: () => ({ ok: true, title: 'Morgenkaffe', html: '<p>Nytraktet.</p>', excerpt: 'Kaffe' }),
@@ -368,6 +425,7 @@ test('the developer panel lists posts waiting for approval, and the probe lists 
   assert.deepEqual(paths, [
     'GET /api/hub/sites/me/blog-queue dark',
     'POST /api/hub/sites/me/blog-queue/post-x/ack dark',
+    'GET /api/hub/sites/me/blog-settings dark',
     'PUT /api/hub/sites/me/blog-settings dark',
     'GET /api/admin/seo/blog/pending dark',
     'POST /api/admin/seo/blog/post-x/sign dark',
