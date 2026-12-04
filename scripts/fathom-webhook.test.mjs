@@ -31,9 +31,12 @@ test('Fathom email includes a video link, not a video file', () => {
   assert.match(email.text, /Video: https:\/\/fathom\.video\/share\/xyz123/);
   assert.match(email.html, /href="https:\/\/fathom\.video\/share\/xyz123"/);
   assert.match(email.html, /Åpne video/);
-  assert.equal(email.attachments.length, 1);
-  assert.equal(email.attachments[0].filename, 'fathom-transcript-123456789.txt');
-  assert.equal(email.attachments.some((item) => /\.(mp4|webm|mov)$/i.test(item.filename || '')), false);
+  assert.equal(email.attachments.length, 0);
+  for (const words of ['Hei, takk for møtet.', 'Takk selv.']) {
+    assert.equal(email.text.includes(words), false, `transcript in text: ${words}`);
+    assert.equal(email.html.includes(words), false, `transcript in html: ${words}`);
+  }
+  assert.match(email.text, /Fullt transkript: åpne møtet i Fathom/);
 });
 
 test('transcript lines keep speaker names', () => {

@@ -102,7 +102,7 @@ test('V1 and V2 Fireflies payloads expose the meeting id', () => {
   assert.equal(isFirefliesTranscriptReadyEvent('Transcription completed'), true);
 });
 
-test('email includes a video link, not a video file, plus transcript attachment', () => {
+test('email includes a video link and the summary, never the transcript text or a transcript file', () => {
   const record = buildFirefliesMeetingRecord({ event: 'meeting.summarized' }, TRANSCRIPT);
   const email = buildFirefliesNotifyEmail(record, 'ansatte@asoldi.com');
   assert.equal(email.to, 'ansatte@asoldi.com');
@@ -111,9 +111,12 @@ test('email includes a video link, not a video file, plus transcript attachment'
   assert.match(email.html, /href="https:\/\/app\.fireflies\.ai\/view\/ASxwZxCstx"/);
   assert.match(email.html, /Åpne video/);
   assert.match(email.subject, /^Fireflies:/);
-  assert.equal(email.attachments.length, 1);
-  assert.equal(email.attachments[0].filename, 'fireflies-transcript-ASxwZxCstx.txt');
-  assert.equal(email.attachments.some((item) => /\.(mp4|webm|mov)$/i.test(item.filename || '')), false);
+  assert.equal(email.attachments.length, 0);
+  for (const line of formatFirefliesTranscript(TRANSCRIPT).split('\n')) {
+    assert.equal(email.text.includes(line), false, `transcript line in text: ${line}`);
+    assert.equal(email.html.includes(line), false, `transcript line in html: ${line}`);
+  }
+  assert.match(email.text, /Fullt transkript: åpne møtet i Fireflies/);
   assert.deepEqual(record.actionItems, ['Send tilbud', 'Book oppfølging']);
 });
 
