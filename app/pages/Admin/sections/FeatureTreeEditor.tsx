@@ -140,6 +140,7 @@ export function FeatureTreeEditor({ siteId, onSaved, compact = false, onSiteConf
     blockHistory?: { date?: string; count?: number }[];
   };
   const effectiveText = Array.isArray(reported.effective) ? reported.effective.join(', ') : String(reported.effective || '');
+  const pinned = Array.isArray(model.pinnedKeys) ? model.pinnedKeys : [];
   const roots = model.nodes.filter((node) => node.depth === 0);
 
   return (
@@ -174,6 +175,7 @@ export function FeatureTreeEditor({ siteId, onSaved, compact = false, onSiteConf
                 <li key={node.key} className="min-w-0 py-1" style={{ paddingLeft: `${node.depth * 0.75}rem` }}>
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
                     <span className="truncate max-w-[12rem]" title={node.key}>{node.label}</span>
+                    {pinned.includes(node.key) && <span className="text-[11px] text-amber-200 shrink-0">festet</span>}
                     <span className="text-gray-400 shrink-0" aria-label={node.entitled ? 'inkludert' : 'ikke inkludert'}>{node.entitled ? '✓' : '–'}</span>
                     {!!node.via.length && <span className="text-[11px] text-gray-500 truncate">via {node.via.join(', ')}</span>}
                     <select className={input} value={node.tri} aria-label={`Tilgang ${node.label}`} onChange={(event) => setSpec((current) => applyTriState(current, node.key, event.target.value))}>
@@ -204,6 +206,7 @@ export function FeatureTreeEditor({ siteId, onSaved, compact = false, onSiteConf
       <div className="min-w-0 space-y-1 text-xs text-gray-400">
         <p>Rapportert revisjon {reported.featuresRev ?? '–'}</p>
         <p className="break-words">Aktivt: {effectiveText || 'ikke rapportert'}</p>
+        {pinned.length > 0 && <p className="break-words">Festet på nettstedet: {pinned.join(', ')}</p>}
         {!!reported.settingsConflicts?.length && <p className="text-amber-200 break-words">Konflikter: {reported.settingsConflicts.map((item) => String(item)).join(', ')}</p>}
         {!!reported.blockHistory?.length && (
           <ul>

@@ -278,7 +278,19 @@ test('GET cms-spec returns the spec (lazily migrated when none is stored), the r
   assert.equal(res.body.tree.plan, 'tier-1-standard');
   assert.equal(res.body.tree.legacy.blog, true);
   assert.deepEqual(res.body.cmsReported.effective, ['users', 'site']);
+  // The list staff read is the one the CMS reported. Pinned keys are named either way.
+  assert.deepEqual(res.body.tree.effective, ['users', 'site']);
+  assert.deepEqual(res.body.tree.pinnedKeys, ['changeRequests', 'site.consent', 'site.legalPages', 'email.automations.backInStock', 'seo.productFeed']);
+  for (const key of res.body.tree.pinnedKeys) {
+    assert.equal(res.body.featureSpec.defaults?.[key], undefined, key);
+    assert.equal(res.body.tree.defaults?.[key], undefined, key);
+  }
+  const bare = await call('GET', '/api/hub/sites/t3/cms-spec');
+  assert.equal(bare.body.cmsReported.effective, null);
+  assert.ok(bare.body.tree.effective.includes('blog'), 'without a CMS report the hub list stays');
+  assert.deepEqual(bare.body.tree.pinnedKeys, res.body.tree.pinnedKeys);
   assert.equal(res.body.siteConfigMode, 'off');
+  assert.equal(bare.body.siteConfigMode, 'off');
   assert.equal(res.body.featureEnforcement, 'log');
   assert.equal((await call('GET', '/api/hub/sites/nope/cms-spec')).status, 404);
   const preview = await call('GET', '/api/admin/cms-features/preview');

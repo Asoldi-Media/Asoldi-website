@@ -6,7 +6,7 @@ The client CMS has one feature registry (website-cms `server/feature-tree.json`,
 
 | File | What it is |
 |---|---|
-| `data/cms-feature-tree.json` | Synced copy of website-cms `server/feature-tree.json` (85 keys, registry version 2.3.0). |
+| `data/cms-feature-tree.json` | Synced copy of website-cms `server/feature-tree.json` (85 keys, registry version 2.4.0). |
 | `lib/cms-features.js` | Synced copy of website-cms `server/features.js`, the same bytes. It finds the tree in `data/`. If the tree is missing or invalid the import still works, `featureRegistryStatus()` reports the error, and site-config keeps its old answer. |
 | `lib/cms-spec-schema.js` | The cms-spec section schemas and `validateCmsSpec`. Written in the hub first (cms-spec). website-cms takes it over as `server/cms-spec-schema.js` (cms-spec apply); from then on the sync copies it back. It has no imports, and the registry is passed in. |
 | `scripts/fixtures/cms-feature-matrix.json` | The hand-written golden matrix from website-cms (12 profiles × 85 keys). |

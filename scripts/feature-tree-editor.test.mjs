@@ -90,6 +90,10 @@ test('the shipped registry node count is what the editor flattens', () => {
   assert.equal(model.nodes.find((node) => node.key === 'blog').entitled, true);
   assert.equal(model.nodes.find((node) => node.key === 'shop').entitled, false);
   assert.equal(model.cmsSpecRev, 4);
+  const marked = featureEditorModel(registry, { tree: { pinnedKeys: ['changeRequests', 'site.consent'], entitled: [] } });
+  assert.deepEqual(marked.pinnedKeys, ['changeRequests', 'site.consent']);
+  assert.match(editor, /Festet på nettstedet/);
+  assert.match(editor, /festet/);
 });
 
 test('legacy badges follow the tree when the site carries one, and the old flags otherwise', () => {

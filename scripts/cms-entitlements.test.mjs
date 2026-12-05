@@ -507,3 +507,30 @@ test('heartbeats and cms-spec writes from several processes at once never overwr
   assert.equal(site.cms.featuresRev, per - 1, 'the last heartbeat is kept');
   assert.equal(site.cms.packageVersion, '2.3.0');
 });
+
+test('an existing site is not given registry defaults for keys a stored site value keeps off', () => {
+  const pinned = ['changeRequests', 'site.consent', 'site.legalPages', 'email.automations.backInStock', 'seo.productFeed'];
+  const stored = model.normalizeSite({
+    id: 'pin', site_key: 'kpin', name: 'Pin', websitePlan: 'tier-3-ecommerce',
+    features: model.featuresFromPlan('tier-3-ecommerce'),
+    featureSpec: { rev: 3 },
+    cms: { packageVersion: '2.4.0' },
+  });
+  const kept = ent.resolveSiteFeatures(stored, null, { registry, log: quiet });
+  assert.equal(kept.migrated, false);
+  const sent = ent.featureTreeForConfig(kept).defaults;
+  for (const key of pinned) {
+    assert.equal(Object.hasOwn(kept.spec.defaults || {}, key), false, key);
+    assert.equal(Object.hasOwn(sent, key), false, key);
+  }
+  const fresh = model.normalizeSite({
+    id: 'mig', site_key: 'kmig', name: 'Mig', websitePlan: 'tier-3-ecommerce',
+    features: model.featuresFromPlan('tier-3-ecommerce'),
+  });
+  const migrated = ent.resolveSiteFeatures(fresh, null, { registry, log: quiet });
+  assert.equal(migrated.migrated, true);
+  for (const key of pinned) {
+    assert.equal(Object.hasOwn(migrated.spec.defaults || {}, key), false, key);
+    assert.equal(Object.hasOwn(ent.featureTreeForConfig(migrated).defaults, key), false, key);
+  }
+});

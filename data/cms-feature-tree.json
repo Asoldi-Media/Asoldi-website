@@ -1,6 +1,6 @@
 {
   "v": 1,
-  "registryVersion": "2.3.0",
+  "registryVersion": "2.4.0",
   "keyBudget": 90,
   "services": [
     { "id": "site", "label": { "nb": "Nettside", "en": "Website" } },
@@ -109,7 +109,7 @@
     { "key": "seo.tracking.aiOverview", "type": "bool", "scope": "agency", "default": true, "owner": "seo", "since": "2.3.0", "label": { "nb": "Google AI-oversikt", "en": "Google AI Overview" }, "hint": { "nb": "Om du nevnes i AI-oversikten", "en": "Whether you are cited in the AI Overview" } },
     { "key": "seo.tracking.aiAssistants", "type": "bool", "scope": "agency", "default": true, "owner": "seo", "since": "2.3.0", "label": { "nb": "AI-assistenter", "en": "AI assistants" }, "hint": { "nb": "Om AI-assistenter anbefaler deg", "en": "Whether AI assistants recommend you" } },
     { "key": "seo.localPack", "type": "bool", "scope": "agency", "default": true, "owner": "seo", "since": "2.3.0", "label": { "nb": "Lokalt søk", "en": "Local search" }, "hint": { "nb": "Bedriftsprofil og lokale treff", "en": "Business profile and local results" } },
-    { "key": "seo.linkNetwork", "type": "bool", "scope": "agency", "default": true, "owner": "seo", "since": "2.3.0", "label": { "nb": "Lenkenettverk", "en": "Link network" }, "hint": { "nb": "Relevante lenker mellom Asoldi-kunder", "en": "Relevant links between Asoldi clients" } },
+    { "key": "seo.linkNetwork", "type": "bool", "scope": "agency", "default": false, "owner": "seo", "since": "2.3.0", "label": { "nb": "Lenkenettverk", "en": "Link network" }, "hint": { "nb": "Relevante lenker mellom Asoldi-kunder", "en": "Relevant links between Asoldi clients" } },
     { "key": "seo.backlinkTargets", "type": "bool", "scope": "agency", "default": true, "owner": "seo", "since": "2.3.0", "label": { "nb": "Lenkemål", "en": "Backlink targets" }, "hint": { "nb": "Nettsteder som bør lenke til deg", "en": "Sites that should link to you" } },
     { "key": "seo.searchConsole", "type": "bool", "scope": "agency", "default": true, "owner": "seo", "since": "2.3.0", "label": { "nb": "Search Console", "en": "Search Console" }, "hint": { "nb": "Data fra Google Search Console", "en": "Data from Google Search Console" } },
     { "key": "seo.liveAudit", "type": "bool", "scope": "agency", "default": true, "owner": "seo", "since": "2.3.0", "label": { "nb": "Månedlig SEO-sjekk", "en": "Monthly SEO audit" }, "hint": { "nb": "Sjekk av nettsiden hver måned", "en": "A check of the live site every month" } },
