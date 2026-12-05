@@ -738,6 +738,35 @@ test('a second <html> or <body> start tag after </html> is refused too; a <body>
   assert.equal(templated.result.status, 200, JSON.stringify(templated.result.body));
 });
 
+test('a page tag with attributes after a parser made that element without its own start tag is refused', async () => {
+  const cases = [
+    `<!doctype html><html><head></head>${TAIL_PAGE}</body></html><body style="clip-path:inset(0 0 140px 0)">`,
+    `${TAIL_PAGE}</body><body style="opacity:0">`,
+    `<body>${TAIL_PAGE}</body></html><html style="height:300px;overflow:hidden">`,
+    `<head><style>.h{opacity:0}</style></head><body>${TAIL_PAGE}</body></html><html class="h">`,
+  ];
+  for (const html of cases) {
+    const sent = await send(mail({ html }));
+    assert.equal(sent.result.status, 422, `${html.slice(-60)}: ${JSON.stringify(sent.result.body)}`);
+    assert.equal(sent.result.body.code, 'unsubscribe_hidden', html.slice(-60));
+  }
+});
+
+test('ordinary page starts and a repeated page tag without attributes are not refused', async () => {
+  const cases = [
+    tailMail('', '<meta charset="utf-8"><title>Nyhetsbrev</title><style>body{margin:0}.x{color:#111}</style>', ' style="margin:0;background:#ffffff"'),
+    `<!doctype html><html lang="nb"><head><title>Hei</title></head><body style="margin:0">${TAIL_PAGE}</body></html>`,
+    `<html><body>${TAIL_PAGE}</body></html><body>`,
+    `${TAIL_PAGE}`,
+    tailMail('<template/><body style="opacity:0"><p>Mal</p></template>'),
+    tailMail('<div style="contain:inline-size">'),
+  ];
+  for (const html of cases) {
+    const sent = await send(mail({ html }));
+    assert.equal(sent.result.status, 200, `${html.slice(0, 80)}: ${JSON.stringify(sent.result.body)}`);
+  }
+});
+
 test('rotate with any non-zero angle and contain:size / strict hide the footer on an open ancestor', async () => {
   for (const style of ['rotate:90deg 1 0 0', 'rotate:0 0 1 0.25turn', 'contain:size', 'contain:strict']) {
     const sent = await send(mail({ html: tailMail(`<div style="${style}">`) }));

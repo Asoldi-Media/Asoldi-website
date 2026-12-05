@@ -257,9 +257,12 @@ template, a filter, a transform other than the identity, scale, translate, rotat
 mask, blend mode, content-visibility, an animation, position absolute or fixed, a far relative
 offset, a large negative margin or a huge padding or border, a wide text stroke, or a height limit
 with overflow hidden (overflow auto or scroll counts too, except on `html` and `body`). A mail with
-a second `<html>` or `<body>` start tag anywhere in a reading (also after `</html>`, but not inside a
-`<template>` or a comment) is refused the same way, since a browser puts that tag's attributes on
-the real element. A check that fails with an error refuses the mail for every kind: a send answers
+an `<html>` or `<body>` start tag that carries attributes after that element already exists in a
+reading is refused the same way, since a browser puts that tag's attributes on the real element.
+The element exists once its own start tag was read, or once a browser would have made it without
+one: `<html>` after any earlier tag or text, `<body>` after page text, a tag that does not belong
+in the head, or a `</body>` or `</html>`. Tags inside a `<template>` or a comment, and a repeated
+tag without attributes, do not count. A check that fails with an error refuses the mail for every kind: a send answers
 `422 check_failed`, a lint answers `regulated_claims` with reason `check_failed`, and an owner
 notice answers `link_not_allowed` with reason `check_failed`.
 
@@ -272,8 +275,8 @@ units are not), set through logical properties (`margin-inline` / `margin-block`
 than the start sides), or a position set in a rule with the offset inline, other ways to clip a
 box (`block-size`, `aspect-ratio`, grid rows, or `width:1px` with overflow hidden), an unclosed
 `<details>`, `<dialog>` or `<datalist>`, a negative `outline-offset`, a thick `line-through`, hiding
-properties not in the list above, and whether every mail client honours inline `!important`. The `List-Unsubscribe` header (one-click) remains the recipient's
-unsubscribe path in any case.
+properties not in the list above, and whether every mail client honours inline `!important`. The
+`List-Unsubscribe` header (one-click) remains the recipient's unsubscribe path in any case.
 
 **Claims text.** Combining accent marks (`a` + U+0301) and narrow spaces between letters (U+2000 to
 U+200A, U+202F, U+205F, U+3000) do not split a term. Visibly accented spellings written with
