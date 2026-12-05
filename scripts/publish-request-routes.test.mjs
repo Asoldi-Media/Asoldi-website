@@ -471,6 +471,21 @@ describe('publish request routes', { concurrency: false }, () => {
     }
   });
 
+  test('a staging request for a tier that does not need staging is refused and queues nothing', async () => {
+    enable('auto');
+    clearJobs();
+    writeClients([clientRow('brochure-example', 'tier-2-seo')]);
+    const { server, base } = await serve();
+    try {
+      const answer = await call(base, 'POST', '/api/admin/sales/brochure-example/publish-request', { headers: ADMIN, body: { target: 'staging' } });
+      assert.equal(answer.status, 409, JSON.stringify(answer.body));
+      assert.equal(answer.body.code, 'staging-not-needed');
+      assert.equal(jobsLib.listJobs({ dataDir, clientId: 'brochure-example', fresh: true }).length, 0);
+    } finally {
+      server.close();
+    }
+  });
+
   test('the owner turns payments live and the next publish job carries it; a test site is refused', async () => {
     enable('auto');
     clearJobs();

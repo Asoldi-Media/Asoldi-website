@@ -253,6 +253,18 @@ test('a stored gate tier is used when the plan does not name one', () => {
   assert.ok(result.missing.includes('payment'));
 });
 
+test('with no plan, an e-commerce tier still needs a payment line when it is not a staging tier', () => {
+  const bare = client('tier-2-seo');
+  delete bare.sitePlan;
+  const result = ask({
+    client: bare,
+    settings: { publish: { ...SETTINGS.publish, staging: { ...SETTINGS.publish.staging, tiers: [] } } },
+    gate: { readyComplete: true, missingReady: [], lines: [], tierId: 'tier-3-ecommerce' },
+  });
+  assert.equal(result.reasons.staging.needed, false);
+  assert.deepEqual(result.missing, ['payment']);
+});
+
 test('a publish job input carries a passing gate only when the check passed, and a staging job carries the preview hash', () => {
   const passed = publishJobInput({ target: 'production', paymentsLive: true, previewHash: HASH, ok: true });
   assert.equal(passed.target, 'production');
