@@ -840,7 +840,7 @@ test('end tags follow the browser: inline end tags do not leave a hiding element
   }
 });
 
-test('more browser end-tag rules: a table part, a paragraph and a list item do not reach out of what is opened inside them; shown cases stay shown', async () => {
+test('more browser end-tag rules: a table part, a paragraph and a list item do not reach out of what is opened inside them, the first of two style attributes counts; shown cases stay shown', async () => {
   for (const html of [
     tailMail('<table><tr><td><div style="display:none"><table></td>'),
     tailMail('<p><span style="display:none"><button></p>'),
@@ -849,6 +849,7 @@ test('more browser end-tag rules: a table part, a paragraph and a list item do n
   ]) {
     const sent = await send(mail({ html }));
     assert.equal(sent.result.status, 422, `${html.slice(-90)}: ${JSON.stringify(sent.result.body)}`);
+    assert.equal(sent.result.body.code, 'unsubscribe_hidden', html.slice(-90));
   }
   for (const html of [
     tailMail('<b style="display:none"><div>x</b>'),
