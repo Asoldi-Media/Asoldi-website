@@ -752,6 +752,37 @@ test('a page tag with attributes after a parser made that element without its ow
   }
 });
 
+test('an early </body> or </html> does not take the footer out of a hiding element, and page text makes a body', async () => {
+  const cases = [
+    `<!doctype html><html><head><meta charset="utf-8"></head><body style="opacity:0"></body>${TAIL_PAGE}</body></html>`,
+    `<html style="opacity:0"></html>${TAIL_PAGE}`,
+    `<html><body>${TAIL_PAGE}<div style="opacity:0"></body>x</body></html>`,
+    `<html><body>${TAIL_PAGE}<div style="transform:scale(0)"></body>x</body></html>`,
+    `&nbsp;<body style="opacity:0"></body>${TAIL_PAGE}</body>`,
+    tailMail('<div style="display:inline-block;contain:inline-size;overflow:hidden">'),
+  ];
+  for (const html of cases) {
+    const sent = await send(mail({ html }));
+    assert.equal(sent.result.status, 422, `${html.slice(-120)}: ${JSON.stringify(sent.result.body)}`);
+    assert.equal(sent.result.body.code, 'unsubscribe_hidden', html.slice(0, 90));
+  }
+});
+
+test('the Outlook head block of MJML, Litmus and drag-and-drop builders and a plain repeated page tag are not refused', async () => {
+  const officeXml = '<!--[if gte mso 9]><xml><o:OfficeDocumentSettings><o:AllowPNG/><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml><![endif]-->';
+  const cases = [
+    `<!doctype html><html xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"><head><title></title><meta http-equiv="Content-Type" content="text/html; charset=UTF-8"><!--[if mso]><noscript>${officeXml.replace('<!--[if gte mso 9]>', '').replace('<![endif]-->', '')}</noscript><![endif]--><style>body{margin:0;padding:0}</style></head><body style="word-spacing:normal;background-color:#f4f4f4;">${TAIL_PAGE}</body></html>`,
+    `<!doctype html><html lang="nb"><head><meta charset="utf-8">${officeXml}<style>html,body{margin:0 auto!important}</style></head><body width="100%" style="margin:0;padding:0!important;mso-line-height-rule:exactly;background-color:#222222;">${TAIL_PAGE}</body></html>`,
+    `<!doctype html><html><head><meta charset="utf-8"></head><!--[if mso]><center><![endif]--><body style="margin:0">${TAIL_PAGE}</body></html>`,
+    `<meta charset="utf-8"><html lang="nb"><body style="margin:0">${TAIL_PAGE}</body></html>`,
+    `<!doctype html><html><head><title/>Hei</title></head><body style="margin:0">${TAIL_PAGE}</body></html>`,
+  ];
+  for (const html of cases) {
+    const sent = await send(mail({ html }));
+    assert.equal(sent.result.status, 200, `${html.slice(0, 120)}: ${JSON.stringify(sent.result.body)}`);
+  }
+});
+
 test('ordinary page starts and a repeated page tag without attributes are not refused', async () => {
   const cases = [
     tailMail('', '<meta charset="utf-8"><title>Nyhetsbrev</title><style>body{margin:0}.x{color:#111}</style>', ' style="margin:0;background:#ffffff"'),

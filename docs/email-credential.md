@@ -257,12 +257,16 @@ template, a filter, a transform other than the identity, scale, translate, rotat
 mask, blend mode, content-visibility, an animation, position absolute or fixed, a far relative
 offset, a large negative margin or a huge padding or border, a wide text stroke, or a height limit
 with overflow hidden (overflow auto or scroll counts too, except on `html` and `body`). A mail with
-an `<html>` or `<body>` start tag that carries attributes after that element already exists in a
-reading is refused the same way, since a browser puts that tag's attributes on the real element.
-The element exists once its own start tag was read, or once a browser would have made it without
-one: `<html>` after any earlier tag or text, `<body>` after page text, a tag that does not belong
-in the head, or a `</body>` or `</html>`. Tags inside a `<template>` or a comment, and a repeated
-tag without attributes, do not count. A check that fails with an error refuses the mail for every kind: a send answers
+an `<html>` or `<body>` start tag whose attributes hide something (a style or class read as hiding,
+faint or a layout trick, or `hidden` / `inert`) after that element already exists in a reading is
+refused the same way, since a browser puts those attributes on the real element. The element exists
+once its own start tag was read, or once a browser would have made it without one: `<html>` after
+any earlier tag or text, `<body>` after page text, a tag that does not belong in the head (Outlook's
+`<xml>` block and prefixed `<o:...>` tags count as head content), `</br>`, `</body>` or `</html>`.
+Tags inside a `<template>` or a comment, and a repeated tag whose attributes hide nothing (`lang`, a
+margin, a background), do not count. As in a browser, `</body>` and `</html>` close nothing: what
+follows an early `</body>` is still inside the elements left open, so the footer is judged there.
+A check that fails with an error refuses the mail for every kind: a send answers
 `422 check_failed`, a lint answers `regulated_claims` with reason `check_failed`, and an owner
 notice answers `link_not_allowed` with reason `check_failed`.
 
