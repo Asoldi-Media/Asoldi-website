@@ -815,6 +815,44 @@ test('encoded class names, a duplicate attribute, a misnested end tag, an old vo
   assert.equal(ok.result.status, 200, JSON.stringify(ok.result.body));
 });
 
+test('end tags follow the browser: inline end tags do not leave a hiding element, tables and forms fence them, closed details hide', async () => {
+  const cases = [
+    tailMail('<span style="display:none"><div></span>'),
+    tailMail('<o:p style="display:none"><div></o:p>'),
+    tailMail('<span style="display:none"><table><tr><td></span>'),
+    tailMail('<span style="display:none"><b><div></b></span>'),
+    tailMail('<span style="display:none"><font><div></font></span>'),
+    tailMail('<b style="display:none"><table><tr><td></b>'),
+    tailMail('<div><table><tr><td><span style="display:none"></div>'),
+    tailMail('<form><div style="display:none"></form>'),
+    tailMail('<details><summary>Mer</summary>'),
+    tailMail('<dialog>'),
+  ];
+  for (const html of cases) {
+    const sent = await send(mail({ html }));
+    assert.equal(sent.result.status, 422, `${html.slice(-90)}: ${JSON.stringify(sent.result.body)}`);
+    assert.equal(sent.result.body.code, 'unsubscribe_hidden', html.slice(-90));
+  }
+  // A first href counts, as in a browser; open details and well-nested markup are fine.
+  for (const html of [tailMail('<details open><summary>Mer</summary><p>Tekst</p></details>'), tailMail('<span><div>Tekst</div></span><b>fet</b>')]) {
+    const sent = await send(mail({ html }));
+    assert.equal(sent.result.status, 200, `${html.slice(-90)}: ${JSON.stringify(sent.result.body)}`);
+  }
+});
+
+test('many end tags that are ignored do not slow the footer check, and a check stopped inside it refuses even a welcome mail', async () => {
+  const html = tailMail(`<div style="display:none"><span><b style="opacity:0"><div>${'<i>'.repeat(20000)}${'</span>'.repeat(8700)}`);
+  const started = Date.now();
+  for (const kind of ['campaign', 'welcome']) {
+    const sent = await send(mail({ html, kind }));
+    assert.equal(sent.result.status, 422, `${kind}: ${JSON.stringify(sent.result.body)}`);
+  }
+  assert.ok(Date.now() - started < 8000, 'checked quickly');
+  const answer = relay.stoppedAnswer({ op: 'relay', kind: 'welcome' }, { links: true, bodyEnd: 10, footer: true });
+  assert.equal(answer.failure.status, 422);
+  assert.equal(answer.failure.body.code, 'unsubscribe_hidden');
+});
+
 test('the Outlook head block of MJML, Litmus and drag-and-drop builders and a plain repeated page tag are not refused', async () => {
   const officeXml = '<!--[if gte mso 9]><xml><o:OfficeDocumentSettings><o:AllowPNG/><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml><![endif]-->';
   const cases = [

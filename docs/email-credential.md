@@ -269,7 +269,11 @@ footer is judged there. An element with `popover` hides what is inside it, and o
 makes the footer unclickable, so both refuse the mail. Class and id values are read as a browser
 reads them (`&#104;` is `h`), and of two attributes with the same name the first counts. The end
 tag of an inline element (`</span>`, `</b>`, `</font>`) does not close a block opened inside it,
-so a hiding `<div>` left open there still hides the footer.
+so a hiding `<div>` left open there still hides the footer. An end tag does not reach across a
+table cell or other scope fence opened inside its element, `</form>` removes only the form, and a
+`<details>` or `<dialog>` without `open` hides the footer. A footer check that does not finish in
+time refuses the mail for every kind, welcome mail included (`unsubscribe_hidden`, reason
+`too_complex`).
 A check that fails with an error refuses the mail for every kind: a send answers
 `422 check_failed`, a lint answers `regulated_claims` with reason `check_failed`, and an owner
 notice answers `link_not_allowed` with reason `check_failed`.
