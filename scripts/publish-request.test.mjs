@@ -11,7 +11,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { evaluatePublishRequest } from '../lib/publish-request.js';
+import { evaluatePublishRequest, publishJobInput } from '../lib/publish-request.js';
 
 const dataDir = mkdtempSync(join(tmpdir(), 'asoldi-publish-request-'));
 process.env.APP_DATA_DIR = dataDir;
@@ -60,8 +60,8 @@ function client(tierId, extra = {}) {
   };
 }
 
-function gate(status) {
-  return { lines: [{ id: 'payment', status }] };
+function gate(status, extra = {}) {
+  return { readyComplete: true, missingReady: [], lines: [{ id: 'payment', status }], ...extra };
 }
 
 function stagingJob({ runId = RUN, previewHash = '', ok = true, status = 'done', target = 'staging', salesClientId = 'shop-example' } = {}) {
@@ -170,8 +170,14 @@ test('an unsatisfied stored payment line is missing payment and is not re-checke
   const waived = ask({ jobs: [stagingJob()], gate: gate('waived') });
   assert.deepEqual(waived.missing, []);
 
-  const absent = ask({ jobs: [stagingJob()], gate: { lines: [{ id: 'logo', status: 'missing' }] } });
-  assert.deepEqual(absent.missing, []);
+  const absent = ask({ jobs: [stagingJob()], gate: gate('have', { lines: [{ id: 'logo', status: 'missing' }] }) });
+  assert.deepEqual(absent.missing, ['payment']);
+  assert.equal(absent.reasons.payment.met, false);
+  assert.equal(absent.reasons.payment.status, '');
+
+  const noGate = ask({ jobs: [stagingJob()], gate: null });
+  assert.ok(noGate.missing.includes('payment'));
+  assert.equal(noGate.reasons.payment.required, true);
 });
 
 test('a shop with staging, a fresh approval and a satisfied payment line may go to production', () => {
@@ -192,6 +198,76 @@ test('several gaps stay in the order staging, approval, payment', () => {
   assert.deepEqual(result.missing, ['staging', 'approval', 'payment']);
   assert.equal(result.reasons.next, 'staging');
   assert.equal(result.target, 'staging');
+});
+
+test('production needs a ready gate, and the missing id lists the ready lines', () => {
+  const open = ask({
+    jobs: [stagingJob()],
+    gate: gate('have', { readyComplete: false, missingReady: ['products', 'seller'] }),
+  });
+  assert.equal(open.ok, false);
+  assert.deepEqual(open.missing, ['gate']);
+  assert.equal(open.target, 'production');
+  assert.equal(open.reasons.gate.met, false);
+  assert.deepEqual(open.reasons.gate.missingReady, ['products', 'seller']);
+
+  const empty = ask({ jobs: [stagingJob()], gate: null });
+  assert.ok(empty.missing.includes('gate'));
+  assert.deepEqual(empty.reasons.gate.missingReady, []);
+});
+
+test('a plan with e-commerce needs a payment line even when the tier is not staged, and a brochure does not', () => {
+  const shop = client('custom', {
+    sitePlan: { status: 'active', tierId: 'custom', services: ['site', 'ecom'] },
+  });
+  const unpaid = ask({
+    client: shop,
+    jobs: [],
+    gate: gate('have', { lines: [{ id: 'logo', status: 'have' }] }),
+  });
+  assert.equal(unpaid.reasons.staging.needed, false);
+  assert.deepEqual(unpaid.missing, ['payment']);
+  assert.equal(unpaid.reasons.payment.required, true);
+
+  const brochure = ask({
+    client: client('tier-2-seo'),
+    jobs: [],
+    gate: gate('have', { lines: [{ id: 'logo', status: 'have' }] }),
+  });
+  assert.equal(brochure.ok, true);
+  assert.equal(brochure.reasons.payment.met, true);
+  assert.equal(brochure.reasons.payment.required, false);
+  assert.deepEqual(brochure.missing, []);
+});
+
+test('a stored gate tier is used when the plan does not name one', () => {
+  const bare = client('tier-2-seo');
+  delete bare.sitePlan;
+  const result = ask({
+    client: bare,
+    jobs: [],
+    gate: gate('missing', { tierId: 'tier-3-ecommerce' }),
+  });
+  assert.equal(result.reasons.staging.needed, true);
+  assert.ok(result.missing.includes('staging'));
+  assert.ok(result.missing.includes('payment'));
+});
+
+test('a publish job input carries a passing gate only when the check passed, and a staging job carries the preview hash', () => {
+  const passed = publishJobInput({ target: 'production', paymentsLive: true, previewHash: HASH, ok: true });
+  assert.equal(passed.target, 'production');
+  assert.equal(passed.paymentsLive, true);
+  assert.equal(passed.previewHash, undefined);
+  assert.equal(passed.gate && typeof passed.gate === 'object' && !Array.isArray(passed.gate) && passed.gate.ok === true, true);
+
+  const staging = publishJobInput({ target: 'staging', paymentsLive: false, previewHash: HASH, ok: true });
+  assert.equal(staging.target, 'staging');
+  assert.equal(staging.previewHash, HASH);
+  assert.equal(staging.gate.ok, true);
+
+  const refused = publishJobInput({ target: 'staging', previewHash: HASH, ok: false });
+  assert.equal(Object.hasOwn(refused, 'gate'), false);
+  assert.equal(refused.previewHash, HASH);
 });
 
 test('a tier that is not listed never needs staging', () => {

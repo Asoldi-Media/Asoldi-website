@@ -96,7 +96,7 @@ function clientRow(id, tierId, extra = {}) {
         previewReady: { at: '2026-12-01T09:05:00.000Z', previewHash: HASH, variant: 'first' },
         approval: { at: '2026-12-01T09:30:00.000Z', by: 'owner@example.com', source: 'portal', previewHash: HASH },
       },
-      gate: { lines: [{ id: 'payment', status: 'have' }] },
+      gate: { readyComplete: true, missingReady: [], lines: [{ id: 'payment', status: 'have' }] },
     },
     ...extra,
   };
@@ -327,7 +327,7 @@ describe('publish request routes', { concurrency: false }, () => {
             previewReady: { at: '2026-12-01T09:05:00.000Z', previewHash: HASH, variant: 'first' },
             approval: {},
           },
-          gate: { lines: [{ id: 'payment', status: 'have' }] },
+          gate: { readyComplete: true, missingReady: [], lines: [{ id: 'payment', status: 'have' }] },
         },
       });
       const early = await post({ target: 'staging' });
@@ -343,7 +343,7 @@ describe('publish request routes', { concurrency: false }, () => {
             previewReady: { at: '2026-12-01T09:05:00.000Z', previewHash: HASH, variant: 'first' },
             approval: { at: '2026-12-01T09:30:00.000Z', by: 'owner@example.com', source: 'portal', previewHash: HASH },
           },
-          gate: { lines: [{ id: 'payment', status: 'have' }] },
+          gate: { readyComplete: true, missingReady: [], lines: [{ id: 'payment', status: 'have' }] },
         },
       });
       const staged = await post({ target: 'staging' });
@@ -356,6 +356,8 @@ describe('publish request routes', { concurrency: false }, () => {
       assert.equal(stagedJobs[0].kind, 'publish');
       assert.equal(stagedJobs[0].input.target, 'staging');
       assert.equal(stagedJobs[0].input.paymentsLive, false);
+      assert.equal(stagedJobs[0].input.previewHash, HASH);
+      assert.equal(stagedJobs[0].input.gate && typeof stagedJobs[0].input.gate === 'object' && !Array.isArray(stagedJobs[0].input.gate) && stagedJobs[0].input.gate.ok, true);
       const again = await post({ target: 'staging' });
       assert.equal(again.status, 409);
       assert.deepEqual(again.body, { code: 'already-queued', jobId: staged.body.jobId });
@@ -373,7 +375,7 @@ describe('publish request routes', { concurrency: false }, () => {
             previewReady: { at: '2026-12-01T09:05:00.000Z', previewHash: HASH, variant: 'first' },
             approval: { at: '2026-12-01T08:00:00.000Z', by: 'owner@example.com', source: 'portal', previewHash: OTHER },
           },
-          gate: { lines: [{ id: 'payment', status: 'have' }] },
+          gate: { readyComplete: true, missingReady: [], lines: [{ id: 'payment', status: 'have' }] },
         },
       });
       const stale = await post();
@@ -387,7 +389,7 @@ describe('publish request routes', { concurrency: false }, () => {
             previewReady: { at: '2026-12-01T09:05:00.000Z', previewHash: HASH, variant: 'first' },
             approval: { at: '2026-12-01T09:30:00.000Z', by: 'owner@example.com', source: 'portal', previewHash: HASH },
           },
-          gate: { lines: [{ id: 'payment', status: 'missing' }] },
+          gate: { readyComplete: true, missingReady: [], lines: [{ id: 'payment', status: 'missing' }] },
         },
       });
       const unpaid = await post();
@@ -400,7 +402,7 @@ describe('publish request routes', { concurrency: false }, () => {
             previewReady: { at: '2026-12-01T09:05:00.000Z', previewHash: HASH, variant: 'first' },
             approval: { at: '2026-12-01T09:30:00.000Z', by: 'owner@example.com', source: 'portal', previewHash: HASH },
           },
-          gate: { lines: [{ id: 'payment', status: 'have' }] },
+          gate: { readyComplete: true, missingReady: [], lines: [{ id: 'payment', status: 'have' }] },
         },
       });
       const before = jobsLib.listJobs({ dataDir, fresh: true }).length;
@@ -414,6 +416,8 @@ describe('publish request routes', { concurrency: false }, () => {
       assert.equal(job.kind, 'publish');
       assert.equal(job.input.target, 'production');
       assert.equal(job.input.paymentsLive, false);
+      assert.equal(job.input.previewHash, undefined);
+      assert.equal(job.input.gate && job.input.gate.ok, true);
       assert.equal(jobs.filter((row) => row.input?.target === 'production').length, 1);
       const queued = readDeliveryAudit({ dataDir }).filter((row) => row.kind === 'publish-request' && row.code === 'enqueued');
       assert.ok(queued.length >= 1);
@@ -457,6 +461,7 @@ describe('publish request routes', { concurrency: false }, () => {
       assert.equal(jobs.length, 1);
       assert.equal(jobs[0].input.target, 'production');
       assert.equal(jobs[0].input.paymentsLive, false);
+      assert.equal(jobs[0].input.gate && jobs[0].input.gate.ok, true);
       const second = await call(base, 'POST', '/api/admin/sales/brochure-example/publish-request', { headers: ADMIN, body: {} });
       assert.equal(second.status, 409);
       assert.deepEqual(second.body, { code: 'already-queued', jobId: first.body.jobId });
@@ -519,6 +524,151 @@ describe('publish request routes', { concurrency: false }, () => {
       assert.equal(got.status, 200);
       assert.equal(got.body.live, true);
       assert.equal(got.body.history.length, 1);
+    } finally {
+      server.close();
+    }
+  });
+
+  test('a staging request needs only the approval, and that job carries the preview hash and a passing gate', async () => {
+    enable('auto');
+    clearJobs();
+    writeClients([clientRow('shop-example', 'tier-3-ecommerce', {
+      delivery: {
+        events: {
+          previewReady: { at: '2026-12-01T09:05:00.000Z', previewHash: HASH, variant: 'first' },
+          approval: { at: '2026-12-01T09:30:00.000Z', by: 'owner@example.com', source: 'portal', previewHash: HASH },
+        },
+        gate: { readyComplete: false, missingReady: ['products'], lines: [{ id: 'payment', status: 'missing' }] },
+      },
+    })]);
+    const { server, base } = await serve();
+    const post = (body) => call(base, 'POST', '/api/admin/sales/shop-example/publish-request', { headers: ADMIN, body });
+    try {
+      const blocked = await post({});
+      assert.equal(blocked.status, 409);
+      assert.ok(blocked.body.missing.includes('payment'));
+      assert.ok(blocked.body.missing.includes('gate'));
+      assert.deepEqual(blocked.body.reasons.gate.missingReady, ['products']);
+      assert.equal(jobsLib.listJobs({ dataDir, fresh: true }).length, 0);
+
+      const staged = await post({ target: 'staging' });
+      assert.equal(staged.status, 202, JSON.stringify(staged.body));
+      assert.equal(staged.body.target, 'staging');
+      const job = jobsLib.listJobs({ dataDir, fresh: true }).find((row) => row.id === staged.body.jobId);
+      assert.equal(job.input.target, 'staging');
+      assert.equal(job.input.previewHash, HASH);
+      assert.equal(job.input.gate && typeof job.input.gate === 'object' && !Array.isArray(job.input.gate) && job.input.gate.ok, true);
+    } finally {
+      server.close();
+    }
+  });
+
+  test('production stays blocked while the stored gate is not ready', async () => {
+    enable('auto');
+    clearJobs();
+    writeClients([clientRow('brochure-example', 'tier-2-seo', {
+      delivery: {
+        events: {
+          previewReady: { at: '2026-12-01T09:05:00.000Z', previewHash: HASH, variant: 'first' },
+          approval: { at: '2026-12-01T09:30:00.000Z', by: 'owner@example.com', source: 'portal', previewHash: HASH },
+        },
+        gate: { readyComplete: false, missingReady: ['logo'], lines: [{ id: 'payment', status: 'have' }] },
+      },
+    })]);
+    const { server, base } = await serve();
+    try {
+      const result = await call(base, 'POST', '/api/admin/sales/brochure-example/publish-request', { headers: ADMIN, body: {} });
+      assert.equal(result.status, 409);
+      assert.deepEqual(result.body.missing, ['gate']);
+      assert.deepEqual(result.body.reasons.gate.missingReady, ['logo']);
+      assert.equal(jobsLib.listJobs({ dataDir, fresh: true }).length, 0);
+    } finally {
+      server.close();
+    }
+  });
+
+  test('the delivery loop in shadow answers loop-shadow and queues nothing', async () => {
+    enable('auto');
+    const saved = settingsStore.saveAutomationSettings({
+      delivery: { loop: { enabled: true, mode: 'shadow' } },
+    }, { dataDir, by: 'test' });
+    assert.equal(saved.ok, true, JSON.stringify(saved.errors));
+    settingsStore.invalidateAutomationSettingsCache();
+    clearJobs();
+    writeClients([clientRow('brochure-example', 'tier-2-seo')]);
+    const { server, base } = await serve();
+    try {
+      const result = await call(base, 'POST', '/api/admin/sales/brochure-example/publish-request', { headers: ADMIN, body: {} });
+      assert.equal(result.status, 200, JSON.stringify(result.body));
+      assert.deepEqual(result.body, { ok: true, shadow: true, reason: 'loop-shadow' });
+      assert.equal(jobsLib.listJobs({ dataDir, fresh: true }).length, 0);
+      const rows = readDeliveryAudit({ dataDir }).filter((row) => row.kind === 'publish-request' && row.code === 'loop-shadow');
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].clientId, 'brochure-example');
+    } finally {
+      server.close();
+    }
+  });
+
+  test('the delivery loop off is 409 loop-off, distinct from the switch answering 404 disabled', async () => {
+    enable('auto');
+    const saved = settingsStore.saveAutomationSettings({
+      delivery: { loop: { enabled: false } },
+    }, { dataDir, by: 'test' });
+    assert.equal(saved.ok, true, JSON.stringify(saved.errors));
+    settingsStore.invalidateAutomationSettingsCache();
+    clearJobs();
+    writeClients([clientRow('brochure-example', 'tier-2-seo')]);
+    const { server, base } = await serve();
+    try {
+      const result = await call(base, 'POST', '/api/admin/sales/brochure-example/publish-request', { headers: ADMIN, body: {} });
+      assert.equal(result.status, 409, JSON.stringify(result.body));
+      assert.deepEqual(result.body, { code: 'loop-off' });
+      assert.equal(jobsLib.listJobs({ dataDir, fresh: true }).length, 0);
+      const rows = readDeliveryAudit({ dataDir }).filter((row) => row.kind === 'publish-request' && row.code === 'loop-off');
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].clientId, 'brochure-example');
+    } finally {
+      server.close();
+    }
+  });
+
+  test('payments-live shadow answers and audits without storing the record', async () => {
+    enable('auto');
+    const saved = settingsStore.saveAutomationSettings({
+      payments: { live: { enabled: true, mode: 'shadow', paused: null } },
+    }, { dataDir, by: 'test' });
+    assert.equal(saved.ok, true, JSON.stringify(saved.errors));
+    settingsStore.invalidateAutomationSettingsCache();
+    const file = join(dataDir, payments.PAYMENTS_LIVE_FILE);
+    rmSync(file, { force: true });
+    writeClients([
+      clientRow('shop-example', 'tier-2-seo'),
+      clientRow('canary-example', 'tier-2-seo', { isTest: true, businessName: 'Example Canary' }),
+    ]);
+    const { server, base } = await serve();
+    try {
+      const put = await call(base, 'PUT', '/api/admin/sales/shop-example/payments-live', {
+        headers: ADMIN,
+        body: { live: true, reason: 'Example shop can take real charges' },
+      });
+      assert.equal(put.status, 200, JSON.stringify(put.body));
+      assert.deepEqual(put.body, { ok: true, shadow: true, live: true });
+      assert.equal(statSync(file, { throwIfNoEntry: false }), undefined);
+      assert.equal(payments.readPaymentsLive('shop-example', { dataDir }).live, false);
+      const rows = readDeliveryAudit({ dataDir }).filter((row) => row.kind === 'payments-live' && row.code === 'shadow');
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].live, true);
+      assert.equal(rows[0].clientId, 'shop-example');
+      assert.equal(JSON.stringify(rows[0]).includes('Example'), false);
+
+      const testClient = await call(base, 'PUT', '/api/admin/sales/canary-example/payments-live', {
+        headers: ADMIN,
+        body: { live: true, reason: 'should not stick' },
+      });
+      assert.equal(testClient.status, 409);
+      assert.equal(testClient.body.code, 'test-site');
+      assert.equal(statSync(file, { throwIfNoEntry: false }), undefined);
     } finally {
       server.close();
     }
