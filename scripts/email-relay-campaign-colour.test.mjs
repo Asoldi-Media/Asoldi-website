@@ -768,6 +768,28 @@ test('an early </body> or </html> does not take the footer out of a hiding eleme
   }
 });
 
+test('the page elements are judged with the attributes every page tag gives them, and with the style rules', async () => {
+  const cases = [
+    `<html><head></head><body>${TAIL_PAGE}</body></html><body popover>`,
+    `<html><head><style>body.a[data-x]{display:none}</style></head><body class="a">${TAIL_PAGE}</body></html><body data-x="1">`,
+    `<html class="a"><head><style>html.a[data-x]{opacity:0}</style></head><body>${TAIL_PAGE}</body></html><html data-x>`,
+    `<html><head><style>[data-x][data-y]{display:none}</style></head><body data-x>${TAIL_PAGE}</body></html><body data-y>`,
+    `<html><head><style>#k.a{opacity:0}</style></head><body class="a">${TAIL_PAGE}</body></html><body id="k">`,
+    `<html><head></head><xml><body style="opacity:0"></xml>${TAIL_PAGE}</body></html>`,
+    `<html><head><xml><body style="opacity:0"></xml></head>${TAIL_PAGE}</body></html>`,
+    `<html><head><style>body{opacity:0}</style></head>${TAIL_PAGE}</html>`,
+    `<html><body>${TAIL_PAGE}<div popover></body></html>`,
+  ];
+  for (const html of cases) {
+    const sent = await send(mail({ html }));
+    assert.equal(sent.result.status, 422, `${html.slice(0, 120)}: ${JSON.stringify(sent.result.body)}`);
+    assert.equal(sent.result.body.code, 'unsubscribe_hidden', html.slice(0, 120));
+  }
+  // A later tag cannot change a value the element already has: the browser shows this one.
+  const kept = await send(mail({ html: `<html><head></head><body style="margin:0">${TAIL_PAGE}</body></html><body style="opacity:0">` }));
+  assert.equal(kept.result.status, 200, JSON.stringify(kept.result.body));
+});
+
 test('the Outlook head block of MJML, Litmus and drag-and-drop builders and a plain repeated page tag are not refused', async () => {
   const officeXml = '<!--[if gte mso 9]><xml><o:OfficeDocumentSettings><o:AllowPNG/><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml><![endif]-->';
   const cases = [

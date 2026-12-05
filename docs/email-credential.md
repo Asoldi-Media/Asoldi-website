@@ -256,16 +256,16 @@ still hide the footer: a hidden, tiny, zero-height or clipped element, an Outloo
 template, a filter, a transform other than the identity, scale, translate, rotate, zoom, clip-path,
 mask, blend mode, content-visibility, an animation, position absolute or fixed, a far relative
 offset, a large negative margin or a huge padding or border, a wide text stroke, or a height limit
-with overflow hidden (overflow auto or scroll counts too, except on `html` and `body`). A mail with
-an `<html>` or `<body>` start tag whose attributes hide something (a style or class read as hiding,
-faint or a layout trick, or `hidden` / `inert`) after that element already exists in a reading is
-refused the same way, since a browser puts those attributes on the real element. The element exists
-once its own start tag was read, or once a browser would have made it without one: `<html>` after
-any earlier tag or text, `<body>` after page text, a tag that does not belong in the head (Outlook's
-`<xml>` block and prefixed `<o:...>` tags count as head content), `</br>`, `</body>` or `</html>`.
-Tags inside a `<template>` or a comment, and a repeated tag whose attributes hide nothing (`lang`, a
-margin, a background), do not count. As in a browser, `</body>` and `</html>` close nothing: what
-follows an early `</body>` is still inside the elements left open, so the footer is judged there.
+with overflow hidden (overflow auto or scroll counts too, except on `html` and `body`). A browser makes
+the page's `<html>` and `<body>` once, from their own start tag or without one (after page text or a
+tag that does not belong in the head), and every later start tag of the same name, after `</html>`
+too, adds the attributes the element does not have yet. The check judges each of the two with all
+the attributes it ends up with and the mail's style rules, so a hiding style, a rule that matches
+only the merged attributes (`body.a[data-x]` with `<body class="a">` and a later `<body data-x>`), a
+`body` rule on a page without a `<body>` tag, or `hidden`, `inert` or `popover` refuses the mail.
+Tags inside a `<template>` or a comment do not count. As in a browser, `</body>` and `</html>`
+close nothing: what follows an early `</body>` is still inside the elements left open, so the
+footer is judged there. An element with `popover` hides what is inside it.
 A check that fails with an error refuses the mail for every kind: a send answers
 `422 check_failed`, a lint answers `regulated_claims` with reason `check_failed`, and an owner
 notice answers `link_not_allowed` with reason `check_failed`.
