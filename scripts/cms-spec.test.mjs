@@ -389,6 +389,9 @@ test('the Maker sets only sections, force and featureSpec defaults and values; s
     }
     const site = storedSite();
     for (const field of ['featureSpec', 'cmsSpec', 'cmsSpecHistory']) assert.equal(field in site, false, `${field}: nothing stored`);
+    const keptOff = await put({ featureSpec: { defaults: { 'site.consent': false, 'seo.productFeed': false } }, sections: { blog: { categories: ['a'] } } }, maker);
+    assert.equal(keptOff.status, 200, `a pinned key kept off is allowed: ${JSON.stringify(keptOff.body)}`);
+    assert.equal(storedSite().featureSpec.defaults['site.consent'], false);
     const allowed = await put({ featureSpec: { defaults: { 'blog.autoPosts': false }, values: { 'shop.catalog': 'menu' } }, sections: { blog: { categories: ['a'] } }, force: ['blog'] }, maker);
     assert.equal(allowed.status, 200, JSON.stringify(allowed.body));
     assert.deepEqual(storedSite().featureSpec.values, { 'shop.catalog': 'menu' });
