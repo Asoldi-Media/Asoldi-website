@@ -382,6 +382,11 @@ test('the Maker sets only sections, force and featureSpec defaults and values; s
       assert.equal(res.status, 403, field);
       assert.deepEqual(paths(res), [`featureSpec.${field}`]);
     }
+    for (const key of ['changeRequests', 'site.consent', 'site.legalPages', 'email.automations.backInStock', 'seo.productFeed']) {
+      const res = await put({ featureSpec: { defaults: { [key]: true } }, sections: { blog: { categories: ['a'] } } }, maker);
+      assert.equal(res.status, 403, key);
+      assert.deepEqual(paths(res), [`featureSpec.defaults.${key}`]);
+    }
     const site = storedSite();
     for (const field of ['featureSpec', 'cmsSpec', 'cmsSpecHistory']) assert.equal(field in site, false, `${field}: nothing stored`);
     const allowed = await put({ featureSpec: { defaults: { 'blog.autoPosts': false }, values: { 'shop.catalog': 'menu' } }, sections: { blog: { categories: ['a'] } }, force: ['blog'] }, maker);

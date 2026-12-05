@@ -523,6 +523,17 @@ test('an existing site is not given registry defaults for keys a stored site val
     assert.equal(Object.hasOwn(kept.spec.defaults || {}, key), false, key);
     assert.equal(Object.hasOwn(sent, key), false, key);
   }
+  // Neither a default nor a lock for a pinned key, on any tier, also with every legacy flag on (so defaults is not empty).
+  for (const plan of ['tier-1-standard', 'tier-2-seo', 'tier-3-ecommerce']) {
+    for (const features of [model.featuresFromPlan(plan), { ...model.featuresFromPlan(plan), users: true, analytics: true, ecommerce: true, blog: true, socialSync: true, emailMarketing: true, general: true }]) {
+      const site = model.normalizeSite({ id: `p-${plan}`, site_key: `k-${plan}`, name: 'Pin', websitePlan: plan, features, cms: { packageVersion: '2.4.0' } });
+      const tree = ent.featureTreeForConfig(ent.resolveSiteFeatures(site, null, { registry, log: quiet }));
+      for (const key of pinned) {
+        assert.equal(Object.hasOwn(tree.defaults || {}, key), false, `${plan} default ${key}`);
+        assert.equal((tree.locks || []).includes(key), false, `${plan} lock ${key}`);
+      }
+    }
+  }
   const fresh = model.normalizeSite({
     id: 'mig', site_key: 'kmig', name: 'Mig', websitePlan: 'tier-3-ecommerce',
     features: model.featuresFromPlan('tier-3-ecommerce'),

@@ -92,7 +92,7 @@ test('the shipped registry node count is what the editor flattens', () => {
   assert.equal(model.cmsSpecRev, 4);
   const marked = featureEditorModel(registry, { tree: { pinnedKeys: ['changeRequests', 'site.consent'], entitled: [] } });
   assert.deepEqual(marked.pinnedKeys, ['changeRequests', 'site.consent']);
-  assert.match(editor, /Festet på nettstedet/);
+  assert.match(editor, /Kan være festet av \(2\.4\.0\+/);
   assert.match(editor, /festet/);
 });
 

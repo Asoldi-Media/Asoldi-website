@@ -1,7 +1,7 @@
 {
   "source": "website-cms",
-  "ref": null,
-  "sourceCommit": null,
+  "ref": "dde66603ecc9985ea363ba87dc7875f5d5917c10",
+  "sourceCommit": "dde66603ecc9985ea363ba87dc7875f5d5917c10",
   "registryVersion": "2.4.0",
   "v": 1,
   "keyCount": 85,
@@ -19,8 +19,8 @@
       "sha256": "sha256:3038a135a04d7bb684e9f32ce8af2399cf72c1f004d8cfe07e58784ef555cab2"
     },
     "scripts/fixtures/cms-feature-matrix.json": {
-      "from": null,
-      "note": "hub copy; the CMS has no source file yet"
+      "from": "test/fixtures/feature-matrix.json",
+      "sha256": "sha256:ce23917dd3847da8386566fb610cdd7e3684542c07154b5ed2b61fb0600a805d"
     }
   }
 }

@@ -29,7 +29,7 @@ const site = {
 };
 const sender = {
   legalName: 'Eksempelhandel AS',
-  orgNumber: '999 999 999',
+  orgNumber: '123 456 780',
   address: 'Eksempelgata 1, 0001 Testby',
   email: 'post@example.invalid',
 };
