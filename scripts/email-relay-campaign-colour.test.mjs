@@ -738,6 +738,179 @@ test('a second <html> or <body> start tag after </html> is refused too; a <body>
   assert.equal(templated.result.status, 200, JSON.stringify(templated.result.body));
 });
 
+test('a page tag with attributes after a parser made that element without its own start tag is refused', async () => {
+  const cases = [
+    `<!doctype html><html><head></head>${TAIL_PAGE}</body></html><body style="clip-path:inset(0 0 140px 0)">`,
+    `${TAIL_PAGE}</body><body style="opacity:0">`,
+    `<body>${TAIL_PAGE}</body></html><html style="height:300px;overflow:hidden">`,
+    `<head><style>.h{opacity:0}</style></head><body>${TAIL_PAGE}</body></html><html class="h">`,
+  ];
+  for (const html of cases) {
+    const sent = await send(mail({ html }));
+    assert.equal(sent.result.status, 422, `${html.slice(-60)}: ${JSON.stringify(sent.result.body)}`);
+    assert.equal(sent.result.body.code, 'unsubscribe_hidden', html.slice(-60));
+  }
+});
+
+test('an early </body> or </html> does not take the footer out of a hiding element, and page text makes a body', async () => {
+  const cases = [
+    `<!doctype html><html><head><meta charset="utf-8"></head><body style="opacity:0"></body>${TAIL_PAGE}</body></html>`,
+    `<html style="opacity:0"></html>${TAIL_PAGE}`,
+    `<html><body>${TAIL_PAGE}<div style="opacity:0"></body>x</body></html>`,
+    `<html><body>${TAIL_PAGE}<div style="transform:scale(0)"></body>x</body></html>`,
+    `&nbsp;<body style="opacity:0"></body>${TAIL_PAGE}</body>`,
+    tailMail('<div style="display:inline-block;contain:inline-size;overflow:hidden">'),
+  ];
+  for (const html of cases) {
+    const sent = await send(mail({ html }));
+    assert.equal(sent.result.status, 422, `${html.slice(-120)}: ${JSON.stringify(sent.result.body)}`);
+    assert.equal(sent.result.body.code, 'unsubscribe_hidden', html.slice(0, 90));
+  }
+});
+
+test('the page elements are judged with the attributes every page tag gives them, and with the style rules', async () => {
+  const cases = [
+    `<html><head></head><body>${TAIL_PAGE}</body></html><body popover>`,
+    `<html><head><style>body.a[data-x]{display:none}</style></head><body class="a">${TAIL_PAGE}</body></html><body data-x="1">`,
+    `<html class="a"><head><style>html.a[data-x]{opacity:0}</style></head><body>${TAIL_PAGE}</body></html><html data-x>`,
+    `<html><head><style>[data-x][data-y]{display:none}</style></head><body data-x>${TAIL_PAGE}</body></html><body data-y>`,
+    `<html><head><style>#k.a{opacity:0}</style></head><body class="a">${TAIL_PAGE}</body></html><body id="k">`,
+    `<html><head></head><xml><body style="opacity:0"></xml>${TAIL_PAGE}</body></html>`,
+    `<html><head><xml><body style="opacity:0"></xml></head>${TAIL_PAGE}</body></html>`,
+    `<html><head><style>body{opacity:0}</style></head>${TAIL_PAGE}</html>`,
+    `<html><body>${TAIL_PAGE}<div popover></body></html>`,
+  ];
+  for (const html of cases) {
+    const sent = await send(mail({ html }));
+    assert.equal(sent.result.status, 422, `${html.slice(0, 120)}: ${JSON.stringify(sent.result.body)}`);
+    assert.equal(sent.result.body.code, 'unsubscribe_hidden', html.slice(0, 120));
+  }
+  // A later tag cannot change a value the element already has: the browser shows this one.
+  const kept = await send(mail({ html: `<html><head></head><body style="margin:0">${TAIL_PAGE}</body></html><body style="opacity:0">` }));
+  assert.equal(kept.result.status, 200, JSON.stringify(kept.result.body));
+});
+
+test('encoded class names, a duplicate attribute, a misnested end tag, an old void tag and inert do not let a hidden footer through', async () => {
+  const cases = [
+    `<html><head><style>body.h{opacity:0}</style></head><body>${TAIL_PAGE}</body></html><body class="&#104;">`,
+    `<html><head><style>#k{opacity:0}</style></head><body>${TAIL_PAGE}</body></html><html id="&#x6b;">`,
+    `<html><head><style>.h{opacity:0}</style></head><body class="&#104;">${TAIL_PAGE}</body></html>`,
+    `<html><head><style>.h{opacity:0}</style></head><body class="h" class="ok">${TAIL_PAGE}</body></html>`,
+    tailMail('<div class="h" class="ok">', '<style>.h{opacity:0}</style>'),
+    `<html><basefont><body style="opacity:0">${TAIL_PAGE}</basefont></body></html>`,
+    `<html><bgsound><body style="display:none">${TAIL_PAGE}</bgsound></body></html>`,
+    tailMail('<span><div style="display:none"></span>'),
+    tailMail('<o:p><div style="display:none"></o:p>'),
+    tailMail('<b><div style="display:none"></b>'),
+    `<html><body inert>${TAIL_PAGE}</body></html>`,
+    tailMail('<div inert>'),
+  ];
+  for (const html of cases) {
+    const sent = await send(mail({ html }));
+    assert.equal(sent.result.status, 422, `${html.slice(0, 100)} .. ${html.slice(-80)}: ${JSON.stringify(sent.result.body)}`);
+    assert.equal(sent.result.body.code, 'unsubscribe_hidden', html.slice(-80));
+  }
+  // Ordinary nesting still closes: a hidden preheader closed in order does not hide the footer.
+  const ok = await send(mail({ html: tailMail('', '', '') .replace('<body>', '<body><span style="display:none"><b>Forhåndstekst</b></span>') }));
+  assert.equal(ok.result.status, 200, JSON.stringify(ok.result.body));
+});
+
+test('end tags follow the browser: inline end tags do not leave a hiding element, tables and forms fence them, closed details hide', async () => {
+  const cases = [
+    tailMail('<span style="display:none"><div></span>'),
+    tailMail('<o:p style="display:none"><div></o:p>'),
+    tailMail('<span style="display:none"><table><tr><td></span>'),
+    tailMail('<span style="display:none"><b><div></b></span>'),
+    tailMail('<span style="display:none"><font><div></font></span>'),
+    tailMail('<b style="display:none"><table><tr><td></b>'),
+    tailMail('<div><table><tr><td><span style="display:none"></div>'),
+    tailMail('<form><div style="display:none"></form>'),
+    tailMail('<details><summary>Mer</summary>'),
+    tailMail('<dialog>'),
+  ];
+  for (const html of cases) {
+    const sent = await send(mail({ html }));
+    assert.equal(sent.result.status, 422, `${html.slice(-90)}: ${JSON.stringify(sent.result.body)}`);
+    assert.equal(sent.result.body.code, 'unsubscribe_hidden', html.slice(-90));
+  }
+  // A first href counts, as in a browser; open details and well-nested markup are fine.
+  for (const html of [tailMail('<details open><summary>Mer</summary><p>Tekst</p></details>'), tailMail('<span><div>Tekst</div></span><b>fet</b>')]) {
+    const sent = await send(mail({ html }));
+    assert.equal(sent.result.status, 200, `${html.slice(-90)}: ${JSON.stringify(sent.result.body)}`);
+  }
+});
+
+test('more browser end-tag rules: a table part, a paragraph and a list item do not reach out of what is opened inside them, the first of two style attributes counts; shown cases stay shown', async () => {
+  for (const html of [
+    tailMail('<table><tr><td><div style="display:none"><table></td>'),
+    tailMail('<p><span style="display:none"><button></p>'),
+    tailMail('<ul><li><span style="display:none"><ul></li>'),
+    tailMail('<div style="transform:scale(0)" style="color:red">'),
+  ]) {
+    const sent = await send(mail({ html }));
+    assert.equal(sent.result.status, 422, `${html.slice(-90)}: ${JSON.stringify(sent.result.body)}`);
+    assert.equal(sent.result.body.code, 'unsubscribe_hidden', html.slice(-90));
+  }
+  for (const html of [
+    tailMail('<b style="display:none"><div>x</b>'),
+    tailMail('<table><tr><td><span style="display:none">x</tr></table>'),
+  ]) {
+    const sent = await send(mail({ html }));
+    assert.equal(sent.result.status, 200, `${html.slice(-90)}: ${JSON.stringify(sent.result.body)}`);
+  }
+});
+
+test('a tag with 20,000 distinct attributes is read quickly, inside the check budget', async () => {
+  const attrs = Array.from({ length: 20000 }, (_, i) => `a${i}`).join(' ');
+  const started = Date.now();
+  const sent = await send(mail({ html: tailMail(`<div ${attrs}>x</div>`), kind: 'welcome' }));
+  assert.ok(Date.now() - started < 5000, `took ${Date.now() - started} ms`);
+  assert.equal(sent.result.status, 200, JSON.stringify(sent.result.body));
+});
+
+test('many end tags that are ignored do not slow the footer check, and a check stopped inside it refuses even a welcome mail', async () => {
+  const html = tailMail(`<div style="display:none"><span><b style="opacity:0"><div>${'<i>'.repeat(20000)}${'</span>'.repeat(8700)}`);
+  const started = Date.now();
+  for (const kind of ['campaign', 'welcome']) {
+    const sent = await send(mail({ html, kind }));
+    assert.equal(sent.result.status, 422, `${kind}: ${JSON.stringify(sent.result.body)}`);
+  }
+  assert.ok(Date.now() - started < 8000, 'checked quickly');
+  const answer = relay.stoppedAnswer({ op: 'relay', kind: 'welcome' }, { links: true, bodyEnd: 10, footer: true });
+  assert.equal(answer.failure.status, 422);
+  assert.equal(answer.failure.body.code, 'unsubscribe_hidden');
+});
+
+test('the Outlook head block of MJML, Litmus and drag-and-drop builders and a plain repeated page tag are not refused', async () => {
+  const officeXml = '<!--[if gte mso 9]><xml><o:OfficeDocumentSettings><o:AllowPNG/><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml><![endif]-->';
+  const cases = [
+    `<!doctype html><html xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"><head><title></title><meta http-equiv="Content-Type" content="text/html; charset=UTF-8"><!--[if mso]><noscript>${officeXml.replace('<!--[if gte mso 9]>', '').replace('<![endif]-->', '')}</noscript><![endif]--><style>body{margin:0;padding:0}</style></head><body style="word-spacing:normal;background-color:#f4f4f4;">${TAIL_PAGE}</body></html>`,
+    `<!doctype html><html lang="nb"><head><meta charset="utf-8">${officeXml}<style>html,body{margin:0 auto!important}</style></head><body width="100%" style="margin:0;padding:0!important;mso-line-height-rule:exactly;background-color:#222222;">${TAIL_PAGE}</body></html>`,
+    `<!doctype html><html><head><meta charset="utf-8"></head><!--[if mso]><center><![endif]--><body style="margin:0">${TAIL_PAGE}</body></html>`,
+    `<meta charset="utf-8"><html lang="nb"><body style="margin:0">${TAIL_PAGE}</body></html>`,
+    `<!doctype html><html><head><title/>Hei</title></head><body style="margin:0">${TAIL_PAGE}</body></html>`,
+  ];
+  for (const html of cases) {
+    const sent = await send(mail({ html }));
+    assert.equal(sent.result.status, 200, `${html.slice(0, 120)}: ${JSON.stringify(sent.result.body)}`);
+  }
+});
+
+test('ordinary page starts and a repeated page tag without attributes are not refused', async () => {
+  const cases = [
+    tailMail('', '<meta charset="utf-8"><title>Nyhetsbrev</title><style>body{margin:0}.x{color:#111}</style>', ' style="margin:0;background:#ffffff"'),
+    `<!doctype html><html lang="nb"><head><title>Hei</title></head><body style="margin:0">${TAIL_PAGE}</body></html>`,
+    `<html><body>${TAIL_PAGE}</body></html><body>`,
+    `${TAIL_PAGE}`,
+    tailMail('<template/><body style="opacity:0"><p>Mal</p></template>'),
+    tailMail('<div style="contain:inline-size">'),
+  ];
+  for (const html of cases) {
+    const sent = await send(mail({ html }));
+    assert.equal(sent.result.status, 200, `${html.slice(0, 80)}: ${JSON.stringify(sent.result.body)}`);
+  }
+});
+
 test('rotate with any non-zero angle and contain:size / strict hide the footer on an open ancestor', async () => {
   for (const style of ['rotate:90deg 1 0 0', 'rotate:0 0 1 0.25turn', 'contain:size', 'contain:strict']) {
     const sent = await send(mail({ html: tailMail(`<div style="${style}">`) }));

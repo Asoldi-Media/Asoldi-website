@@ -256,10 +256,26 @@ still hide the footer: a hidden, tiny, zero-height or clipped element, an Outloo
 template, a filter, a transform other than the identity, scale, translate, rotate, zoom, clip-path,
 mask, blend mode, content-visibility, an animation, position absolute or fixed, a far relative
 offset, a large negative margin or a huge padding or border, a wide text stroke, or a height limit
-with overflow hidden (overflow auto or scroll counts too, except on `html` and `body`). A mail with
-a second `<html>` or `<body>` start tag anywhere in a reading (also after `</html>`, but not inside a
-`<template>` or a comment) is refused the same way, since a browser puts that tag's attributes on
-the real element. A check that fails with an error refuses the mail for every kind: a send answers
+with overflow hidden (overflow auto or scroll counts too, except on `html` and `body`). A browser makes
+the page's `<html>` and `<body>` once, from their own start tag or without one (after page text or a
+tag that does not belong in the head), and every later start tag of the same name, after `</html>`
+too, adds the attributes the element does not have yet. The check judges each of the two with all
+the attributes it ends up with and the mail's style rules, so a hiding style, a rule that matches
+only the merged attributes (`body.a[data-x]` with `<body class="a">` and a later `<body data-x>`), a
+`body` rule on a page without a `<body>` tag, or `hidden`, `inert` or `popover` refuses the mail.
+Tags inside a `<template>` or a comment do not count. As in a browser, `</body>` and `</html>`
+close nothing: what follows an early `</body>` is still inside the elements left open, so the
+footer is judged there. An element with `popover` hides what is inside it, and one with `inert`
+makes the footer unclickable, so both refuse the mail. Class and id values are read as a browser
+reads them (`&#104;` is `h`), and of two attributes with the same name the first counts. The end
+tag of an inline element (`</span>`, `</b>`, `</font>`) does not close a block opened inside it,
+so a hiding `<div>` left open there still hides the footer. An end tag does not reach across a
+table cell or other scope fence opened inside its element, `</form>` removes only the form, and a
+`<details>` or `<dialog>` without `open` hides the footer. A footer check that does not finish in
+time refuses the mail for every kind, welcome mail included (a marketing kind answers
+`regulated_claims` with markup `too_complex`, another kind `unsubscribe_hidden` with reason
+`too_complex`).
+A check that fails with an error refuses the mail for every kind: a send answers
 `422 check_failed`, a lint answers `regulated_claims` with reason `check_failed`, and an owner
 notice answers `link_not_allowed` with reason `check_failed`.
 
@@ -272,8 +288,8 @@ units are not), set through logical properties (`margin-inline` / `margin-block`
 than the start sides), or a position set in a rule with the offset inline, other ways to clip a
 box (`block-size`, `aspect-ratio`, grid rows, or `width:1px` with overflow hidden), an unclosed
 `<details>`, `<dialog>` or `<datalist>`, a negative `outline-offset`, a thick `line-through`, hiding
-properties not in the list above, and whether every mail client honours inline `!important`. The `List-Unsubscribe` header (one-click) remains the recipient's
-unsubscribe path in any case.
+properties not in the list above, and whether every mail client honours inline `!important`. The
+`List-Unsubscribe` header (one-click) remains the recipient's unsubscribe path in any case.
 
 **Claims text.** Combining accent marks (`a` + U+0301) and narrow spaces between letters (U+2000 to
 U+200A, U+202F, U+205F, U+3000) do not split a term. Visibly accented spellings written with

@@ -758,7 +758,7 @@ test('round 8: an unclosed small-print <p> and a print-only rule do not hide the
   assert.deepEqual([refused.status, refused.body.reason, refused.body.markup], [422, 'markup_unsupported', 'bidi_direction']);
 });
 
-test('round 9: a relay check past its CPU budget refuses a marketing mail before the quota and adds the footer for another kind', async () => {
+test('round 9: a relay check past its CPU budget refuses a marketing mail before the quota, and another kind whose footer check did not finish', async () => {
   const settings = settingsFor();
   // A rule set whose matching is slow: 2000 long compound white and tiny rules, unique class lists.
   const chain = 'abcdefghijklmnopqrst'.split('').map((c) => `.${c}`).join('');
@@ -793,11 +793,12 @@ test('round 9: a relay check past its CPU budget refuses a marketing mail before
     assert.deepEqual([result.status, result.body.code, result.body.reason, result.body.markup], [422, 'regulated_claims', 'markup_unsupported', 'too_complex'], kind);
     assert.equal(stub.calls.length, 0, kind);
   }
-  // ... and another kind is sent with the relay's footer (its own link is not trusted).
+  // ... and another kind, whose footer check could not run either, is refused too: the relay's
+  // footer is not known to be seen (a plain-text welcome mail has no footer check and is sent).
   const stub = brevoStub();
   const welcome = await relay.relaySend(SITES.shop, body({ kind: 'welcome', html: '<p>Velkommen</p><a href="{{unsubscribeUrl}}">Meld deg av</a>', text: 'Hei {{unsubscribeUrl}}' }), { now: NOW, emailKey: KEYS.site_shop, deps: { settings, brevo: stub, log, quota: quotaFor(null, settings), checkBudgetMs: 0 } });
-  assert.equal(welcome.status, 200, JSON.stringify(welcome.body));
-  assert.equal(stub.calls[0].htmlContent.includes(FOOTER_START), true);
+  assert.deepEqual([welcome.status, welcome.body.code, welcome.body.reason], [422, 'unsubscribe_hidden', 'too_complex'], JSON.stringify(welcome.body));
+  assert.equal(stub.calls.length, 0);
 });
 
 test('a site over its check-time window gets 429 check_budget (any kind, no quota); another site and a later window are fine', async () => {
