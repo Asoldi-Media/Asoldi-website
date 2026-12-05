@@ -790,6 +790,31 @@ test('the page elements are judged with the attributes every page tag gives them
   assert.equal(kept.result.status, 200, JSON.stringify(kept.result.body));
 });
 
+test('encoded class names, a duplicate attribute, a misnested end tag, an old void tag and inert do not let a hidden footer through', async () => {
+  const cases = [
+    `<html><head><style>body.h{opacity:0}</style></head><body>${TAIL_PAGE}</body></html><body class="&#104;">`,
+    `<html><head><style>#k{opacity:0}</style></head><body>${TAIL_PAGE}</body></html><html id="&#x6b;">`,
+    `<html><head><style>.h{opacity:0}</style></head><body class="&#104;">${TAIL_PAGE}</body></html>`,
+    `<html><head><style>.h{opacity:0}</style></head><body class="h" class="ok">${TAIL_PAGE}</body></html>`,
+    tailMail('<div class="h" class="ok">', '<style>.h{opacity:0}</style>'),
+    `<html><basefont><body style="opacity:0">${TAIL_PAGE}</basefont></body></html>`,
+    `<html><bgsound><body style="display:none">${TAIL_PAGE}</bgsound></body></html>`,
+    tailMail('<span><div style="display:none"></span>'),
+    tailMail('<o:p><div style="display:none"></o:p>'),
+    tailMail('<b><div style="display:none"></b>'),
+    `<html><body inert>${TAIL_PAGE}</body></html>`,
+    tailMail('<div inert>'),
+  ];
+  for (const html of cases) {
+    const sent = await send(mail({ html }));
+    assert.equal(sent.result.status, 422, `${html.slice(0, 100)} .. ${html.slice(-80)}: ${JSON.stringify(sent.result.body)}`);
+    assert.equal(sent.result.body.code, 'unsubscribe_hidden', html.slice(-80));
+  }
+  // Ordinary nesting still closes: a hidden preheader closed in order does not hide the footer.
+  const ok = await send(mail({ html: tailMail('', '', '') .replace('<body>', '<body><span style="display:none"><b>Forhåndstekst</b></span>') }));
+  assert.equal(ok.result.status, 200, JSON.stringify(ok.result.body));
+});
+
 test('the Outlook head block of MJML, Litmus and drag-and-drop builders and a plain repeated page tag are not refused', async () => {
   const officeXml = '<!--[if gte mso 9]><xml><o:OfficeDocumentSettings><o:AllowPNG/><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml><![endif]-->';
   const cases = [

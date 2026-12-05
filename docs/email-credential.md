@@ -265,7 +265,11 @@ only the merged attributes (`body.a[data-x]` with `<body class="a">` and a later
 `body` rule on a page without a `<body>` tag, or `hidden`, `inert` or `popover` refuses the mail.
 Tags inside a `<template>` or a comment do not count. As in a browser, `</body>` and `</html>`
 close nothing: what follows an early `</body>` is still inside the elements left open, so the
-footer is judged there. An element with `popover` hides what is inside it.
+footer is judged there. An element with `popover` hides what is inside it, and one with `inert`
+makes the footer unclickable, so both refuse the mail. Class and id values are read as a browser
+reads them (`&#104;` is `h`), and of two attributes with the same name the first counts. The end
+tag of an inline element (`</span>`, `</b>`, `</font>`) does not close a block opened inside it,
+so a hiding `<div>` left open there still hides the footer.
 A check that fails with an error refuses the mail for every kind: a send answers
 `422 check_failed`, a lint answers `regulated_claims` with reason `check_failed`, and an owner
 notice answers `link_not_allowed` with reason `check_failed`.
