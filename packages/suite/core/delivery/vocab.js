@@ -479,6 +479,14 @@ export const SETTINGS_KEYS = Object.freeze({
   publishStagingMode: 'publish.staging.mode',
   publishStagingTiers: 'publish.staging.tiers',
   publishProductionMode: 'publish.production.mode',
+  // --- publish request and payments live
+  publishRequestEnabled: 'publish.request.enabled',
+  publishRequestMode: 'publish.request.mode',
+  publishRequestPaused: 'publish.request.paused',
+  paymentsLiveEnabled: 'payments.live.enabled',
+  paymentsLiveMode: 'payments.live.mode',
+  paymentsLivePaused: 'payments.live.paused',
+  // --- end publish request and payments live
   changeRequestsEnforce: 'changeRequests.enforce',
   changeRequestsSlaWorkDays: 'changeRequests.slaWorkDays',
   changeRequestsCountAt: 'changeRequests.countAt',

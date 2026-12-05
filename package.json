@@ -77,7 +77,7 @@
     "test:golden": "node --test scripts/golden/hub-golden.test.mjs",
     "test:delivery-approval": "node --test scripts/delivery-approval.test.mjs scripts/approval-routes.test.mjs",
     "test:dev-report-hub": "node --test scripts/development-board-status.test.mjs scripts/development-board-reads.test.mjs scripts/development-board-boot.test.mjs scripts/maker-dev-report.test.mjs scripts/purge-jobs.test.mjs",
-    "test:publish-request": "node --test scripts/publish-request.test.mjs"
+    "test:publish-request": "node --test scripts/publish-request.test.mjs scripts/publish-request-routes.test.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "0.133.0",

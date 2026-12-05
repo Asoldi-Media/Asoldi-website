@@ -129,7 +129,17 @@ export function defaultAutomationSettings() {
     publish: {
       staging: { mode: 'shadow', tiers: ['tier-3-ecommerce'], paused: null },
       production: { mode: 'shadow', paused: null },
+      // --- publish request
+      // Staff publish request (publish.request) and the owner's per-client choice to leave payment
+      // test mode (payments.live, below). Off or paused: those routes answer 404 disabled and nothing
+      // is written. shadow: the publish answer names the job it would queue. auto: one publish job is
+      // queued. A paused switch counts as off.
+      request: { enabled: false, mode: 'shadow', paused: null },
     },
+    payments: {
+      live: { enabled: false, mode: 'shadow', paused: null },
+    },
+    // --- end publish request
     changeRequests: {
       enforce: 'track',
       slaWorkDays: 10,
@@ -960,6 +970,22 @@ export function validateAutomationSettings(patch, { current = null, by = '', now
   if (!Array.isArray(tiers) || tiers.some((tier) => !TIER_IDS.includes(tier))) {
     fail('publish.staging.tiers', `Must list tier ids (${TIER_IDS.join(', ')}).`);
   }
+  // --- publish request
+  for (const path of ['publish.request', 'payments.live']) {
+    const node = getPath(value, path);
+    if (!isPlainObject(node)) {
+      fail(path, `Missing ${path} settings.`);
+      continue;
+    }
+    if (typeof node.enabled !== 'boolean') fail(`${path}.enabled`, 'Must be true or false.');
+    const mode = normalizeAutomationMode(node.mode);
+    if (!mode) fail(`${path}.mode`, 'Must be shadow or auto.');
+    else node.mode = mode;
+    const paused = normalizePaused(node.paused, { by, now });
+    if (paused === undefined) fail(`${path}.paused`, 'Must be null or {reason}.');
+    else node.paused = paused;
+  }
+  // --- end publish request
 
   for (const [path, allowed] of Object.entries(ENUMS)) {
     if (!allowed.includes(getPath(value, path))) fail(path, `Must be one of: ${allowed.join(', ')}.`);
