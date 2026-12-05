@@ -28,7 +28,8 @@
 // 8: settings keys for the change request and iteration (project document, processing, Cursor prompt) switches.
 // 9: settings keys for the developer board view, developer report, client purge and legal clause switches.
 // 10: settings keys for the client approval, fleet rollout, e-mail health and admin, one-time purchase, change quote and inbox contract accept switches.
-export const VOCAB_VERSION = 10;
+// 11: settings keys for the publish request and payments-live switches.
+export const VOCAB_VERSION = 11;
 
 function freezeList(list) {
   return Object.freeze(list.map((item) => (item && typeof item === 'object' ? Object.freeze({ ...item }) : item)));
@@ -479,6 +480,14 @@ export const SETTINGS_KEYS = Object.freeze({
   publishStagingMode: 'publish.staging.mode',
   publishStagingTiers: 'publish.staging.tiers',
   publishProductionMode: 'publish.production.mode',
+  // --- publish request and payments live
+  publishRequestEnabled: 'publish.request.enabled',
+  publishRequestMode: 'publish.request.mode',
+  publishRequestPaused: 'publish.request.paused',
+  paymentsLiveEnabled: 'payments.live.enabled',
+  paymentsLiveMode: 'payments.live.mode',
+  paymentsLivePaused: 'payments.live.paused',
+  // --- end publish request and payments live
   changeRequestsEnforce: 'changeRequests.enforce',
   changeRequestsSlaWorkDays: 'changeRequests.slaWorkDays',
   changeRequestsCountAt: 'changeRequests.countAt',
