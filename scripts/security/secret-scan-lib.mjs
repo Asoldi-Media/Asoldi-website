@@ -221,6 +221,25 @@ function luhnValid(digits) {
   return sum % 10 === 0;
 }
 
+const HEX_DIGEST_LENGTHS = new Set([32, 40, 64, 128]);
+
+/**
+ * True when text[start, end) is part of a hex digest: a whole hex token of a digest length (md5, sha1,
+ * sha256, sha512) with at least one letter, set off by a non-alphanumeric character or the line edge
+ * on both sides (such as a sha256 in a manifest). A digit run there is a hash fragment, not a card.
+ */
+export function insideHexDigest(text, start, end) {
+  const hex = /[0-9a-fA-F]/;
+  let from = start;
+  let to = end;
+  while (from > 0 && hex.test(text[from - 1])) from -= 1;
+  while (to < text.length && hex.test(text[to])) to += 1;
+  const token = text.slice(from, to);
+  if (!HEX_DIGEST_LENGTHS.has(token.length) || !/[a-fA-F]/.test(token)) return false;
+  const edge = (ch) => ch === undefined || !/[0-9A-Za-z]/.test(ch);
+  return edge(text[from - 1]) && edge(text[to]);
+}
+
 function looksLikeCardNumber(raw) {
   const digits = raw.replace(/[ -]/g, '');
   // 15 (Amex) or 16 digits; longer digit runs are ids such as Google Maps CIDs.
@@ -748,6 +767,7 @@ export function piiHitsInLine(path, text, { allowlist = normalizeAllowlist(), na
 
   for (const match of text.matchAll(CARD_RE)) {
     if (!looksLikeCardNumber(match[0])) continue;
+    if (insideHexDigest(text, match.index, match.index + match[0].length)) continue;
     if (allowEntry(allowlist, path, 'card-number')) continue;
     hits.push({ rule: 'card-number', hint: '', start: match.index, end: match.index + match[0].length, value: match[0] });
   }
