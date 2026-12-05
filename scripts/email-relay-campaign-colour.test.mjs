@@ -840,6 +840,33 @@ test('end tags follow the browser: inline end tags do not leave a hiding element
   }
 });
 
+test('more browser end-tag rules: a table part, a paragraph and a list item do not reach out of what is opened inside them; shown cases stay shown', async () => {
+  for (const html of [
+    tailMail('<table><tr><td><div style="display:none"><table></td>'),
+    tailMail('<p><span style="display:none"><button></p>'),
+    tailMail('<ul><li><span style="display:none"><ul></li>'),
+    tailMail('<div style="transform:scale(0)" style="color:red">'),
+  ]) {
+    const sent = await send(mail({ html }));
+    assert.equal(sent.result.status, 422, `${html.slice(-90)}: ${JSON.stringify(sent.result.body)}`);
+  }
+  for (const html of [
+    tailMail('<b style="display:none"><div>x</b>'),
+    tailMail('<table><tr><td><span style="display:none">x</tr></table>'),
+  ]) {
+    const sent = await send(mail({ html }));
+    assert.equal(sent.result.status, 200, `${html.slice(-90)}: ${JSON.stringify(sent.result.body)}`);
+  }
+});
+
+test('a tag with 20,000 distinct attributes is read quickly, inside the check budget', async () => {
+  const attrs = Array.from({ length: 20000 }, (_, i) => `a${i}`).join(' ');
+  const started = Date.now();
+  const sent = await send(mail({ html: tailMail(`<div ${attrs}>x</div>`), kind: 'welcome' }));
+  assert.ok(Date.now() - started < 5000, `took ${Date.now() - started} ms`);
+  assert.equal(sent.result.status, 200, JSON.stringify(sent.result.body));
+});
+
 test('many end tags that are ignored do not slow the footer check, and a check stopped inside it refuses even a welcome mail', async () => {
   const html = tailMail(`<div style="display:none"><span><b style="opacity:0"><div>${'<i>'.repeat(20000)}${'</span>'.repeat(8700)}`);
   const started = Date.now();
