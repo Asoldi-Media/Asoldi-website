@@ -28,6 +28,7 @@
 // 8: settings keys for the change request and iteration (project document, processing, Cursor prompt) switches.
 // 9: settings keys for the developer board view, developer report, client purge and legal clause switches.
 // 10: settings keys for the client approval, fleet rollout, e-mail health and admin, one-time purchase, change quote and inbox contract accept switches.
+// 11: settings keys for the publish request and payments-live switches.
 export const VOCAB_VERSION = 11;
 
 function freezeList(list) {
