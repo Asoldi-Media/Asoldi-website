@@ -68,6 +68,33 @@ test('a new host gets a mkr_ token shown once; the file keeps only its sha256', 
   assert.equal(JSON.stringify(listed).includes('sha256:'), false, 'the list carries no hash');
 });
 
+test('the booker guard refuses on its own when no booker-push host is on the request', () => {
+  const dir = tempDir();
+  const client = { id: 'syn-guard', businessName: 'Vakt Ror' };
+  const guard = meta.bookerClientAccess({ getClient: (id) => (id === client.id ? client : null), dataDir: dir });
+  const run = (makerAuth) => {
+    const req = { params: { id: client.id }, ...(makerAuth ? { makerAuth } : {}) };
+    const res = { code: 0, body: null, headers: {}, setHeader(k, v) { this.headers[k] = v; }, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } };
+    let passed = false;
+    guard(req, res, () => { passed = true; });
+    return { passed, res, req };
+  };
+  const host = { hostId: 'mh_00aa11', scopes: ['booker-push'] };
+  for (const auth of [null, { ok: true, via: 'legacy' }, { ok: true, via: 'host', host: { ...host, scopes: ['jobs'] } }, { ok: true, via: 'host', host: { ...host, revokedAt: '2026-12-01T00:00:00.000Z' } }]) {
+    const out = run(auth);
+    assert.equal(out.passed, false);
+    assert.equal(out.res.code, 403);
+    assert.equal(out.res.body.code, 'maker-client-scope');
+    assert.equal(out.res.headers['Cache-Control'], 'no-store');
+  }
+  const ok = run({ ok: true, via: 'host', host });
+  assert.equal(ok.passed, true);
+  assert.equal(ok.req.makerClient, client);
+  const rows = accessLog.readMakerAccessLog({ dataDir: dir }).filter((row) => row.kind === 'booker-transcript');
+  assert.equal(rows.filter((row) => row.reason === 'no-host').length, 4);
+  assert.equal(rows.filter((row) => row.allowed).length, 1);
+});
+
 test('booker-push is opt-in: a default host lacks it, a named one has it, and a stored host does not gain it on read', () => {
   assert.equal(hosts.MAKER_HOST_SCOPES.at(-1), 'booker-push');
   assert.deepEqual([...hosts.MAKER_HOST_OPT_IN_SCOPES], ['booker-push']);

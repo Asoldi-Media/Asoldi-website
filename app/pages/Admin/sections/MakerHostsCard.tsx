@@ -100,6 +100,8 @@ export function MakerHostsCard() {
       }
       setFresh({ hostId: body.hostId, token: body.token, label: label.trim() });
       setLabel('');
+      // Back to the default ticks, so an opt-in scope is not carried into the next host.
+      setScopes([]);
       await load();
     } finally {
       setBusy(false);
