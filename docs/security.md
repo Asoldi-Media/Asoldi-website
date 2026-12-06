@@ -97,9 +97,12 @@ Maker delivery events), `preview-push` (`maker-preview-push`), `client-bundle`
 `/api/hub/sites/:id/cms-spec` once `cmsSpec.makerAccess` is on, docs/cms-feature-tree.md) and
 `sales-read` (read only: `GET /api/admin/sales`, which then answers with the client rows alone, and
 `GET /api/admin/sales/:id/preview-files`; every other admin route refuses the token, and the legacy
-token never passes there). A host created before `sales-read` existed lacks it and gets 403
-`maker-scope` on those two routes until a new host is created. A new host gets all five unless the
-admin picks fewer. Only hosts created after `sales-read` exists have it: the owner creates a new host and replaces the Maker's host token to use the two reads, and a rollback to a build without the scope drops it on the next hosts-file write. With no host configured the two routes answer staff and anonymous callers as before; a caller that sends a host-shaped token header is still refused with 401, but that refusal now carries `Cache-Control: no-store` and is counted in the Maker rejection counters. A client bundle sent through the status callback
+token never passes there). `booker-push` (`POST /api/maker/clients/:id/booker-transcript`
+only; any existing client). It is opt-in: a host gets it only when it is named at creation (the
+Maker hosts card leaves it unticked, and a create without scopes leaves it out), so a host created
+before it existed, or with the defaults, lacks it. A host created before `sales-read` existed lacks it and gets 403
+`maker-scope` on those two routes until a new host is created. A new host gets every scope except the opt-in
+`booker-push` unless the admin picks otherwise. Only hosts created after `sales-read` exists have it: the owner creates a new host and replaces the Maker's host token to use the two reads, and a rollback to a build without the scope drops it on the next hosts-file write. With no host configured the two routes answer staff and anonymous callers as before; a caller that sends a host-shaped token header is still refused with 401, but that refusal now carries `Cache-Control: no-store` and is counted in the Maker rejection counters. A client bundle sent through the status callback
 (`run.client-bundle.updated`) is the same portal write as the client-bundle route, so a host token
 needs both `callback` and `client-bundle` for it (403 `maker-scope` otherwise); the legacy token
 carries no scopes.
@@ -163,9 +166,10 @@ job kinds only), `version` and `makerPort` in `maker-hosts.json` only when a val
 the heartbeat time and count in `delivery-hot/host-heartbeats.json` (at most one write a
 minute). The answer is `{ pollAfterMs, hubCapabilities, hubLoopLastTickAt }`.
 
-Client data for a Maker (`lib/maker-host-meta.js` `makerClientAccess`, for the
-`/api/maker/clients/:id/*` routes): a host may read a client's data only when a live job for that
-client is routed to it or one of the run ids it reports is the client's run. Everything else,
+Client data for a Maker (`lib/maker-host-meta.js` `makerClientAccess`, for the Maker brief reads):
+a host may read a client's data only when a live job for that client is routed to it or one of the
+run ids it reports is the client's run. The booker transcript post (`bookerClientAccess`, scope
+`booker-push`) stores for any existing client, with no job or run. Everything else,
 unknown clients included, gets the same 403. Every decision is appended to
 `maker-access-log/<YYYY-MM>.jsonl` with ids only; month files older than 12 months are dropped.
 Those client routes (brief, transcripts, link-run) are not mounted yet: whoever adds them mounts

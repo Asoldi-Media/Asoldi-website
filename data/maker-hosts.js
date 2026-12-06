@@ -6,7 +6,7 @@
  *   { version: 1, hosts: [ {
  *       hostId: 'mh_<8 hex>', label, ownerAccountKey,
  *       tokenHash: 'sha256:<64 hex>', tokenPrefix: 'mkr_<8 hex>',
- *       scopes: ['callback', 'preview-push', 'client-bundle', 'jobs', 'sales-read'],
+ *       scopes: ['callback', 'preview-push', 'client-bundle', 'jobs', 'sales-read', 'booker-push'],
  *       createdAt, createdBy, lastSeenAt, revokedAt, revokedBy,
  *       runIds: [...], capabilities: { handlers: [...], vision, cdp }, version, makerPort   // Maker heartbeat
  *   } ] }
@@ -33,7 +33,12 @@ import { JOB_KINDS } from '../packages/suite/core/delivery/vocab.js';
 
 export const MAKER_HOSTS_FILE = 'maker-hosts.json';
 // 'sales-read' lets a host read the sales list and a client's preview file list (GET only).
-export const MAKER_HOST_SCOPES = Object.freeze(['callback', 'preview-push', 'client-bundle', 'jobs', 'sales-read']);
+// 'booker-push' lets a host store a booker-call transcript for an existing client.
+export const MAKER_HOST_SCOPES = Object.freeze(['callback', 'preview-push', 'client-bundle', 'jobs', 'sales-read', 'booker-push']);
+// Opt-in scopes are never given by default: a host gets them only when they are named at creation.
+// 'booker-push' writes into any existing client's meeting inputs, which the brief guards keep closed otherwise.
+export const MAKER_HOST_OPT_IN_SCOPES = Object.freeze(['booker-push']);
+export const MAKER_HOST_DEFAULT_SCOPES = Object.freeze(MAKER_HOST_SCOPES.filter((scope) => !MAKER_HOST_OPT_IN_SCOPES.includes(scope)));
 export const LAST_SEEN_WRITE_MS = 5 * 60 * 1000;
 export const MAX_MAKER_HOSTS = 100;
 export const MAX_HOST_RUN_IDS = 500;
@@ -265,7 +270,7 @@ function change(mutate, { dataDir }) {
 export function createMakerHost({ label, scopes, ownerAccountKey, createdBy } = {}, { dataDir, now } = {}) {
   const cleanLabel = cleanText(label);
   if (!cleanLabel) throw Object.assign(new Error('label is required'), { code: 'label-required' });
-  const chosen = scopes === undefined || scopes === null ? [...MAKER_HOST_SCOPES] : normalizeScopes(scopes);
+  const chosen = scopes === undefined || scopes === null ? [...MAKER_HOST_DEFAULT_SCOPES] : normalizeScopes(scopes);
   if (!chosen.length) throw Object.assign(new Error(`scopes must include one of ${MAKER_HOST_SCOPES.join(', ')}`), { code: 'scopes-required' });
   const owner = String(ownerAccountKey || '').trim();
   if (owner && !ACCOUNT_KEY_RE.test(owner)) throw Object.assign(new Error('ownerAccountKey must be an account key'), { code: 'bad-owner' });
