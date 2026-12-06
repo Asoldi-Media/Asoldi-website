@@ -68,6 +68,60 @@ test('a new host gets a mkr_ token shown once; the file keeps only its sha256', 
   assert.equal(JSON.stringify(listed).includes('sha256:'), false, 'the list carries no hash');
 });
 
+test('the booker guard refuses on its own when no booker-push host is on the request', () => {
+  const dir = tempDir();
+  const client = { id: 'syn-guard', businessName: 'Vakt Ror' };
+  const guard = meta.bookerClientAccess({ getClient: (id) => (id === client.id ? client : null), dataDir: dir });
+  const run = (makerAuth) => {
+    const req = { params: { id: client.id }, ...(makerAuth ? { makerAuth } : {}) };
+    const res = { code: 0, body: null, headers: {}, setHeader(k, v) { this.headers[k] = v; }, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } };
+    let passed = false;
+    guard(req, res, () => { passed = true; });
+    return { passed, res, req };
+  };
+  const host = { hostId: 'mh_00aa11', scopes: ['booker-push'] };
+  for (const auth of [null, { ok: true, via: 'legacy' }, { ok: true, via: 'host', host: { ...host, scopes: ['jobs'] } }, { ok: true, via: 'host', host: { ...host, revokedAt: '2026-12-01T00:00:00.000Z' } }]) {
+    const out = run(auth);
+    assert.equal(out.passed, false);
+    assert.equal(out.res.code, 403);
+    assert.equal(out.res.body.code, 'maker-client-scope');
+    assert.equal(out.res.headers['Cache-Control'], 'no-store');
+  }
+  const ok = run({ ok: true, via: 'host', host });
+  assert.equal(ok.passed, true);
+  assert.equal(ok.req.makerClient, client);
+  const rows = accessLog.readMakerAccessLog({ dataDir: dir }).filter((row) => row.kind === 'booker-transcript');
+  assert.equal(rows.filter((row) => row.reason === 'no-host').length, 4);
+  assert.equal(rows.filter((row) => row.allowed).length, 1);
+});
+
+test('booker-push is opt-in: a default host lacks it, a named one has it, and a stored host does not gain it on read', () => {
+  assert.equal(hosts.MAKER_HOST_SCOPES.at(-1), 'booker-push');
+  assert.deepEqual([...hosts.MAKER_HOST_OPT_IN_SCOPES], ['booker-push']);
+  assert.equal(hosts.MAKER_HOST_DEFAULT_SCOPES.includes('booker-push'), false);
+  const created = hosts.createMakerHost({ label: 'New host' }, { dataDir: tempDir() });
+  assert.equal(created.host.scopes.includes('booker-push'), false);
+  assert.deepEqual(created.host.scopes, [...hosts.MAKER_HOST_DEFAULT_SCOPES]);
+  const named = hosts.createMakerHost({ label: 'Booker host', scopes: ['jobs', 'booker-push'] }, { dataDir: tempDir() });
+  assert.deepEqual(named.host.scopes, ['jobs', 'booker-push']);
+  const prior = tempDir();
+  writeFileSync(hostsFile(prior), JSON.stringify({
+    version: 1,
+    hosts: [{
+      hostId: 'mh_aabbcc',
+      label: 'Stored earlier',
+      ownerAccountKey: 'admin',
+      tokenHash: `sha256:${'ab'.repeat(32)}`,
+      scopes: ['callback', 'preview-push', 'client-bundle', 'jobs', 'sales-read'],
+      createdAt: '2026-06-01T00:00:00.000Z',
+    }],
+  }));
+  clearJsonCacheForTests();
+  const read = hosts.readMakerHosts({ dataDir: prior, fresh: true });
+  assert.deepEqual(read.hosts[0].scopes, ['callback', 'preview-push', 'client-bundle', 'jobs', 'sales-read']);
+  assert.equal(read.hosts[0].scopes.includes('booker-push'), false);
+});
+
 test('create validates the label, scopes and owner', () => {
   const dir = tempDir();
   assert.throws(() => hosts.createMakerHost({ label: '  ' }, { dataDir: dir }), /label is required/);
@@ -853,7 +907,8 @@ test('admin routes: create shows the token once (no-store), the list has no hash
   const listed = JSON.parse(listText);
   assert.equal(listed.hosts.length, 1);
   assert.equal(listed.legacyTokenSource, 'disk');
-  assert.deepEqual(listed.scopes, ['callback', 'preview-push', 'client-bundle', 'jobs', 'sales-read']);
+  assert.deepEqual(listed.scopes, ['callback', 'preview-push', 'client-bundle', 'jobs', 'sales-read', 'booker-push']);
+  assert.deepEqual(listed.defaultScopes, ['callback', 'preview-push', 'client-bundle', 'jobs', 'sales-read']);
 
   assert.equal((await fetch(`${base}/cb`, { method: 'POST', headers: { 'x-maker-host-token': made.token } })).status, 200);
   const revoked = await fetch(`${base}/api/admin/maker-hosts/${made.hostId}`, { method: 'DELETE' });

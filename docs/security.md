@@ -93,13 +93,17 @@ System safety → **Maker hosts** lists, creates and revokes them:
 
 Scopes: `callback` (`maker-status-callback`, including the run spend event `run.ai.spend` and the
 Maker delivery events), `preview-push` (`maker-preview-push`), `client-bundle`
-(`/api/internal/maker/client-bundle`), `jobs` (`/api/maker/*`, and Maker access to
+(`/api/internal/maker/client-bundle`), `jobs` (`/api/maker/*` except the booker post, and Maker access to
 `/api/hub/sites/:id/cms-spec` once `cmsSpec.makerAccess` is on, docs/cms-feature-tree.md) and
 `sales-read` (read only: `GET /api/admin/sales`, which then answers with the client rows alone, and
 `GET /api/admin/sales/:id/preview-files`; every other admin route refuses the token, and the legacy
 token never passes there). A host created before `sales-read` existed lacks it and gets 403
-`maker-scope` on those two routes until a new host is created. A new host gets all five unless the
-admin picks fewer. Only hosts created after `sales-read` exists have it: the owner creates a new host and replaces the Maker's host token to use the two reads, and a rollback to a build without the scope drops it on the next hosts-file write. With no host configured the two routes answer staff and anonymous callers as before; a caller that sends a host-shaped token header is still refused with 401, but that refusal now carries `Cache-Control: no-store` and is counted in the Maker rejection counters. A client bundle sent through the status callback
+`maker-scope` on those two routes until a new host is created. Only hosts created after `sales-read` exists have it: the owner creates a new host and replaces the Maker's host token to use the two reads, and a rollback to a build without the scope drops it on the next hosts-file write.
+`booker-push` covers `POST /api/maker/clients/:id/booker-transcript` only (any existing client). It
+is opt-in: a host gets it only when it is named at creation (the Maker hosts card leaves it
+unticked, and a create without scopes leaves it out), so a host created before it existed, or with
+the defaults, lacks it. A new host gets every scope except `booker-push` unless the admin picks
+otherwise. With no host configured the two routes answer staff and anonymous callers as before; a caller that sends a host-shaped token header is still refused with 401, but that refusal now carries `Cache-Control: no-store` and is counted in the Maker rejection counters. A client bundle sent through the status callback
 (`run.client-bundle.updated`) is the same portal write as the client-bundle route, so a host token
 needs both `callback` and `client-bundle` for it (403 `maker-scope` otherwise); the legacy token
 carries no scopes.
@@ -163,15 +167,15 @@ job kinds only), `version` and `makerPort` in `maker-hosts.json` only when a val
 the heartbeat time and count in `delivery-hot/host-heartbeats.json` (at most one write a
 minute). The answer is `{ pollAfterMs, hubCapabilities, hubLoopLastTickAt }`.
 
-Client data for a Maker (`lib/maker-host-meta.js` `makerClientAccess`, for the
-`/api/maker/clients/:id/*` routes): a host may read a client's data only when a live job for that
-client is routed to it or one of the run ids it reports is the client's run. Everything else,
+Client data for a Maker (`lib/maker-host-meta.js` `makerClientAccess`, for the Maker brief reads):
+a host may read a client's data only when a live job for that client is routed to it or one of the
+run ids it reports is the client's run. The booker transcript post (`bookerClientAccess`, scope
+`booker-push`) stores for any existing client, with no job or run. Everything else,
 unknown clients included, gets the same 403. Every decision is appended to
 `maker-access-log/<YYYY-MM>.jsonl` with ids only; month files older than 12 months are dropped.
-Those client routes (brief, transcripts, link-run) are not mounted yet: whoever adds them mounts
-`requireMakerHost('jobs', { hostOnly: true })` and then `makerClientAccess` on each of them.
-Until then `hubCapabilities` is empty and `hubLoopLastTickAt` stays null (nothing writes
-`delivery-hot/loop-health.json` yet).
+The client reads (brief, transcripts) mount `requireMakerHost('jobs', { hostOnly: true })` and
+then `makerClientAccess`; the booker post mounts `requireMakerHost('booker-push', { hostOnly: true })`
+and then `bookerClientAccess`, which checks the host and its scope again.
 
 ## Client CMS admin password (set from the hub)
 

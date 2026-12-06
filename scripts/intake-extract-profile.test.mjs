@@ -232,7 +232,7 @@ test('a stored booker meeting keeps its purpose for extraction', async () => {
 const hosts = await import('../data/maker-hosts.js');
 const hardening = await import('../lib/auth-hardening.js');
 const makerAuthLib = await import('../lib/maker-auth.js');
-const meta = await import('../lib/maker-host-meta.js');
+const accessLog = await import('../lib/maker-access-log.js');
 const sales = await import('../data/sales.js');
 const routes = await import('../lib/routes/brief-routes.js');
 const { defaultAutomationSettings } = await import('../data/automation-settings.js');
@@ -248,6 +248,7 @@ function settingsWith(brief, extra = {}) {
 }
 
 const TOKEN = 'bokmerke-alfa-991';
+const BOOKER_API_KEY = 'maker-api-key-for-tests-0001';
 const TRANSCRIPT = `Kunde: Ring meg på +47 000 00 000, det er mitt direkte nummer ${TOKEN}.`;
 
 function spyConsole() {
@@ -271,15 +272,19 @@ async function serveBooker({ settings }) {
   const client = sales.getSalesClientById('syn-booker') || sales.createSalesClient({
     id: 'syn-booker',
     businessName: 'Rørlegger Nord',
-    makerRun: { runId: 'run-booker' },
   });
-  const { host, token } = hosts.createMakerHost({ label: 'Intake host' }, { dataDir });
-  const { token: otherToken } = hosts.createMakerHost({ label: 'Other host' }, { dataDir });
-  meta.recordHostHeartbeat(host.hostId, { runIds: ['run-booker'] }, { dataDir });
+  const current = { settings };
+  const { host, token } = hosts.createMakerHost({ label: 'Intake host', scopes: ['booker-push'] }, { dataDir });
+  const { token: otherToken } = hosts.createMakerHost({ label: 'Jobs host', scopes: ['jobs'] }, { dataDir });
+  // A host made with the default scopes: booker-push is opt-in, so it is left out.
+  const { token: defaultToken } = hosts.createMakerHost({ label: 'Default host' }, { dataDir });
+  const revoked = hosts.createMakerHost({ label: 'Revoked intake', scopes: ['booker-push'] }, { dataDir });
+  hosts.revokeMakerHost(revoked.host.hostId, { dataDir });
+  const legacy = hardening.createHubSecretHolder({ envValue: '', envRule: 'any', lazy: true, dataDir, name: 'maker-callback-token', bytes: 32 });
   const makerAuth = makerAuthLib.createMakerAuth({
-    legacyHolder: hardening.createHubSecretHolder({ envValue: '', envRule: 'any', lazy: true, dataDir, name: 'maker-callback-token', bytes: 32 }),
+    legacyHolder: legacy,
     dataDir,
-    env: {},
+    env: { WEBSITE_MAKER_API_KEY: BOOKER_API_KEY },
   });
   const app = express();
   app.use(express.json({ limit: '1mb' }));
@@ -289,23 +294,32 @@ async function serveBooker({ settings }) {
     makerAuth,
     sales,
     getDataDir: () => dataDir,
-    settings: () => settings,
+    settings: () => current.settings,
     log: { log(...args) { seen.push(args.join(' ')); }, warn(...args) { seen.push(args.join(' ')); }, error(...args) { seen.push(args.join(' ')); } },
   });
   const server = app.listen(0, '127.0.0.1');
   await new Promise((resolve) => server.once('listening', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
-  const call = (path, { token: hostToken = token, body } = {}) => fetch(`${base}${path}`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', ...(hostToken ? { 'x-maker-host-token': hostToken } : {}) },
-    body: JSON.stringify(body),
+  const call = (path, { token: hostToken = token, body, method = 'POST', headers = {} } = {}) => fetch(`${base}${path}`, {
+    method,
+    headers: {
+      ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+      ...(hostToken ? { 'x-maker-host-token': hostToken } : {}),
+      ...headers,
+    },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
   return {
     client,
+    hostId: host.hostId,
     token,
     otherToken,
+    defaultToken,
+    revokedToken: revoked.token,
+    legacyToken: legacy.get(),
     seen,
     call,
+    setSettings(next) { current.settings = next; },
     close: () => new Promise((resolve) => server.close(resolve)),
   };
 }
@@ -320,7 +334,43 @@ test('the booker transcript route follows the Maker guards, stores once, and nev
     await off.close();
   }
 
-  const on = await serveBooker({ settings: settingsWith({ enabled: true, mode: 'auto' }, { pilotClientIds: ['syn-booker'] }) });
+  const on = await serveBooker({ settings: settingsWith({ enabled: true, mode: 'shadow' }) });
+  assert.equal(on.client.makerRun?.runId || '', '');
+  assert.deepEqual(hosts.getMakerHost(on.hostId, { dataDir }).runIds, []);
+  sales.createSalesClient({ id: 'syn-booker-shadow', businessName: 'Skygge Ror' });
+  const shadowText = 'Kunde: Skyggesamtalen handler om et verksted.';
+  const shadowRes = await on.call('/api/maker/clients/syn-booker-shadow/booker-transcript', {
+    body: { provider: 'soniox', transcript: shadowText },
+  });
+  assert.equal(shadowRes.status, 200);
+  const shadowBody = await shadowRes.json();
+  assert.equal(shadowBody.stored, true);
+  assert.equal(readStoredFirefliesMeeting(shadowBody.meetingId).transcript, shadowText);
+  const shadowRow = accessLog.readMakerAccessLog({ dataDir }).find((row) => row.clientId === 'syn-booker-shadow');
+  assert.equal(shadowRow.kind, 'booker-transcript');
+  assert.equal(shadowRow.allowed, true);
+
+  // Paused is the owner's stop: the booker post refuses and stores nothing, as the board routes do.
+  on.setSettings(settingsWith({ enabled: true, mode: 'shadow', paused: { reason: 'test stop', at: new Date().toISOString() } }));
+  const pausedText = 'Kunde: Denne samtalen kommer mens bryteren står på pause.';
+  const paused = await on.call('/api/maker/clients/syn-booker-shadow/booker-transcript', { body: { provider: 'soniox', transcript: pausedText } });
+  assert.equal(paused.status, 404);
+  assert.equal((await paused.json()).code, 'brief-disabled');
+  assert.equal(readStoredFirefliesMeeting(`booker-${sha256(pausedText).slice(0, 16)}`), null);
+
+  // The API key never stands in for a host token here, and a booker-push token reads no transcript.
+  on.setSettings(settingsWith({ enabled: true, mode: 'auto' }, { pilotClientIds: ['syn-booker', 'syn-booker-shadow'] }));
+  const byKey = await on.call('/api/maker/clients/syn-booker-shadow/booker-transcript', {
+    token: '',
+    headers: { 'x-api-key': BOOKER_API_KEY },
+    body: { provider: 'soniox', transcript: pausedText },
+  });
+  assert.equal(byKey.status, 401);
+  assert.equal(readStoredFirefliesMeeting(`booker-${sha256(pausedText).slice(0, 16)}`), null);
+  const readBack = await on.call(`/api/maker/clients/syn-booker-shadow/transcripts/${sha256(shadowText)}`, { method: 'GET' });
+  assert.equal(readBack.status, 403);
+  assert.equal((await readBack.json()).code, 'maker-scope');
+  on.setSettings(settingsWith({ enabled: true, mode: 'auto' }, { pilotClientIds: ['syn-booker'] }));
   const spy = spyConsole();
   const linkedCalls = [];
   const linker = createFirefliesLinker({
@@ -331,9 +381,30 @@ test('the booker transcript route follows the Maker guards, stores once, and nev
   try {
     const missing = await on.call('/api/maker/clients/syn-missing/booker-transcript', { body: { provider: 'soniox', transcript: TRANSCRIPT } });
     assert.equal(missing.status, 403);
+    assert.equal(missing.headers.get('cache-control'), 'no-store');
     assert.equal((await missing.json()).code, 'maker-client-scope');
+    const denied = accessLog.readMakerAccessLog({ dataDir }).find((row) => row.clientId === 'syn-missing');
+    assert.equal(denied.kind, 'booker-transcript');
+    assert.equal(denied.allowed, false);
     const other = await on.call('/api/maker/clients/syn-booker/booker-transcript', { token: on.otherToken, body: { provider: 'soniox', transcript: TRANSCRIPT } });
     assert.equal(other.status, 403);
+    assert.equal((await other.json()).code, 'maker-scope');
+    const byDefault = await on.call('/api/maker/clients/syn-booker/booker-transcript', { token: on.defaultToken, body: { provider: 'soniox', transcript: TRANSCRIPT } });
+    assert.equal(byDefault.status, 403);
+    assert.equal((await byDefault.json()).code, 'maker-scope');
+    const revoked = await on.call('/api/maker/clients/syn-booker/booker-transcript', { token: on.revokedToken, body: { provider: 'soniox', transcript: TRANSCRIPT } });
+    assert.equal(revoked.status, 401);
+    const legacy = await on.call('/api/maker/clients/syn-booker/booker-transcript', {
+      token: '',
+      headers: { 'x-sales-callback-token': on.legacyToken },
+      body: { provider: 'soniox', transcript: TRANSCRIPT },
+    });
+    assert.equal(legacy.status, 403);
+    assert.equal((await legacy.json()).code, 'maker-host-token-required');
+    assert.equal(readStoredFirefliesMeeting(`booker-${sha256(TRANSCRIPT).slice(0, 16)}`), null);
+    const brief = await on.call('/api/maker/clients/syn-booker/brief', { method: 'GET' });
+    assert.equal(brief.status, 403);
+    assert.equal((await brief.json()).code, 'maker-scope');
 
     const huge = await on.call('/api/maker/clients/syn-booker/booker-transcript', {
       body: { provider: 'soniox', transcript: 'a'.repeat(200 * 1024 + 1) },

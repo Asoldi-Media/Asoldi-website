@@ -445,7 +445,8 @@ One versioned brief per client (`asoldi.delivery-brief/1`, schema in `scripts/sc
 **Switch.** `brief.enabled` (default `false`) and `brief.mode` (`shadow` or `auto`; default `shadow`), resolved per client with `spineModeForClient('brief', client)`:
 
 - off: nothing is built and every brief route answers 404 `{code:'brief-disabled'}` before any other check, so no log line or file is written.
-- `shadow`: briefs are built and stored, and the developer board can read and review them. The Maker routes answer 404 `{code:'brief-disabled'}`.
+- `shadow`: briefs are built and stored, and the developer board can read and review them. The Maker brief reads answer 404 `{code:'brief-disabled'}`; the booker post stores.
+- paused (`brief.paused` set): every brief route answers 404 `{code:'brief-disabled'}`, the booker post included.
 - `auto`: the Maker can also fetch the brief and transcripts, but only for clients in `pilotClientIds`; every other client stays in shadow. A PUT refuses `auto` while `pilotClientIds` is empty, and `brief` is release-gated (`RELEASE_GATED_SWITCHES`), so `auto` also needs a recorded pre-release pass.
 
 **How a brief is built.**
@@ -482,11 +483,11 @@ One versioned brief per client (`asoldi.delivery-brief/1`, schema in `scripts/sc
 | `PATCH /api/admin/development/:id/brief/facts` `{path, status, value?, note?}` | developmentAuth (assigned developer or admin) | Review a fact; 400 `bad-fact-path` for a list position or another path, 400 `invalid-review` when the value would break the schema |
 | `GET /api/maker/clients/:id/brief` | Maker host token (scope `jobs`) with a routed job or the client's linked run | The newest brief, with ETag and 304 |
 | `GET /api/maker/clients/:id/transcripts/:sha256` | same | One transcript, on demand |
-| `POST /api/maker/clients/:id/booker-transcript` | same, and brief mode auto | Store one booker-call transcript |
+| `POST /api/maker/clients/:id/booker-transcript` | Maker host token (scope `booker-push`); the client must exist. Shadow and auto both store | Store one booker-call transcript |
 
-Every Maker request for a client's brief or transcript is written to the Maker access log (ids only), allowed or refused. A host without a routed job or the client's run gets 403.
+Every Maker request for a client's brief or transcript is written to the Maker access log (ids only), allowed or refused. A host without a routed job or the client's run gets 403 on the brief reads.
 
-The booker endpoint accepts a call only when the Maker has access to that client: brief mode auto, and a routed job or the client's linked run. A client outside that access gets 403. The Template Maker integration must handle that 403.
+The booker endpoint stores a call for any existing client when the host token has scope `booker-push`. Shadow and auto both store; the brief switch off or paused refuses. No routed job or linked run is required. An unknown client gets 403. A host without `booker-push` gets 403, and that scope does not open the brief reads. The Template Maker integration must handle that 403.
 
 The booker endpoint's answers, so the Template Maker integration can handle each one:
 
@@ -494,12 +495,16 @@ The booker endpoint's answers, so the Template Maker integration can handle each
 |---|---|---|---|
 | 200 | | Stored and linked; `duplicate: true` when this client already has the same transcript | no |
 | 400 | `bad-provider`, `bad-transcript`, `bad-started-at` | The request is wrong | no, fix the request |
-| 403 | `maker-client-scope` | The Maker host has no routed job or linked run for this client | no |
-| 404 | `brief-disabled` | The brief is off, or not in auto for this client | no |
+| 401 | | The host token is missing, wrong or revoked | no |
+| 403 | `maker-scope` | The host token lacks `booker-push` | no |
+| 403 | `maker-host-token-required` | The legacy callback token is not a host token | no |
+| 403 | `maker-client-scope` | The client does not exist | no |
+| 404 | `brief-disabled` | The brief switch is off or paused | later, once it is on |
 | 409 | `meeting-other-client`, `meeting-exists`, `not-stored`, `link-refused` | The call belongs to another client, the id holds another text, or storing or linking was refused | no |
 | 410 | `brief-erased` | The client's data was erased | no |
 | 413 | `transcript-too-large` | Over 200 KB | no |
 | 429 | `booker-limit` | The client already has 5 booker calls | no |
+| 429 | `maker-auth-limited` | This host token kept failing; refused requests are limited for a while | later |
 | 500 | `not-linked` or another code | Stored but not linked, or a server error | once, later |
 
 The Template Maker treats 400, 403, 404, 409, 410, 413 and 429 as final and does not retry them.

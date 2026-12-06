@@ -25,6 +25,7 @@ type HostsResponse = {
   hosts: MakerHost[];
   hostsFile?: 'missing' | 'ok' | 'unreadable';
   scopes: string[];
+  defaultScopes?: string[];
   tokenEnv: { prod: string; local: string };
   legacyTokenSource: string;
   failures: { windowMinutes: number; failures: number; alertThreshold: number; alertActive: boolean; lastAlertAt: string | null };
@@ -69,7 +70,8 @@ export function MakerHostsCard() {
         return;
       }
       setData(body);
-      setScopes((current) => (current.length ? current : body.scopes || []));
+      // Opt-in scopes (booker-push) start unticked: the server's defaultScopes leaves them out.
+      setScopes((current) => (current.length ? current : body.defaultScopes || body.scopes || []));
     } finally {
       setLoading(false);
     }
@@ -98,6 +100,8 @@ export function MakerHostsCard() {
       }
       setFresh({ hostId: body.hostId, token: body.token, label: label.trim() });
       setLabel('');
+      // Back to the default ticks, so an opt-in scope is not carried into the next host.
+      setScopes([]);
       await load();
     } finally {
       setBusy(false);
