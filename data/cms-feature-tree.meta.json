@@ -1,26 +1,26 @@
 {
   "source": "website-cms",
-  "ref": null,
-  "sourceCommit": "e22d6721341a5eb777d47a348d193471ee509727",
-  "registryVersion": "2.3.0",
+  "ref": "7212e16fbaa7e1b4bb018af560e29e35cea38389",
+  "sourceCommit": "7212e16fbaa7e1b4bb018af560e29e35cea38389",
+  "registryVersion": "2.4.0",
   "v": 1,
   "keyCount": 85,
   "files": {
     "data/cms-feature-tree.json": {
       "from": "server/feature-tree.json",
-      "sha256": "sha256:042eb5b2ec2234a28fc881ac06720a896c40062acbfa703dac464d1ae162c112"
+      "sha256": "sha256:9bf0ba676aba65ecf88a734264e4902bb8514a37235e956b2751d35bf91f569d"
     },
     "lib/cms-features.js": {
       "from": "server/features.js",
-      "sha256": "sha256:aeae6253f4619189678b1fc16e6bf249e98fac36585ad9628d41c50d7e56f8c6"
+      "sha256": "sha256:5e777f7644094cab221c9a62e507c5a29663f6690908a4371c9010bd4e0ecdb7"
     },
     "lib/cms-spec-schema.js": {
       "from": "server/cms-spec-schema.js",
-      "sha256": "sha256:939f2effcf1738d96d4fc24c067ff7e03fb1e5d89b23ddf2f43cd2b35e886b80"
+      "sha256": "sha256:3038a135a04d7bb684e9f32ce8af2399cf72c1f004d8cfe07e58784ef555cab2"
     },
     "scripts/fixtures/cms-feature-matrix.json": {
       "from": "test/fixtures/feature-matrix.json",
-      "sha256": "sha256:6ece83fda410b06efc418e798ede3c9d77f2c4c75acf85fae18c42060202a4b9"
+      "sha256": "sha256:ce23917dd3847da8386566fb610cdd7e3684542c07154b5ed2b61fb0600a805d"
     }
   }
 }

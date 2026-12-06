@@ -507,3 +507,41 @@ test('heartbeats and cms-spec writes from several processes at once never overwr
   assert.equal(site.cms.featuresRev, per - 1, 'the last heartbeat is kept');
   assert.equal(site.cms.packageVersion, '2.3.0');
 });
+
+test('an existing site is not given registry defaults for keys a stored site value keeps off', () => {
+  const pinned = ['changeRequests', 'site.consent', 'site.legalPages', 'email.automations.backInStock', 'seo.productFeed'];
+  const stored = model.normalizeSite({
+    id: 'pin', site_key: 'kpin', name: 'Pin', websitePlan: 'tier-3-ecommerce',
+    features: model.featuresFromPlan('tier-3-ecommerce'),
+    featureSpec: { rev: 3 },
+    cms: { packageVersion: '2.4.0' },
+  });
+  const kept = ent.resolveSiteFeatures(stored, null, { registry, log: quiet });
+  assert.equal(kept.migrated, false);
+  const sent = ent.featureTreeForConfig(kept).defaults;
+  for (const key of pinned) {
+    assert.equal(Object.hasOwn(kept.spec.defaults || {}, key), false, key);
+    assert.equal(Object.hasOwn(sent, key), false, key);
+  }
+  // Neither a default nor a lock for a pinned key, on any tier, also with every legacy flag on (so defaults is not empty).
+  for (const plan of ['tier-1-standard', 'tier-2-seo', 'tier-3-ecommerce']) {
+    for (const features of [model.featuresFromPlan(plan), { ...model.featuresFromPlan(plan), users: true, analytics: true, ecommerce: true, blog: true, socialSync: true, emailMarketing: true, general: true }]) {
+      const site = model.normalizeSite({ id: `p-${plan}`, site_key: `k-${plan}`, name: 'Pin', websitePlan: plan, features, cms: { packageVersion: '2.4.0' } });
+      const tree = ent.featureTreeForConfig(ent.resolveSiteFeatures(site, null, { registry, log: quiet }));
+      for (const key of pinned) {
+        assert.equal(Object.hasOwn(tree.defaults || {}, key), false, `${plan} default ${key}`);
+        assert.equal((tree.locks || []).includes(key), false, `${plan} lock ${key}`);
+      }
+    }
+  }
+  const fresh = model.normalizeSite({
+    id: 'mig', site_key: 'kmig', name: 'Mig', websitePlan: 'tier-3-ecommerce',
+    features: model.featuresFromPlan('tier-3-ecommerce'),
+  });
+  const migrated = ent.resolveSiteFeatures(fresh, null, { registry, log: quiet });
+  assert.equal(migrated.migrated, true);
+  for (const key of pinned) {
+    assert.equal(Object.hasOwn(migrated.spec.defaults || {}, key), false, key);
+    assert.equal(Object.hasOwn(ent.featureTreeForConfig(migrated).defaults, key), false, key);
+  }
+});

@@ -92,8 +92,16 @@ test('the SEO feature map gives every tier the same SEO and blog keys as the reg
     const fromTree = new Set(SEO_FEATURE_KEYS.filter((key) => resolved.effective.has(key)));
     // The SEO map sends one report: advanced replaces basic.
     if (fromTree.has('seo.reports.advanced')) fromTree.delete('seo.reports.basic');
-    assert.deepEqual([...seoKeysForTier(tierId)].sort(), [...fromTree].sort(), tierId);
+    // The map lists what the tier includes. A registry default of false leaves that key out of effective.
+    const fromTier = new Set(seoKeysForTier(tierId));
+    for (const node of registry.FEATURE_NODES) {
+      if (node.default === false && !fromTree.has(node.key)) fromTier.delete(node.key);
+    }
+    assert.deepEqual([...fromTier].sort(), [...fromTree].sort(), tierId);
   }
+  const tier2 = registry.resolveFeatures({ tierId: 'tier-2-seo' });
+  assert.equal(tier2.entitled.has('seo.linkNetwork'), true);
+  assert.equal(tier2.effective.has('seo.linkNetwork'), false);
 });
 
 test('the sync copies the files, records their hashes and changes nothing on a second run', async (t) => {
@@ -117,11 +125,11 @@ test('the sync copies the files, records their hashes and changes nothing on a s
   assert.deepEqual(third.kept, ['lib/cms-spec-schema.js']);
   assert.ok(existsSync(join(target, 'lib/cms-spec-schema.js')));
   // A new registry version in the CMS is a drift for --check and is copied by a sync.
-  cmsLayout(source, { treeText: read('data/cms-feature-tree.json').replace('"registryVersion": "2.3.0"', '"registryVersion": "2.3.1"') });
+  cmsLayout(source, { treeText: read('data/cms-feature-tree.json').replace('"registryVersion": "2.4.0"', '"registryVersion": "2.4.1"') });
   const drift = await syncCmsFeatureTree({ sourceDir: source, targetRoot: target, check: true });
   assert.equal(drift.ok, false);
   assert.ok(drift.changed.includes('data/cms-feature-tree.json'));
-  assert.equal(JSON.parse(readFileSync(join(target, 'data/cms-feature-tree.json'), 'utf8')).registryVersion, '2.3.0', '--check writes nothing');
+  assert.equal(JSON.parse(readFileSync(join(target, 'data/cms-feature-tree.json'), 'utf8')).registryVersion, '2.4.0', '--check writes nothing');
 });
 
 test('a tree that does not build, or that disagrees with the vocabulary, stops the sync with nothing written', async (t) => {
@@ -181,4 +189,28 @@ test('the parity check is skipped with its reason when the website-cms checkout 
   // A folder that is not a git checkout (or a clone without the commit) cannot show the commit.
   assert.match(String(paritySkipReason(source, '0123456789abcdef0123456789abcdef01234567', false)), /has no commit 0123456789ab/);
   assert.equal(paritySkipReason(source, 'v9.9.9', true), false, 'an explicit ref is always compared');
+});
+
+function normalizeImportLines(text) {
+  return String(text).replace(/\r\n/g, '\n').replace(/^[ \t]*(?:import|export)\s.+from\s+['"][^'"]+['"];?[ \t]*$/gm, '/* import */');
+}
+
+test('the hub spec schema copy matches the CMS after import lines are normalised, and one changed limit is a drift', async (t) => {
+  const specText = read('lib/cms-spec-schema.js');
+  assert.match(specText, /export function normalizeWizard\(/);
+  assert.match(specText, /authorisedClaims/);
+  assert.match(specText, /pageSize: int\(1, 100\)/);
+  const { source, target } = tempDirs(t);
+  cmsLayout(source);
+  mkdirSync(join(source, 'server'), { recursive: true });
+  writeFileSync(join(source, 'server/cms-spec-schema.js'), specText);
+  const synced = await syncCmsFeatureTree({ sourceDir: source, targetRoot: target });
+  assert.equal(synced.ok, true, synced.problems.join('\n'));
+  const copied = readFileSync(join(target, 'lib/cms-spec-schema.js'), 'utf8');
+  assert.equal(normalizeImportLines(copied), normalizeImportLines(specText));
+  assert.equal((await syncCmsFeatureTree({ sourceDir: source, targetRoot: target, check: true })).ok, true);
+  writeFileSync(join(source, 'server/cms-spec-schema.js'), specText.replace('int(1, 100)', 'int(1, 99)'));
+  const drift = await syncCmsFeatureTree({ sourceDir: source, targetRoot: target, check: true });
+  assert.equal(drift.ok, false);
+  assert.ok(drift.changed.includes('lib/cms-spec-schema.js'));
 });

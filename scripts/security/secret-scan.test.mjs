@@ -733,3 +733,27 @@ test('this repo: no secret findings in tracked files, so every allowlisted hit i
   const allow = JSON.parse(readFileSync(join(repoRoot, '.secret-scan-allowlist.json'), 'utf8'));
   for (const entry of allow.entries) assert.ok(String(entry.reason || '').length > 10, `reason for ${entry.path}`);
 });
+
+test("a digit run inside a hex digest is not a card number, a card glued to other text still is", async () => {
+  const { piiHitsInLine, insideHexDigest } = await import("./secret-scan-lib.mjs");
+  // A Luhn-valid 16-digit number built at run time, so this file holds no card-shaped literal.
+  const body = "453201511283036";
+  let sum = 0;
+  for (let i = 0; i < body.length; i += 1) {
+    let d = Number(body[body.length - 1 - i]);
+    if (i % 2 === 0) { d *= 2; if (d > 9) d -= 9; }
+    sum += d;
+  }
+  const card = body + String((10 - (sum % 10)) % 10);
+  const found = (line) => piiHitsInLine("notes.txt", line).some((hit) => hit.rule === "card-number");
+  assert.equal(found(`paid with ${card} today`), true, "control: a bare card number is found");
+  const sha256 = `ab${card}${"cdef0123456789ab".repeat(3)}`.slice(0, 64);
+  assert.equal(sha256.length, 64);
+  assert.equal(found(`"server/x.js": "${sha256}",`), false, "a sha256 in a manifest");
+  assert.equal(found(`sha1 ${`${card}deadbeefcafebabefaca`}`), false, "a 40-character sha1");
+  for (const line of [`token=${card}a3f9c2e1b7d04f6e9a8b`, `cafe${card}deadbeefcafebabe`, `${card}deadbeefcafebabefacade`, `x${sha256}`, `${sha256}0`]) {
+    assert.equal(found(line), true, `still a card: ${line.replace(card, "<card>")}`);
+  }
+  assert.equal(insideHexDigest(`x ${card} y`, 2, 2 + card.length), false);
+  assert.equal(insideHexDigest(`${card}0123456789012345`, 0, card.length), false, "all digits is no digest");
+});

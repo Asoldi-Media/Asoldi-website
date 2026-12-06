@@ -278,7 +278,19 @@ test('GET cms-spec returns the spec (lazily migrated when none is stored), the r
   assert.equal(res.body.tree.plan, 'tier-1-standard');
   assert.equal(res.body.tree.legacy.blog, true);
   assert.deepEqual(res.body.cmsReported.effective, ['users', 'site']);
+  // The list staff read is the one the CMS reported. Pinned keys are named either way.
+  assert.deepEqual(res.body.tree.effective, ['users', 'site']);
+  assert.deepEqual(res.body.tree.pinnedKeys, ['changeRequests', 'site.consent', 'site.legalPages', 'email.automations.backInStock', 'seo.productFeed']);
+  for (const key of res.body.tree.pinnedKeys) {
+    assert.equal(res.body.featureSpec.defaults?.[key], undefined, key);
+    assert.equal(res.body.tree.defaults?.[key], undefined, key);
+  }
+  const bare = await call('GET', '/api/hub/sites/t3/cms-spec');
+  assert.equal(bare.body.cmsReported.effective, null);
+  assert.ok(bare.body.tree.effective.includes('blog'), 'without a CMS report the hub list stays');
+  assert.deepEqual(bare.body.tree.pinnedKeys, res.body.tree.pinnedKeys);
   assert.equal(res.body.siteConfigMode, 'off');
+  assert.equal(bare.body.siteConfigMode, 'off');
   assert.equal(res.body.featureEnforcement, 'log');
   assert.equal((await call('GET', '/api/hub/sites/nope/cms-spec')).status, 404);
   const preview = await call('GET', '/api/admin/cms-features/preview');
@@ -370,8 +382,16 @@ test('the Maker sets only sections, force and featureSpec defaults and values; s
       assert.equal(res.status, 403, field);
       assert.deepEqual(paths(res), [`featureSpec.${field}`]);
     }
+    for (const key of ['changeRequests', 'site.consent', 'site.legalPages', 'email.automations.backInStock', 'seo.productFeed']) {
+      const res = await put({ featureSpec: { defaults: { [key]: true } }, sections: { blog: { categories: ['a'] } } }, maker);
+      assert.equal(res.status, 403, key);
+      assert.deepEqual(paths(res), [`featureSpec.defaults.${key}`]);
+    }
     const site = storedSite();
     for (const field of ['featureSpec', 'cmsSpec', 'cmsSpecHistory']) assert.equal(field in site, false, `${field}: nothing stored`);
+    const keptOff = await put({ featureSpec: { defaults: { 'site.consent': false, 'seo.productFeed': false } }, sections: { blog: { categories: ['a'] } } }, maker);
+    assert.equal(keptOff.status, 200, `a pinned key kept off is allowed: ${JSON.stringify(keptOff.body)}`);
+    assert.equal(storedSite().featureSpec.defaults['site.consent'], false);
     const allowed = await put({ featureSpec: { defaults: { 'blog.autoPosts': false }, values: { 'shop.catalog': 'menu' } }, sections: { blog: { categories: ['a'] } }, force: ['blog'] }, maker);
     assert.equal(allowed.status, 200, JSON.stringify(allowed.body));
     assert.deepEqual(storedSite().featureSpec.values, { 'shop.catalog': 'menu' });
