@@ -515,6 +515,8 @@ test('the loop builds briefs only for clients who bought something or are pilots
   assert.equal(brief.clientNeedsBrief(lead, { settings: { ...defaultAutomationSettings(), pilotClientIds: ['syn-lead'] } }), true, 'a pilot');
   assert.equal(brief.clientNeedsBrief({ id: 'syn-lead', meetings: [] }, { settings: { ...defaultAutomationSettings(), pilotClientIds: ['syn-lead'] } }), false, 'a pilot without a meeting');
   assert.equal(brief.clientNeedsBrief(clientRecord(), { settings: defaultAutomationSettings() }), true, 'a plan in force');
+  assert.equal(brief.clientNeedsBrief({ ...lead, delivery: undefined, progression: { contractSigned: true } }, { settings: defaultAutomationSettings() }), true, 'signed before the delivery stage was stored');
+  assert.equal(brief.clientNeedsBrief({ ...lead, progression: { contractSigned: 'yes' } }, { settings: defaultAutomationSettings() }), false, 'only a real true counts as signed');
 });
 
 // ---------------------------------------------------------------- switch and loop step
