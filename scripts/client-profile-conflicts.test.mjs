@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { validateJson } from '../packages/suite/core/llm/json.js';
 import { deliveryBriefSchema } from '../lib/delivery-brief/facts-contract.js';
-import { buildProfile, sameSocialAccount, socialAccount } from '../lib/delivery-brief/profile.js';
+import { buildProfile, profileValueHash, sameSocialAccount, socialAccount } from '../lib/delivery-brief/profile.js';
 
 const schema = deliveryBriefSchema();
 const profileSchema = { ...schema.$defs.profile, $defs: schema.$defs };
@@ -41,6 +41,13 @@ function questionFor(profile, path) {
   return profile.openQuestions.find((row) => row.path === path);
 }
 
+/** A conflict question holds at least two mutually different values and never the same value twice. */
+function assertDifferentValues(question) {
+  const values = question.candidates.map((row) => row.value);
+  assert.ok(new Set(values).size >= 2, `question lists one value: ${JSON.stringify(values)}`);
+  assert.equal(new Set(values).size, values.length, `question lists a value twice: ${JSON.stringify(values)}`);
+}
+
 test('phrasings of one sales call are one answer on the free-text fields: no conflict, no question', () => {
   const cases = [
     { path: 'positioning.businessWhat', key: 'businessWhat', field: 'business.businessWhat', values: ['Vi driver med bilpleie', 'Vi vasker og polerer biler', 'Bilvask og polering for privatkunder'] },
@@ -58,7 +65,7 @@ test('phrasings of one sales call are one answer on the free-text fields: no con
   }
 });
 
-test('a sales call and a booker call that disagree stay a conflict, and the question lists each call once', () => {
+test('a sales call and a booker call that disagree stay a conflict, and the question lists only values that differ', () => {
   const items = [
     fact('positioning.businessWhat', 'Vi driver med bilpleie', { confidence: 0.95 }),
     fact('positioning.businessWhat', 'Vi vasker og polerer biler', { confidence: 0.8 }),
@@ -70,7 +77,8 @@ test('a sales call and a booker call that disagree stay a conflict, and the ques
   const question = questionFor(profile, 'business.businessWhat');
   assert.equal(question.winner, 'sales');
   assert.equal(question.candidates[0].value, 'Vi driver med bilpleie');
-  assert.deepEqual(question.candidates.map((row) => row.meetingId), ['call-sales-1', 'call-booker-1']);
+  assert.deepEqual(question.candidates.map((row) => row.value), ['Vi driver med bilpleie', 'Vi vasker og polerer biler', 'Bilvask og polering for privatkunder', 'Vi leier ut lunsjlokaler']);
+  assertDifferentValues(question);
   assertProfileValid(profile);
 });
 
@@ -89,7 +97,8 @@ test('a call phrasing against the Kundedata value is a conflict, the Kundedata v
   assert.equal(question.winner, 'portal');
   assert.equal(question.candidates[0].kind, 'client');
   assert.equal(question.candidates[0].value, 'Vi vasker biler');
-  assert.equal(question.candidates.filter((row) => row.meetingId === 'call-sales-1').length, 1);
+  assertDifferentValues(question);
+  assert.deepEqual(question.candidates.map((row) => row.value), ['Vi vasker biler', 'Vi driver med bilpleie', 'Vi vasker og polerer biler']);
   assert.deepEqual(profile.business.businessWhat, { kundedata: 'business-what' });
   assertProfileValid(profile);
 });
@@ -151,7 +160,7 @@ test('a call handle for the Kundedata account is not a conflict, and the brief k
   assertProfileValid(profile);
 });
 
-test('a website goal from two calls that disagree lists each call once', () => {
+test('a website goal from two calls that disagree lists only values that differ', () => {
   const items = [
     fact('website.goal.text', 'Bestill time på nettet', { confidence: 0.9 }),
     fact('website.goal.text', 'Ring oss for en prat', { confidence: 0.8 }),
@@ -162,7 +171,8 @@ test('a website goal from two calls that disagree lists each call once', () => {
   assert.equal(profile.fieldStatus['website.goal.text'], 'conflict');
   const question = questionFor(profile, 'website.goal.text');
   assert.equal(question.winner, 'sales');
-  assert.deepEqual(question.candidates.map((row) => row.meetingId), ['call-sales-1', 'call-booker-1']);
+  assert.deepEqual(question.candidates.map((row) => row.value), ['Bestill time på nettet', 'Ring oss for en prat', 'Send oss en melding', 'Kom innom butikken']);
+  assertDifferentValues(question);
   assertProfileValid(profile);
 });
 
@@ -194,21 +204,23 @@ test('a social link names an account by platform and handle', () => {
 
 test('the same account in other words is the same social value', () => {
   const same = [
-    ['@kari.frisor', 'https://www.instagram.com/kari.frisor/'],
-    ['@kari.frisor', 'instagram.com/kari.frisor'],
-    ['https://www.instagram.com/kari.frisor/?hl=nb', 'kari.frisor'],
-    ['https://www.facebook.com/profile.php?id=100000000000001', '100000000000001'],
+    ['https://www.instagram.com/kari.frisor/?hl=nb', 'instagram.com/kari.frisor'],
     ['https://m.facebook.com/karifrisor', 'facebook.com/karifrisor'],
     ['https://web.facebook.com/karifrisor', 'https://nb-nb.facebook.com/karifrisor/'],
-    ['https://www.facebook.com/pages/Fiktiv-Kaffe/123456', 'https://facebook.com/fiktiv-kaffe'],
+    ['https://business.facebook.com/karifrisor', 'https://m.facebook.com/karifrisor/'],
     ['https://www.linkedin.com/company/fiktiv-firma', 'linkedin.com/company/fiktiv-firma/'],
-    ['https://www.tiktok.com/@kari.frisor', '@kari.frisor'],
+    ['https://www.tiktok.com/@kari.frisor', 'tiktok.com/@Kari.Frisor/'],
     ['https://www.youtube.com/@kari-frisor', 'youtube.com/c/kari-frisor'],
+    ['https://www.instagram.com/Kari.Frisor/', 'https://instagram.com/kari.frisor'],
     ['https://linktr.ee/kari.frisor', 'linktr.ee/kari.frisor/'],
     // The same text is the same value, even when it names no account.
     ['https://www.instagram.com/p/AAA111/', 'https://www.instagram.com/p/AAA111/'],
   ];
   for (const [a, b] of same) assert.equal(sameSocialAccount(a, b), true, `${a} ~ ${b}`);
+  // A bare handle (with or without a label) takes the platform it is kept under.
+  for (const bare of ['@kari.frisor', 'kari.frisor', 'Instagram: @kari.frisor', 'Kari.Frisor.']) {
+    assert.equal(sameSocialAccount(bare, 'https://www.instagram.com/kari.frisor/', 'instagram.com', ''), true, bare);
+  }
 });
 
 test('different accounts, other platforms, post and redirect links and empty values are not the same social value', () => {
@@ -224,4 +236,225 @@ test('different accounts, other platforms, post and redirect links and empty val
     ['vi har ikke instagram', 'vi har ikke facebook'],
   ];
   for (const [a, b] of different) assert.equal(sameSocialAccount(a, b), false, `${a} vs ${b}`);
+});
+
+test('a bare handle is the same as a link only on the platform it is kept under', () => {
+  assert.equal(sameSocialAccount('https://www.instagram.com/kari.frisor/?hl=nb', 'kari.frisor', '', 'instagram.com'), true);
+  assert.equal(sameSocialAccount('kari.frisor', 'https://www.instagram.com/kari.frisor', 'instagram.com', ''), true);
+  assert.equal(sameSocialAccount('https://www.facebook.com/profile.php?id=100000000000001', '100000000000001', '', 'facebook.com'), true);
+  assert.equal(sameSocialAccount('https://www.facebook.com/kari.frisor', 'kari.frisor', '', 'instagram.com'), false);
+  assert.equal(sameSocialAccount('https://www.instagram.com/kari.frisor', 'kari.frisor'), false);
+  assert.equal(sameSocialAccount('@kari.frisor', 'kari.frisor'), true);
+  assert.equal(sameSocialAccount('@kari.frisor', '@ola.ror'), false);
+});
+
+// Finding 1: only the allow-listed forms name an account. Every other link names none, and no account is never the same as another.
+const NO_ACCOUNT = [
+  'https://no.linkedin.com/company',
+  'https://www.linkedin.com/feed/update/urn:li:activity:1000000000000000001/',
+  'https://www.linkedin.com/pulse/fiktiv-artikkel-kari-ror',
+  'https://www.linkedin.com/jobs/view/1000000001',
+  'https://www.facebook.com/pages/category/Hair-Salon/Fiktiv-Frisor-100000000000001/',
+  'https://www.facebook.com/pages/Fiktiv-Kaffe',
+  'https://www.facebook.com/sharer/sharer.php?u=https%3A%2F%2Fexample.test',
+  'https://www.facebook.com/sharer.php?u=https%3A%2F%2Fexample.test',
+  'https://www.facebook.com/media/set/?set=a.100000000000001',
+  'https://www.facebook.com/photo.php?fbid=100000000000001',
+  'https://www.facebook.com/profile.php',
+  'https://www.instagram.com/explore/tags/kaffe/',
+  'https://www.instagram.com/reel/AAA111/',
+  'https://www.youtube.com/playlist?list=PLaaa111',
+  'https://www.youtube.com/results?search_query=fiktiv',
+  'https://www.youtube.com/watch?v=AAA111',
+  'https://youtu.be/AAA111',
+  'https://www.tiktok.com/tag/fiktiv',
+  'https://www.tiktok.com/@kari.frisor/video/100000000000001',
+  'https://fb.me/',
+];
+
+test('a link outside the allow-list names no account', () => {
+  for (const link of NO_ACCOUNT) assert.equal(socialAccount(link).handle, '', link);
+  for (const link of NO_ACCOUNT) assert.equal(sameSocialAccount(link, 'https://www.instagram.com/kari.frisor'), false, link);
+});
+
+test('different accounts that used to parse to one handle are not the same social value', () => {
+  const different = [
+    ['https://no.linkedin.com/company/fiktiv-a', 'https://no.linkedin.com/company/fiktiv-b'],
+    ['https://www.facebook.com/people/Fiktiv-A/100000000000001/', 'https://www.facebook.com/people/Fiktiv-B/100000000000002/'],
+    ['https://www.facebook.com/pages/Fiktiv-A/100000000000001', 'https://www.facebook.com/pages/Fiktiv-B/100000000000002'],
+    ['https://www.facebook.com/pages/category/Hair-Salon/Fiktiv-A-100000000000001/', 'https://www.facebook.com/pages/category/Hair-Salon/Fiktiv-B-100000000000002/'],
+    ['https://www.facebook.com/pg/fiktiv-a/', 'https://www.facebook.com/pg/fiktiv-b/'],
+    ['https://www.facebook.com/sharer/sharer.php?u=a', 'https://www.facebook.com/sharer/sharer.php?u=b'],
+    ['https://www.facebook.com/media/set/?set=a.1', 'https://www.facebook.com/media/set/?set=a.2'],
+    ['https://www.linkedin.com/feed/update/urn:li:activity:1/', 'https://www.linkedin.com/feed/update/urn:li:activity:2/'],
+    ['https://www.linkedin.com/pulse/fiktiv-a', 'https://www.linkedin.com/pulse/fiktiv-b'],
+    ['https://www.youtube.com/playlist?list=PLa', 'https://www.youtube.com/playlist?list=PLb'],
+    ['https://www.youtube.com/results?search_query=a', 'https://www.youtube.com/results?search_query=b'],
+    ['https://www.tiktok.com/tag/a', 'https://www.tiktok.com/tag/b'],
+    ['https://linktr.ee/kari.frisor', 'https://linktr.ee/ola.ror'],
+    ['https://www.linkedin.com/company/fiktiv-a', 'https://www.linkedin.com/in/fiktiv-a'.replace('fiktiv-a', 'fiktiv-b')],
+  ];
+  for (const [a, b] of different) {
+    assert.equal(sameSocialAccount(a, b), false, `${a} vs ${b}`);
+    assert.equal(sameSocialAccount(a, a), true, `${a} vs itself`);
+  }
+});
+
+test('two meetings with different accounts on the shapes above give a conflict that lists both', () => {
+  const shapes = [
+    ['socials.linkedin', 'https://no.linkedin.com/company/fiktiv-a', 'https://no.linkedin.com/company/fiktiv-b'],
+    ['socials.facebook', 'https://www.facebook.com/people/Fiktiv-A/100000000000001/', 'https://www.facebook.com/people/Fiktiv-B/100000000000002/'],
+    ['socials.facebook', 'https://www.facebook.com/pages/category/Hair-Salon/Fiktiv-A-100000000000001/', 'https://www.facebook.com/pages/category/Hair-Salon/Fiktiv-B-100000000000002/'],
+    ['socials.facebook', 'https://www.facebook.com/pg/fiktiv-a/', 'https://www.facebook.com/pg/fiktiv-b/'],
+    ['socials.facebook', 'https://www.facebook.com/sharer/sharer.php?u=a', 'https://www.facebook.com/sharer/sharer.php?u=b'],
+    ['socials.facebook', 'https://www.facebook.com/media/set/?set=a.1', 'https://www.facebook.com/media/set/?set=a.2'],
+    ['socials.linkedin', 'https://www.linkedin.com/pulse/fiktiv-a', 'https://www.linkedin.com/pulse/fiktiv-b'],
+    ['socials.youtube', 'https://www.youtube.com/playlist?list=PLa', 'https://www.youtube.com/playlist?list=PLb'],
+    ['socials.youtube', 'https://www.youtube.com/results?search_query=a', 'https://www.youtube.com/results?search_query=b'],
+    ['socials.tiktok', 'https://www.tiktok.com/tag/a', 'https://www.tiktok.com/tag/b'],
+  ];
+  for (const [path, a, b] of shapes) {
+    const profile = build({ items: [fact(path, a), fact(path, b, { meetingId: 'call-booker-1', purpose: 'booker' })] });
+    assert.equal(profile.fieldStatus['business.socials'], 'conflict', `${a} vs ${b}`);
+    assert.equal(questionFor(profile, 'business.socials').candidates.length, 2, a);
+  }
+});
+
+test('a call link against the Kundedata link on another account, or on none, is a conflict', () => {
+  const cases = [
+    ['https://www.facebook.com/people/Fiktiv-A/100000000000001/', 'https://www.facebook.com/people/Fiktiv-B/100000000000002/'],
+    ['https://www.facebook.com/sharer/sharer.php?u=a', 'https://www.facebook.com/sharer/sharer.php?u=b'],
+    ['https://www.facebook.com/pg/fiktiv-a/', 'https://www.facebook.com/pg/fiktiv-b/'],
+  ];
+  for (const [call, portal] of cases) {
+    const profile = build({ items: [fact('socials.facebook', call)], bank: { generalInfo: { facebookUrl: portal } } });
+    assert.equal(profile.fieldStatus['business.socials'], 'conflict', call);
+    assert.equal(questionFor(profile, 'business.socials').winner, 'portal', call);
+  }
+});
+
+test('the same account in other forms is one social value, also between two calls', () => {
+  const same = [
+    ['https://no.linkedin.com/company/fiktiv-firma', 'https://www.linkedin.com/company/fiktiv-firma/', 'socials.linkedin'],
+    ['https://www.facebook.com/profile.php?id=100000000000001', 'https://www.facebook.com/people/Fiktiv-A/100000000000001/', 'socials.facebook'],
+    ['https://www.facebook.com/people/Fiktiv-A/100000000000001/', 'https://www.facebook.com/p/Fiktiv-A-100000000000001/', 'socials.facebook'],
+    ['https://www.facebook.com/p/Fiktiv-A-100000000000001/', 'https://www.facebook.com/p/Fiktiv-A-100000000000001/?locale=nb_NO', 'socials.facebook'],
+    ['https://www.facebook.com/pages/Fiktiv-A/100000000000001', 'https://m.facebook.com/profile.php?id=100000000000001', 'socials.facebook'],
+    ['https://m.facebook.com/karifrisor', 'https://web.facebook.com/karifrisor', 'socials.facebook'],
+    ['https://business.facebook.com/karifrisor', 'https://www.facebook.com/KariFrisor/', 'socials.facebook'],
+    ['https://fb.me/karifrisor', 'https://facebook.com/karifrisor', 'socials.facebook'],
+    ['https://fb.com/karifrisor', 'https://www.facebook.com/karifrisor', 'socials.facebook'],
+    ['https://www.facebook.com/pg/karifrisor/', 'https://www.facebook.com/karifrisor', 'socials.facebook'],
+    ['https://www.instagram.com/kari.frisor', '@kari.frisor', 'socials.instagram'],
+    ['https://www.instagram.com/kari.frisor', 'kari.frisor', 'socials.instagram'],
+    ['Instagram: @kari.frisor', 'https://www.instagram.com/kari.frisor/', 'socials.instagram'],
+  ];
+  for (const [a, b, path] of same) {
+    const facts = { socials: { [path.split('.')[1]]: a } };
+    const profile = build({ items: [fact(path, a), fact(path, b, { meetingId: 'call-booker-1', purpose: 'booker' })], facts });
+    assert.equal(profile.fieldStatus['business.socials'], 'filled', `${a} ~ ${b}`);
+    assert.equal(questionFor(profile, 'business.socials'), undefined, `${a} ~ ${b}`);
+    if (!/^[@\w. :]+$/.test(a) && !/^[@\w. :]+$/.test(b)) assert.equal(sameSocialAccount(a, b), true, `${a} ~ ${b}`);
+  }
+});
+
+// Finding 2.
+test('a conflict question never lists one value twice and always lists two different values', () => {
+  const sales = build({
+    items: [
+      fact('positioning.businessWhat', 'Vi driver med bilpleie', { confidence: 0.95 }),
+      fact('positioning.businessWhat', 'Vi leier ut lunsjlokaler', { confidence: 0.6 }),
+      fact('positioning.businessWhat', 'Vi driver med bilpleie', { meetingId: 'call-booker-1', purpose: 'booker' }),
+    ],
+    facts: { positioning: { businessWhat: 'Vi driver med bilpleie' } },
+  });
+  assert.equal(sales.fieldStatus['business.businessWhat'], 'conflict');
+  const question = questionFor(sales, 'business.businessWhat');
+  assert.deepEqual(question.candidates.map((row) => row.value), ['Vi driver med bilpleie', 'Vi leier ut lunsjlokaler']);
+  assertDifferentValues(question);
+
+  const portal = build({
+    items: [
+      fact('positioning.businessWhat', 'Vi vasker biler', { confidence: 0.95 }),
+      fact('positioning.businessWhat', 'Vi leier ut lunsjlokaler', { confidence: 0.6 }),
+    ],
+    bank: { websiteCreatorQuestions: { businessWhat: 'Vi vasker biler' } },
+  });
+  assert.equal(portal.fieldStatus['business.businessWhat'], 'conflict');
+  const portalQuestion = questionFor(portal, 'business.businessWhat');
+  assert.equal(portalQuestion.winner, 'portal');
+  assert.deepEqual(portalQuestion.candidates.map((row) => row.value), ['Vi vasker biler', 'Vi leier ut lunsjlokaler']);
+  assertDifferentValues(portalQuestion);
+
+  const goal = build({
+    items: [
+      fact('website.goal.text', 'Bestill time på nettet', { confidence: 0.9 }),
+      fact('website.goal.text', 'Ring oss for en prat', { confidence: 0.6 }),
+      fact('website.goal.text', 'Bestill time på nettet', { meetingId: 'call-booker-1', purpose: 'booker' }),
+    ],
+  });
+  assert.equal(goal.fieldStatus['website.goal.text'], 'conflict');
+  const goalQuestion = questionFor(goal, 'website.goal.text');
+  assert.deepEqual(goalQuestion.candidates.map((row) => row.value), ['Bestill time på nettet', 'Ring oss for en prat']);
+  assertDifferentValues(goalQuestion);
+  for (const profile of [sales, portal, goal]) assertProfileValid(profile);
+});
+
+// Finding 3.
+test('a rejected bare handle drops nothing on another platform', () => {
+  const items = [
+    fact('socials.facebook', 'https://www.facebook.com/kari.frisor'),
+    fact('socials.facebook', 'https://www.facebook.com/ola.ror', { meetingId: 'call-booker-1', purpose: 'booker' }),
+  ];
+  assert.equal(build({ items }).fieldStatus['business.socials'], 'conflict');
+  const rejected = buildProfile({
+    items,
+    facts: {},
+    reviews: { profile: { 'business.socials': { status: 'rejected', value: 'kari.frisor' } } },
+    sources: { bank: {}, promptHash: PROMPT_HASH },
+  });
+  assert.equal(rejected.fieldStatus['business.socials'], 'conflict');
+  assert.equal(questionFor(rejected, 'business.socials').candidates.length, 2);
+  // The bare handle itself is still dropped, by its wording.
+  const bare = buildProfile({
+    items: [fact('socials.instagram', '@kari.frisor'), fact('socials.instagram', 'https://www.instagram.com/ola.ror', { meetingId: 'call-booker-1', purpose: 'booker' })],
+    facts: { socials: { instagram: 'https://www.instagram.com/ola.ror' } },
+    reviews: { profile: { 'business.socials': { status: 'rejected', value: 'kari.frisor' } } },
+    sources: { bank: {}, promptHash: PROMPT_HASH },
+  });
+  assert.equal(bare.fieldStatus['business.socials'], 'filled');
+});
+
+test('a bare handle against a link on another platform than its own group is a conflict', () => {
+  const other = build({
+    items: [
+      fact('socials.instagram', '@kari.frisor'),
+      fact('socials.instagram', 'https://www.facebook.com/kari.frisor', { meetingId: 'call-booker-1', purpose: 'booker' }),
+    ],
+  });
+  assert.equal(other.fieldStatus['business.socials'], 'conflict');
+  const same = build({
+    items: [
+      fact('socials.instagram', '@kari.frisor'),
+      fact('socials.instagram', 'https://www.instagram.com/kari.frisor', { meetingId: 'call-booker-1', purpose: 'booker' }),
+    ],
+    facts: { socials: { instagram: '@kari.frisor' } },
+  });
+  assert.equal(same.fieldStatus['business.socials'], 'filled');
+});
+
+test('an admin value and a value-less confirm still close the field', () => {
+  const items = [
+    fact('website.goal.text', 'Bestill time på nettet', { confidence: 0.9 }),
+    fact('website.goal.text', 'Kom innom butikken', { meetingId: 'call-booker-1', purpose: 'booker' }),
+  ];
+  const open = build({ items });
+  assert.equal(open.fieldStatus['website.goal.text'], 'conflict');
+  const run = (review) => buildProfile({ items, facts: {}, reviews: { profile: { 'website.goal.text': review } }, sources: { bank: {}, promptHash: PROMPT_HASH } });
+  const admin = run({ status: 'accepted', value: 'Ring oss for en prat', by: 'owner-1' });
+  assert.equal(admin.fieldStatus['website.goal.text'], 'filled');
+  assert.equal(questionFor(admin, 'website.goal.text'), undefined);
+  const confirmed = run({ status: 'accepted', by: 'owner-1', confirmedHash: profileValueHash('website.goal.text', 'Bestill time på nettet') });
+  assert.equal(confirmed.fieldStatus['website.goal.text'], 'filled');
+  assert.equal(questionFor(confirmed, 'website.goal.text'), undefined);
 });
