@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { validateJson } from '../packages/suite/core/llm/json.js';
 import { deliveryBriefSchema } from '../lib/delivery-brief/facts-contract.js';
-import { buildProfile, profileValueHash, sameSocialAccount, socialAccount } from '../lib/delivery-brief/profile.js';
+import { buildProfile, profileMemoSize, profileValueHash, sameSocialAccount, socialAccount } from '../lib/delivery-brief/profile.js';
 
 const schema = deliveryBriefSchema();
 const profileSchema = { ...schema.$defs.profile, $defs: schema.$defs };
@@ -520,4 +520,60 @@ test('a question never lists two phrasings of one call as the conflict while ski
   assert.equal(question.winner, 'workshop');
   assert.ok(question.candidates.some((row) => row.meetingId === 'call-s'), JSON.stringify(question.candidates));
   assert.ok(question.candidates.some((row) => row.value === 'lunsjlokaler utleie sentrum'));
+});
+
+test('a call handle with the same words as the Kundedata handle never replaces it: the conflict, a confirm and a reject all show the Kundedata value', () => {
+  const items = [fact('socials.instagram', 'kari_frisor')];
+  const facts = { socials: { instagram: 'kari_frisor' } };
+  const bank = { generalInfo: { instagramUrl: 'kari.frisor' } };
+  const run = (review) => buildProfile({
+    items,
+    facts,
+    reviews: review ? { profile: { 'business.socials': review } } : {},
+    sources: { bank, promptHash: PROMPT_HASH },
+  });
+
+  const conflict = run(null);
+  assert.equal(conflict.fieldStatus['business.socials'], 'conflict');
+  assert.equal(questionFor(conflict, 'business.socials').winner, 'portal');
+  assert.deepEqual(conflict.business.socials, { kundedata: 'instagram' });
+
+  const confirmed = run({ status: 'accepted', by: 'owner-1', confirmedHash: profileValueHash('business.socials', 'kari.frisor') });
+  assert.equal(confirmed.fieldStatus['business.socials'], 'filled');
+  assert.equal(questionFor(confirmed, 'business.socials'), undefined);
+  assert.deepEqual(confirmed.business.socials, { kundedata: 'instagram' });
+
+  const rejected = run({ status: 'rejected', value: 'kari_frisor' });
+  assert.deepEqual(rejected.business.socials, { kundedata: 'instagram' });
+  assertProfileValid(conflict);
+  assertProfileValid(confirmed);
+  assertProfileValid(rejected);
+
+  // The same account in other words still keeps the Kundedata value.
+  const same = buildProfile({
+    items: [fact('socials.instagram', '@kari.frisor')],
+    facts: { socials: { instagram: '@kari.frisor' } },
+    sources: { bank, promptHash: PROMPT_HASH },
+  });
+  assert.equal(same.fieldStatus['business.socials'], 'filled');
+  assert.equal(questionFor(same, 'business.socials'), undefined);
+});
+
+test('a link with a user name names no account, and a fragment is part of a link on another host', () => {
+  const AT = String.fromCharCode(64); // the user-name separator, built so the file holds no address-shaped text
+  assert.equal(socialAccount(`https://kari${AT}host.example`).handle, '');
+  assert.equal(socialAccount(`https://kari:pw${AT}host.example/x`).handle, '');
+  assert.equal(socialAccount(`https://kari${AT}instagram.com/kari.frisor`).handle, '');
+  assert.equal(sameSocialAccount(`https://kari${AT}host.example`, `https://post${AT}host.example`), false);
+  assert.equal(sameSocialAccount('https://twitter.test/#!/kari', 'https://twitter.test/#!/ola'), false);
+  assert.equal(sameSocialAccount('https://twitter.test/#!/kari', 'twitter.test/#!/kari'), true);
+});
+
+test('the parse memo is empty after a profile is built, also after a throw', () => {
+  build({ items: [fact('socials.instagram', 'https://www.instagram.com/kari.frisor'), fact('socials.instagram', '@ola.ror', { meetingId: 'call-booker-1', purpose: 'booker' })] });
+  assert.equal(profileMemoSize(), 0);
+  assert.throws(() => buildProfile({ items: [fact('positioning.audience', 'Folk i nabolaget')], get facts() { throw new Error('boom'); } }));
+  assert.equal(profileMemoSize(), 0);
+  sameSocialAccount('https://www.instagram.com/kari.frisor', '@ola.ror');
+  assert.equal(profileMemoSize(), 0);
 });
