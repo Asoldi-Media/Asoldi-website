@@ -572,7 +572,23 @@ test('a link with a user name names no account, and a fragment is part of a link
 test('the parse memo is empty after a profile is built, also after a throw', () => {
   build({ items: [fact('socials.instagram', 'https://www.instagram.com/kari.frisor'), fact('socials.instagram', '@ola.ror', { meetingId: 'call-booker-1', purpose: 'booker' })] });
   assert.equal(profileMemoSize(), 0);
-  assert.throws(() => buildProfile({ items: [fact('positioning.audience', 'Folk i nabolaget')], get facts() { throw new Error('boom'); } }));
+  // The facts read throws only once the memo holds entries, so the finally (not an early exit) must clear it.
+  let sizeAtThrow = 0;
+  const facts = new Proxy({}, {
+    get(target, prop) {
+      if (typeof prop === 'string' && profileMemoSize() > 0) {
+        sizeAtThrow = profileMemoSize();
+        throw new Error('boom');
+      }
+      return target[prop];
+    },
+  });
+  const throwing = [
+    fact('socials.instagram', 'https://www.instagram.com/kari.frisor'),
+    fact('socials.instagram', '@ola.ror', { meetingId: 'call-booker-1', purpose: 'booker' }),
+  ];
+  assert.throws(() => buildProfile({ items: throwing, facts }), /boom/);
+  assert.ok(sizeAtThrow > 0, 'the build threw while the memo held entries');
   assert.equal(profileMemoSize(), 0);
   sameSocialAccount('https://www.instagram.com/kari.frisor', '@ola.ror');
   assert.equal(profileMemoSize(), 0);
