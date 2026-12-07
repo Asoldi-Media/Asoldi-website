@@ -41,11 +41,10 @@ function questionFor(profile, path) {
   return profile.openQuestions.find((row) => row.path === path);
 }
 
-/** A conflict question holds at least two mutually different values and never the same value twice. */
+/** A conflict question holds at least two mutually different values. */
 function assertDifferentValues(question) {
   const values = question.candidates.map((row) => row.value);
   assert.ok(new Set(values).size >= 2, `question lists one value: ${JSON.stringify(values)}`);
-  assert.equal(new Set(values).size, values.length, `question lists a value twice: ${JSON.stringify(values)}`);
 }
 
 test('phrasings of one sales call are one answer on the free-text fields: no conflict, no question', () => {
@@ -210,7 +209,9 @@ test('the same account in other words is the same social value', () => {
     ['https://business.facebook.com/karifrisor', 'https://m.facebook.com/karifrisor/'],
     ['https://www.linkedin.com/company/fiktiv-firma', 'linkedin.com/company/fiktiv-firma/'],
     ['https://www.tiktok.com/@kari.frisor', 'tiktok.com/@Kari.Frisor/'],
-    ['https://www.youtube.com/@kari-frisor', 'youtube.com/c/kari-frisor'],
+    ['https://www.youtube.com/@kari-frisor', 'youtube.com/@Kari-Frisor/'],
+    ['https://www.youtube.com/c/kari-frisor', 'm.youtube.com/c/Kari-Frisor'],
+    ['https://www.linkedin.com/in/kari-frisor', 'https://no.linkedin.com/in/kari-frisor/'],
     ['https://www.instagram.com/Kari.Frisor/', 'https://instagram.com/kari.frisor'],
     ['https://linktr.ee/kari.frisor', 'linktr.ee/kari.frisor/'],
     // The same text is the same value, even when it names no account.
@@ -236,6 +237,16 @@ test('different accounts, other platforms, post and redirect links and empty val
     ['vi har ikke instagram', 'vi har ikke facebook'],
   ];
   for (const [a, b] of different) assert.equal(sameSocialAccount(a, b), false, `${a} vs ${b}`);
+});
+
+test('a youtube bare handle is the @handle, a channel id keeps its case and other hosts keep path and query', () => {
+  assert.equal(sameSocialAccount('kari-frisor', 'https://www.youtube.com/@kari-frisor', 'youtube.com', ''), true);
+  assert.equal(sameSocialAccount('@kari', 'https://www.youtube.com/user/kari', 'youtube.com', ''), false);
+  assert.equal(sameSocialAccount('Youtube: @kari-frisor', 'https://www.youtube.com/@kari-frisor'), true);
+  assert.deepEqual(socialAccount('https://www.youtube.com/channel/UCfiktivAAA'), { platform: 'youtube.com', handle: 'channel/UCfiktivAAA' });
+  assert.deepEqual(socialAccount('https://www.LinkedIn.com/in/Kari-Frisor/'), { platform: 'linkedin.com', handle: 'in/kari-frisor' });
+  assert.equal(sameSocialAccount('https://Bit.ly/AbC?x=1', 'https://bit.ly/AbC?x=1'), true);
+  assert.deepEqual(socialAccount('Facebook: kari.frisor'), { platform: 'facebook.com', handle: 'kari.frisor' });
 });
 
 test('a bare handle is the same as a link only on the platform it is kept under', () => {
@@ -292,7 +303,22 @@ test('different accounts that used to parse to one handle are not the same socia
     ['https://www.youtube.com/results?search_query=a', 'https://www.youtube.com/results?search_query=b'],
     ['https://www.tiktok.com/tag/a', 'https://www.tiktok.com/tag/b'],
     ['https://linktr.ee/kari.frisor', 'https://linktr.ee/ola.ror'],
-    ['https://www.linkedin.com/company/fiktiv-a', 'https://www.linkedin.com/in/fiktiv-a'.replace('fiktiv-a', 'fiktiv-b')],
+    // The section is part of the account: the same slug in another section is another account.
+    ['https://www.linkedin.com/in/kari-frisor', 'https://www.linkedin.com/company/kari-frisor'],
+    ['https://no.linkedin.com/in/kari-frisor', 'https://www.linkedin.com/company/kari-frisor'],
+    ['https://www.linkedin.com/company/kari-frisor', 'https://www.linkedin.com/showcase/kari-frisor'],
+    ['https://www.linkedin.com/school/kari-frisor', 'https://www.linkedin.com/company/kari-frisor'],
+    ['https://www.youtube.com/user/kari', 'https://www.youtube.com/@kari'],
+    ['https://www.youtube.com/c/kari', 'https://www.youtube.com/@kari'],
+    ['https://www.youtube.com/user/kari', 'https://www.youtube.com/c/kari'],
+    ['https://www.youtube.com/channel/UCfiktivA1', 'https://www.youtube.com/@UCfiktivA1'],
+    // A youtube channel id is case-sensitive.
+    ['https://www.youtube.com/channel/UCfiktivAAA', 'https://www.youtube.com/channel/UCfiktivaaa'],
+    // On other hosts the path keeps its case and the query stays.
+    ['https://bit.ly/AbC', 'https://bit.ly/abc'],
+    ['https://maps.example.test/place?cid=1', 'https://maps.example.test/place?cid=2'],
+    // A label that names another platform is the platform of the handle.
+    ['Facebook: kari.frisor', 'https://www.instagram.com/kari.frisor'],
   ];
   for (const [a, b] of different) {
     assert.equal(sameSocialAccount(a, b), false, `${a} vs ${b}`);
@@ -359,7 +385,7 @@ test('the same account in other forms is one social value, also between two call
 });
 
 // Finding 2.
-test('a conflict question never lists one value twice and always lists two different values', () => {
+test('a conflict question always lists two different values and lists the portal value once', () => {
   const sales = build({
     items: [
       fact('positioning.businessWhat', 'Vi driver med bilpleie', { confidence: 0.95 }),
@@ -370,7 +396,9 @@ test('a conflict question never lists one value twice and always lists two diffe
   });
   assert.equal(sales.fieldStatus['business.businessWhat'], 'conflict');
   const question = questionFor(sales, 'business.businessWhat');
-  assert.deepEqual(question.candidates.map((row) => row.value), ['Vi driver med bilpleie', 'Vi leier ut lunsjlokaler']);
+  // The booker call agrees with the sales call's best phrasing, but disagrees with its second phrasing: both calls are listed.
+  assert.deepEqual(question.candidates.map((row) => row.value), ['Vi driver med bilpleie', 'Vi leier ut lunsjlokaler', 'Vi driver med bilpleie']);
+  assert.deepEqual(question.candidates.map((row) => row.meetingId), ['call-sales-1', 'call-sales-1', 'call-booker-1']);
   assertDifferentValues(question);
 
   const portal = build({
@@ -395,7 +423,7 @@ test('a conflict question never lists one value twice and always lists two diffe
   });
   assert.equal(goal.fieldStatus['website.goal.text'], 'conflict');
   const goalQuestion = questionFor(goal, 'website.goal.text');
-  assert.deepEqual(goalQuestion.candidates.map((row) => row.value), ['Bestill time på nettet', 'Ring oss for en prat']);
+  assert.deepEqual(goalQuestion.candidates.map((row) => row.value), ['Bestill time på nettet', 'Ring oss for en prat', 'Bestill time på nettet']);
   assertDifferentValues(goalQuestion);
   for (const profile of [sales, portal, goal]) assertProfileValid(profile);
 });
@@ -457,4 +485,39 @@ test('an admin value and a value-less confirm still close the field', () => {
   const confirmed = run({ status: 'accepted', by: 'owner-1', confirmedHash: profileValueHash('website.goal.text', 'Bestill time på nettet') });
   assert.equal(confirmed.fieldStatus['website.goal.text'], 'filled');
   assert.equal(questionFor(confirmed, 'website.goal.text'), undefined);
+});
+
+test('two calls on another section or another label are a conflict, the same section is one account', () => {
+  const pairs = [
+    ['socials.linkedin', 'https://www.linkedin.com/in/kari-frisor', 'https://no.linkedin.com/company/kari-frisor', 'conflict'],
+    ['socials.linkedin', 'https://no.linkedin.com/in/kari-frisor', 'https://www.linkedin.com/company/kari-frisor', 'conflict'],
+    ['socials.linkedin', 'https://www.linkedin.com/in/kari-frisor', 'https://no.linkedin.com/in/kari-frisor/', 'filled'],
+    ['socials.youtube', 'https://www.youtube.com/user/kari', 'https://www.youtube.com/@kari', 'conflict'],
+    ['socials.youtube', 'https://www.youtube.com/channel/UCfiktivA1', 'https://www.youtube.com/@UCfiktivA1', 'conflict'],
+    ['socials.instagram', 'Facebook: kari.frisor', 'https://www.instagram.com/kari.frisor', 'conflict'],
+    ['socials.instagram', 'Instagram: kari.frisor', 'https://www.instagram.com/kari.frisor', 'filled'],
+    ['socials.instagram', 'https://bit.ly/AbC', 'https://bit.ly/abc', 'conflict'],
+  ];
+  for (const [path, a, b, status] of pairs) {
+    const profile = build({ items: [fact(path, a), fact(path, b, { meetingId: 'call-booker-1', purpose: 'booker' })], facts: { socials: { [path.split('.')[1]]: a } } });
+    assert.equal(profile.fieldStatus['business.socials'], status, `${a} vs ${b}`);
+  }
+});
+
+test('a question never lists two phrasings of one call as the conflict while skipping the other call', () => {
+  // The workshop's own second phrasing differs from its first. The sales phrasing says what the first one says, so it is no new value
+  // for the list, but the sales call still disagrees with the second workshop phrasing and must show.
+  const profile = build({
+    items: [
+      fact('positioning.businessWhat', 'Vi driver med bilpleie', { meetingId: 'call-w', purpose: 'workshop', confidence: 0.9 }),
+      fact('positioning.businessWhat', 'lunsjlokaler utleie sentrum', { meetingId: 'call-w', purpose: 'workshop', confidence: 0.8 }),
+      fact('positioning.businessWhat', 'Vi driver med bilpleie', { meetingId: 'call-s', purpose: 'sales' }),
+    ],
+    facts: { positioning: { businessWhat: 'Vi driver med bilpleie' } },
+  });
+  assert.equal(profile.fieldStatus['business.businessWhat'], 'conflict');
+  const question = questionFor(profile, 'business.businessWhat');
+  assert.equal(question.winner, 'workshop');
+  assert.ok(question.candidates.some((row) => row.meetingId === 'call-s'), JSON.stringify(question.candidates));
+  assert.ok(question.candidates.some((row) => row.value === 'lunsjlokaler utleie sentrum'));
 });
