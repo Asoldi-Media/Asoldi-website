@@ -787,3 +787,57 @@ test('a call link on a tab page against the Kundedata link is no conflict on the
   assert.equal(other.fieldStatus['business.socials'], 'conflict');
   assert.equal(questionFor(other, 'business.socials').winner, 'portal');
 });
+
+test('Meta Business Suite links and non-account roots with a tab word name no account', () => {
+  const different = [
+    ['https://business.facebook.com/latest/posts?asset_id=111', 'https://business.facebook.com/latest/posts?asset_id=222'],
+    ['https://business.facebook.com/latest/posts?asset_id=111', 'https://business.facebook.com/latest/events?asset_id=111'],
+    ['https://business.facebook.com/latest?asset_id=111', 'https://business.facebook.com/latest?asset_id=222'],
+    ['https://www.facebook.com/me/about', 'https://www.facebook.com/me/photos'],
+    ['https://www.instagram.com/web/reels', 'https://www.instagram.com/web/tagged'],
+  ];
+  for (const [a, b] of different) assert.equal(sameSocialAccount(a, b), false, `${a} vs ${b}`);
+  for (const link of [
+    'https://business.facebook.com/latest',
+    'https://business.facebook.com/latest/posts?asset_id=111',
+    'https://www.facebook.com/me/about',
+    'https://www.facebook.com/me',
+    'https://www.instagram.com/web/reels',
+    'https://www.instagram.com/reels/tagged',
+    'https://www.facebook.com/photos/about',
+  ]) assert.equal(socialAccount(link).handle, '', link);
+  assert.equal(sameSocialAccount('https://www.facebook.com/latestfrisor/about', 'https://www.facebook.com/latestfrisor'), true);
+});
+
+test('a tab page whose query carries a post names no account', () => {
+  const none = [
+    'https://www.youtube.com/@kari/community?lb=AAA111',
+    'https://www.facebook.com/karifrisor/photos?fbid=100000000000001',
+    'https://www.facebook.com/karifrisor/videos?v=100000000000001',
+    'https://www.facebook.com/karifrisor/posts?story_fbid=100000000000001',
+    'https://www.facebook.com/karifrisor/photos?set=a.100000000000001',
+    'https://www.facebook.com/pg/karifrisor/photos?fbid=100000000000001',
+    'https://www.linkedin.com/company/fiktiv-firma/posts?v=1',
+    'https://www.instagram.com/kari.frisor/reels?v=1',
+    'https://x.com/karifrisor/media?fbid=1',
+  ];
+  for (const link of none) {
+    assert.equal(socialAccount(link).handle, '', link);
+    assert.equal(sameSocialAccount(link, link.replace(/\?.*$/, '')), false, link);
+  }
+  assert.equal(sameSocialAccount('https://www.facebook.com/karifrisor/photos?fbid=1', 'https://www.facebook.com/karifrisor/photos?fbid=2'), false);
+  // A query that is no post keeps the tab page on its account.
+  assert.equal(sameSocialAccount('https://www.facebook.com/karifrisor/photos?locale=nb_NO', 'https://www.facebook.com/karifrisor'), true);
+  assert.equal(sameSocialAccount('https://www.youtube.com/@kari/community?hl=nb', 'https://www.youtube.com/@kari'), true);
+});
+
+test('a Twitter or X label names x.com', () => {
+  assert.deepEqual(socialAccount('Twitter: @KariFrisor'), { platform: 'x.com', handle: 'karifrisor' });
+  assert.deepEqual(socialAccount('X: kari'), { platform: 'x.com', handle: 'kari' });
+  assert.equal(sameSocialAccount('Twitter: @KariFrisor', 'https://x.com/karifrisor/media'), true);
+  assert.equal(sameSocialAccount('X: kari', 'https://twitter.com/Kari'), true);
+  assert.equal(sameSocialAccount('X: kari', 'https://twitter.com/ola'), false);
+  assert.equal(sameSocialAccount('Twitter: kari', 'https://www.instagram.com/kari'), false);
+  assert.equal(sameSocialAccount('Twitter: kari', 'kari', '', 'instagram.com'), false);
+  assert.equal(sameSocialAccount('Twitter: kari', 'kari', '', 'x.com'), true);
+});
