@@ -906,6 +906,35 @@ test('verifyRedacted: a number slot at the end of a quote takes the whole number
   assert.equal(verifier.verifyRedacted('000 kroner totalt kunden').ok, false, 'starts inside "20 000"');
 });
 
+test('verifyRedacted: a number slot needs 8 digits; a name slot takes Capitalised words and particles, and a role word matches itself', () => {
+  const verifier = createQuoteVerifier([
+    'Kunde: Vi lanserer i 2027 og det koster 5000 kroner.',
+    'Kunde: Du kan nå meg på +47 900 12 345.',
+    'Kunde: Du kan nå meg på +47 90012345.',
+    'Kunde: Jeg sa Kari sin mann kommer i morgen.',
+    'Kunde: Jeg sa Kari og Per kommer i morgen.',
+    'Kunde: Jeg ringte Kari Fiktivsen i går.',
+    'Kunde: Jeg ringte Anne van Berg i dag.',
+    'Selger: Vi spør kunden om kundens nettbutikk.',
+    'Selger: Vi spør kunden om Karis nettbutikk.',
+  ].join('\n'));
+  // The number slot.
+  assert.equal(verifier.verifyRedacted('Vi lanserer i [nummer]').ok, false, 'a year is not a number slot');
+  assert.equal(verifier.verifyRedacted('og det koster [nummer] kroner').ok, false, 'a price is not a number slot');
+  assert.equal(verifier.verifyRedacted('Du kan nå meg på [nummer]').quote, 'Du kan nå meg på +47 900 12 345', 'the whole number');
+  assert.equal(createQuoteVerifier('Kunde: Du kan nå meg på +47 90012345.').verifyRedacted('Du kan nå meg på [nummer]').quote, 'Du kan nå meg på +47 90012345');
+  // The name slot.
+  assert.equal(verifier.verifyRedacted('Jeg sa kunden kommer i morgen').ok, false, 'a lower-case word is not part of a name');
+  assert.equal(verifier.verifyRedacted('Jeg sa kunden mann kommer i morgen').ok, false, 'Kari sin mann: "sin" is not part of a name');
+  assert.equal(verifier.verifyRedacted('Jeg sa kunden Per kommer i morgen').ok, false, 'a name slot takes no "og"');
+  assert.equal(verifier.verifyRedacted('Jeg ringte kunden i går').ok, true, 'a two-word name');
+  assert.equal(verifier.verifyRedacted('Jeg ringte kunden i dag').ok, true, 'a name with a particle (Anne van Berg)');
+  // A role word matches its own word.
+  assert.equal(verifier.verifyRedacted('Vi spør kunden om kundens nettbutikk').ok, true);
+  assert.equal(verifier.verifyRedacted('Vi spør kunden om kundens nettbutikk').line, 7);
+  assert.equal(verifier.verifyRedacted('Vi spør kunden om Karis nettbutikk').ok, true);
+});
+
 test('a quote from the name pass fails the plain verifier with a role as speaker and passes verifyRedacted', async () => {
   const { buildRedactor } = await import('../lib/delivery-brief/redact.js');
   const transcript = 'Kunde: Kari Fiktivsen vil ha et stort bilde av salongen øverst på forsiden.';
