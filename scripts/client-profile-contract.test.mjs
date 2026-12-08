@@ -1035,3 +1035,34 @@ test('out-of-scope rows from meeting facts and the project document together are
   assert.ok(kind !== 'client' && kind !== 'admin', `out-of-scope kind ${kind} must be meeting text`);
   assert.equal(validateDeliveryBrief(brief).valid, true);
 });
+
+test('a quote cut inside a blocked phone number written in groups keeps none of its digits', async () => {
+  const opts = { phoneBlockKeys: ['90012345'] };
+  const redactor = buildRedactor(opts);
+  const stop = createBackstop(opts);
+  const cases = [
+    ['Du kan nå meg på +47 90 01 23', 'Du kan nå meg på [nummer]'],
+    ['Du kan nå meg på 0047 9001 23', 'Du kan nå meg på [nummer]'],
+    ['Ring 900 12', 'Ring [nummer]'],
+    ['Ring 9001.', 'Ring [nummer].'],
+    ['01 23 45 om kvelden', '[nummer] om kvelden'],
+    ['23 45 om kvelden', '[nummer] om kvelden'],
+    ['2345 om kvelden', '[nummer] om kvelden'],
+    // The whole number and unrelated numbers behave as before.
+    ['Vi har 3 ansatte, 2 deltid og 12 timer', 'Vi har 3 ansatte, 2 deltid og 12 timer'],
+    ['Åpent 10 - 16 alle hverdager', 'Åpent 10 - 16 alle hverdager'],
+    ['Budsjettet er 20 000', 'Budsjettet er 20 000'],
+    ['Vi startet i 2023 med 12 ansatte', 'Vi startet i 2023 med 12 ansatte'],
+  ];
+  for (const [text, want] of cases) {
+    assert.equal(redactor.text(text), want, `redactor: ${text}`);
+    assert.equal(stop.clean(text), want, `backstop: ${text}`);
+  }
+  assert.equal(redactor.text('Du kan nå meg på +47 90 01 23 45 om kvelden'), 'Du kan nå meg på [nummer] om kvelden');
+  assert.equal(stop.clean('Du kan nå meg på +47 90 01 23 45 om kvelden'), 'Du kan nå meg på +47 [nummer] om kvelden');
+  // A piece in the middle of a sentence, with words on both sides, is not an edge piece.
+  assert.equal(redactor.text('Se 2345 sider i boka'), 'Se 2345 sider i boka');
+  const brief = { directives: [{ quote: 'Du kan nå meg på +47 90 01 23' }] };
+  assert.equal(backstopBrief(brief, opts), 1);
+  assert.equal(brief.directives[0].quote, 'Du kan nå meg på [nummer]');
+});

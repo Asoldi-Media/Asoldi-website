@@ -1001,3 +1001,31 @@ test('verifyRedacted is for the golden check only: no lib/ file calls it', async
   walk(root);
   assert.deepEqual(callers, []);
 });
+
+test('quotes: a quote that starts or ends inside a phone number written in groups is cut, ordinary numbers are not', () => {
+  const verifier = createQuoteVerifier([
+    'Kunde: Du kan nå meg på +47 90 01 23 45 om kvelden.',
+    'Kunde: Ring 900 12 345 hvis det haster.',
+    'Kunde: Mobilen er 9001-2345 og jeg svarer alltid.',
+    'Kunde: Vi har 3 ansatte, 2 deltid og 12 timer i uka.',
+    'Kunde: Åpent 10 - 16 alle hverdager i uka.',
+  ].join('\n'));
+  const cut = [
+    'Du kan nå meg på +47 90 01 23',
+    'Du kan nå meg på +47 90 01',
+    '23 45 om kvelden',
+    '01 23 45 om kvelden',
+    'Ring 900 12',
+    '12 345 hvis det haster',
+    'Mobilen er 9001',
+    '2345 og jeg svarer alltid',
+  ];
+  for (const quote of cut) {
+    const result = verifier.verify(quote);
+    assert.equal(result.ok, false, quote);
+    assert.equal(result.how, 'number-cut', quote);
+  }
+  for (const quote of ['Du kan nå meg på +47 90 01 23 45', 'Ring 900 12 345 hvis det haster', 'Mobilen er 9001-2345 og jeg svarer alltid', 'Vi har 3 ansatte, 2 deltid og 12 timer', 'Åpent 10 - 16 alle hverdager i uka']) {
+    assert.equal(verifier.verify(quote).ok, true, quote);
+  }
+});
