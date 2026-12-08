@@ -1958,7 +1958,33 @@ export function setSalesTestFlag(id, isTest) {
 
 export function setSalesMakerRun(id, makerPatch = {}, options = {}) {
   const current = getSalesClientById(id);
-  return updateSalesClient(id, { makerRun: mergeMakerRunPatch(current?.makerRun || {}, makerPatch, options) });
+  const updated = updateSalesClient(id, { makerRun: mergeMakerRunPatch(current?.makerRun || {}, makerPatch, options) });
+  // The developer agent's own step token (only from the authenticated Maker callback) means a production build ran.
+  const devToken = String(makerPatch?.steps?.dev ?? '').trim().toLowerCase();
+  if (updated && options?.devSteps === true && (devToken === 'ready' || devToken === 'partial')) {
+    return noteSalesDevBuilt(id, { runId: updated.makerRun?.runId }) || updated;
+  }
+  return updated;
+}
+
+/**
+ * delivery.events.devBuiltAt = { at, runId, sessionId }: the durable fact that a production build ran in the
+ * Maker. An unlink replaces makerRun and loses the step tokens and the dev summary; this fact stays on
+ * delivery. The first write keeps its `at`; a later one only updates the run or session id. Written by the
+ * authenticated Maker callback (a ready or partial steps.dev token) and the dev-report route, never by the
+ * preview or its announcement. Returns the client.
+ */
+export function noteSalesDevBuilt(id, { runId = '', sessionId = '', at = nowIso() } = {}) {
+  const current = getSalesClientById(id);
+  if (!current) return null;
+  const known = current.delivery?.events?.devBuiltAt;
+  const next = {
+    at: sanitizeText(known?.at) || at,
+    runId: sanitizeText(runId) || sanitizeText(known?.runId),
+    sessionId: sanitizeText(sessionId) || sanitizeText(known?.sessionId),
+  };
+  if (known && known.at === next.at && sanitizeText(known.runId) === next.runId && sanitizeText(known.sessionId) === next.sessionId) return current;
+  return setSalesDelivery(id, { events: { devBuiltAt: next } });
 }
 
 /**

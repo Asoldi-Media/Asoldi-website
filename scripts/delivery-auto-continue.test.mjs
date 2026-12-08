@@ -795,11 +795,86 @@ test('under the other-run cut-off a build that never finished is ignored; a fini
 test('the developer agent step tokens count as a build; an existing custom site alone does not', async () => {
   resetData();
   const settings = settingsObject();
-  for (const [name, steps] of [['dev ready', { dev: 'ready' }], ['dev partial', { dev: 'partial' }], ['dev-verify ready', { 'dev-verify': 'ready' }]]) {
+  for (const [name, steps] of [['dev ready', { dev: 'ready' }], ['dev partial', { dev: 'partial' }]]) {
     const client = readyClient('pilot-one', { makerRun: { runId: 'run-pilot-one', steps } });
     const decision = stepLib.evaluateAutoContinue(client, { now: T0, settings });
     assert.ok(decision.reasons.includes('dev-step'), `${name}: ${JSON.stringify(decision.reasons)}`);
   }
   const custom = readyClient('pilot-one', { makerRun: { runId: 'run-pilot-one', customSite: { exists: true, previewPath: '/preview/run-pilot-one/custom' }, steps: { dev: 'idle' } } });
   assert.deepEqual(stepLib.evaluateAutoContinue(custom, { now: T0, settings }).reasons, []);
+  const verifyOnly = readyClient('pilot-one', { makerRun: { runId: 'run-pilot-one', steps: { 'dev-verify': 'ready' } } });
+  assert.deepEqual(stepLib.evaluateAutoContinue(verifyOnly, { now: T0, settings }).reasons, [], 'dev-verify alone is not a build (the Maker writes it ready when it skips)');
+});
+
+// ── a build made directly in the Maker survives an unlink of the run ─────────
+
+/** The Maker's authenticated callback and dev report for a build of run A, then a pushed, announced and approved preview. */
+async function makerDirectBuild() {
+  seedRealStore();
+  const t = T0 - 60 * DAY;
+  salesLib.setSalesMakerRun('pilot-one', { runId: 'run-pilot-one', steps: { 1: 'ready', '1.5': 'ready', 2: 'ready', dev: 'ready', 'dev-verify': 'idle' } }, { devSteps: true });
+  salesLib.setSalesMakerRunDev('pilot-one', { sessionId: 'sess-a1', kind: 'dev', status: 'accepted' });
+  salesLib.setSalesMakerRunOwned('pilot-one', { previewPush: { at: iso(t + DAY), sha256: HASH, runId: 'run-pilot-one' } });
+  const announced = approvalLib.markPreviewReady(realClient(), { sales: salesLib, by: 'dev', now: t + DAY + 1000, jobs: [] });
+  assert.equal(announced.ok, true);
+  assert.equal(announced.previewReady.jobId, '', 'no hub job: the build was made in the Maker');
+  await stageTick(t + DAY + 2000);
+  const approved = approvalLib.recordApproval(realClient(), { previewHash: HASH, source: 'portal', by: 'client' }, { sales: salesLib, dataDir, mode: 'auto', now: t + 2 * DAY, jobsOf: () => [] });
+  assert.ok(approved.ok !== false);
+  await stageTick(t + 2 * DAY + 1000);
+  assert.equal(realClient().delivery.events.devBuiltAt.runId, 'run-pilot-one', 'the callback left the durable fact');
+}
+
+for (const how of ['clear', 'same', 'merge']) {
+  test(`a build made directly in the Maker (${how === 'merge' ? 'relink to another run' : how === 'same' ? 'unlink and relink the same run' : 'unlink, then another run'}) is not built again`, async () => {
+    await makerDirectBuild();
+    if (how !== 'merge') salesLib.replaceSalesMakerRun('pilot-one', {});
+    salesLib.setSalesMakerRun('pilot-one', { runId: how === 'same' ? 'run-pilot-one' : 'run-pilot-two' });
+    assert.equal(realClient().makerRun.steps?.dev ?? 'idle', how === 'merge' ? 'ready' : 'idle');
+    for (const now of [T0, T0 + 60_000]) {
+      const result = await autoStepReal(now);
+      assert.equal(result.decision, 'skip', JSON.stringify(result.reasons));
+      assert.ok(result.reasons.includes('dev-built'), JSON.stringify(result.reasons));
+    }
+    assert.equal(continueJobs().length, 0);
+  });
+}
+
+test('the admin clear allows exactly one request when the only build fact is older than the clear; a newer one stops it again', async () => {
+  await askCancelPrune();
+  salesLib.noteSalesDevBuilt('pilot-one', { runId: 'run-pilot-one', sessionId: 'sess-old', at: iso(T0 - 30 * DAY) });
+  assert.ok((await autoStepReal(T0)).reasons.includes('dev-built'), 'without a clear the durable fact stops the step');
+  assert.equal(stepLib.clearAutoContinueMarker('pilot-one', { by: 'admin:test', sales: salesLib, dataDir, now: T0 + 500 }).cleared, true);
+  const asked = await autoStepReal(T0 + 1000);
+  assert.equal(asked.decision, 'requested', JSON.stringify(asked.reasons));
+  await stageTick(T0 + 2000);
+  assert.equal((await autoStepReal(T0 + 3000)).decision, 'skip');
+  assert.equal(continueJobs().length, 1);
+});
+
+test('a dev report stored by the route and a preview announcement: only the report leaves the durable fact', () => {
+  seedRealStore();
+  salesLib.setSalesMakerRunOwned('pilot-one', { previewPush: { at: iso(T0 - DAY), sha256: HASH, runId: 'run-pilot-one' } });
+  const preview = approvalLib.markPreviewReady(realClient(), { sales: salesLib, by: 'dev', now: T0, jobs: [] });
+  assert.equal(preview.ok, true);
+  assert.equal(realClient().delivery.events.devBuiltAt, undefined, 'a preview and its announcement write nothing');
+  salesLib.setSalesMakerRun('pilot-one', { steps: { 1: 'ready', 2: 'ready', 3: 'ready' } }, { devSteps: true });
+  assert.equal(realClient().delivery.events.devBuiltAt, undefined, 'the preview steps write nothing');
+  salesLib.noteSalesDevBuilt('pilot-one', { runId: 'run-pilot-one', sessionId: 'sess-r1', at: iso(T0) });
+  const first = realClient().delivery.events.devBuiltAt;
+  salesLib.noteSalesDevBuilt('pilot-one', { runId: 'run-pilot-two', sessionId: 'sess-r2', at: iso(T0 + DAY) });
+  const later = realClient().delivery.events.devBuiltAt;
+  assert.equal(later.at, first.at, 'the first write keeps its time');
+  assert.deepEqual([later.runId, later.sessionId], ['run-pilot-two', 'sess-r2']);
+});
+
+test('a fact with an unparsable time counts (fail safe) under no record, an old record and an admin clear', () => {
+  const base = (autoContinue, makerRun = { runId: 'run-pilot-two' }) => readyClient('pilot-one', { makerRun, delivery: { gate: { devComplete: true }, ...(autoContinue ? { autoContinue } : {}), events: { devBuiltAt: { at: 'garbage', runId: 'run-pilot-one' } } } });
+  const cleared = { runId: '', clearedAt: iso(T0 - 10 * DAY), clearedBy: 'admin:x' };
+  for (const [name, record] of [['no record', null], ['an old record', { runId: 'run-pilot-one', jobId: 'job_gone00005', at: iso(T0 - 60 * DAY), by: 'auto-continue' }], ['an admin clear', cleared]]) {
+    const reasons = stepLib.evaluateAutoContinue(base(record), { now: T0, settings: settingsObject() }).reasons;
+    assert.ok(reasons.includes('dev-built'), `${name}: ${JSON.stringify(reasons)}`);
+  }
+  const old = readyClient('pilot-one', { makerRun: { runId: 'run-pilot-two' }, delivery: { gate: { devComplete: true }, autoContinue: cleared, events: { devBuiltAt: { at: iso(T0 - 20 * DAY), runId: 'run-pilot-one' } } } });
+  assert.ok(!stepLib.evaluateAutoContinue(old, { now: T0, settings: settingsObject() }).reasons.includes('dev-built'), 'a build from before the clear no longer counts');
 });

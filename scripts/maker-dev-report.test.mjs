@@ -84,6 +84,7 @@ async function setup(t, { enabled = true } = {}) {
     [OTHER_CLIENT]: { id: OTHER_CLIENT, businessName: 'Syn Other AS', developerOwnerId: 'developer:dev-1', makerRun: { runId: OTHER_RUN } },
   };
   const writes = [];
+  const builds = [];
   const sales = {
     getSalesClientById: (id) => clients[id] || null,
     getSalesClients: () => Object.values(clients),
@@ -91,6 +92,7 @@ async function setup(t, { enabled = true } = {}) {
       writes.push({ id, dev });
       clients[id] = { ...clients[id], makerRun: { ...clients[id].makerRun, dev } };
     },
+    noteSalesDevBuilt: (id, info) => builds.push({ id, ...info }),
   };
   const current = { settings: defaultAutomationSettings() };
   if (enabled) current.settings = { ...current.settings, devReport: { enabled: true, mode: 'shadow', paused: null } };
@@ -119,7 +121,7 @@ async function setup(t, { enabled = true } = {}) {
     headers: { ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...headers },
     ...(raw !== undefined ? { body: raw } : body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
-  return { dir, current, writes, clients, call, token, otherToken, host, maker: { 'x-maker-host-token': token }, admin: { 'x-test-user': 'admin' } };
+  return { dir, current, writes, builds, clients, call, token, otherToken, host, maker: { 'x-maker-host-token': token }, admin: { 'x-test-user': 'admin' } };
 }
 
 const reportCase = (id) => fixture.reports.find((row) => row.id === id);
@@ -172,6 +174,8 @@ test('fixture reports: valid ones are stored with their summary, invalid ones an
   // The stored report round-trips and the summary on the client stays small and empty of arrays.
   const stored = reports.listReports(CLIENT_ID, { dataDir: hub.dir });
   assert.ok(stored.length >= 3);
+  assert.ok(hub.builds.length >= 1, 'a stored report leaves the durable build fact');
+  assert.deepEqual([hub.builds[0].id, hub.builds[0].runId, hub.builds[0].sessionId], [CLIENT_ID, RUN, SESSION]);
   const latest = hub.clients[CLIENT_ID].makerRun.dev;
   assert.ok(Buffer.byteLength(JSON.stringify(latest)) <= 2048);
   assert.equal(latest.render.routes, 0, 'a count, not the route list');
