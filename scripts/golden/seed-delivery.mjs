@@ -175,11 +175,16 @@ async function seedBriefCache(mods, client, spec, dataDir) {
   return result;
 }
 
+/** The meeting purpose a seeded meeting id ends in (`<id>_booker` and so on), or '' when it names none. */
+export function meetingPurposeFromId(meetingId) {
+  return String(meetingId || '').match(/_(sales|demo|workshop|iteration|booker)$/)?.[1] || '';
+}
+
 function resetClient(mods, spec) {
   const client = mods.sales.getSalesClientById(spec.id);
   if (!client) throw new Error(`seed-delivery: no sales client ${spec.id} (run seed-hub first)`);
   const meetings = (Array.isArray(client.meetings) ? client.meetings : []).map((row) => {
-    const purpose = String(row?.meetingId || '').match(/_(sales|demo|workshop|iteration)$/)?.[1] || '';
+    const purpose = meetingPurposeFromId(row?.meetingId);
     return purpose ? { ...row, purpose } : row;
   });
   // The fields a fixture may carry from its signed past: signing starts from the offer.
