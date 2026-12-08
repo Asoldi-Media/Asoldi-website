@@ -47,7 +47,7 @@ recording, erase request, payment not connected) are added by the batch that shi
 
 **Check.** `node scripts/release-suite.mjs --out <dir>` (a throwaway safe-mode hub with invented clients; nothing leaves the PC) prints the report path and `switches.<id>.status` for every release-gated switch. `GET /api/admin/automation/promotion`: `releaseKey.keyId` must equal the report's `signature.keyId`.
 
-**Fix.** Add the pilot clients first (`PUT /api/admin/automation-settings {"pilotClientIds": [...]}`); until a client is a pilot or a pass is recorded the promotion routes answer 404. Install the release key once if the hub has none (`PUT /api/admin/automation/release-key {"key": "<64 hex>"}`, from the operator PC's key file next to the reports), then `POST /api/admin/automation/release-pass {"report": <the report JSON>}`. A report older than 14 days, one with a changed byte, one signed with another key, or one where the switch is `fail` or `not-covered` is refused (422) and records nothing. Run the suite again after a code change: its report names the commit it ran.
+**Fix.** Add the pilot clients first (`PUT /api/admin/automation-settings {"pilotClientIds": [...]}`, with the sales card id of each client; an id that names no sales client is refused with 422); until a client is a pilot or a pass is recorded the promotion routes answer 404. Install the release key once if the hub has none (`PUT /api/admin/automation/release-key {"key": "<64 hex>"}`, from the operator PC's key file next to the reports), then `POST /api/admin/automation/release-pass {"report": <the report JSON>}`. A report older than 14 days, one with a changed byte, one signed with another key, or one where the switch is `fail` or `not-covered` is refused (422) and records nothing. Run the suite again after a code change: its report names the commit it ran.
 
 ## Snapshot restore
 
@@ -87,7 +87,7 @@ recording, erase request, payment not connected) are added by the batch that shi
 
 **Check.** The client card (Kundekort) shows the **Testkunde** checkbox; the hub site list shows **Testside**. API: `GET /api/admin/sales/<id>` has `isTest: true`.
 
-**Fix.** Tick Testkunde (`PATCH /api/admin/sales/<id>/test-flag {"isTest": true}`) and Testside for its hub site (`PATCH /api/hub/sites/<id>/test-flag {"isTest": true}`). To let the test client run delivery automation, add its id to `pilotClientIds`.
+**Fix.** Tick Testkunde (`PATCH /api/admin/sales/<id>/test-flag {"isTest": true}`) and Testside for its hub site (`PATCH /api/hub/sites/<id>/test-flag {"isTest": true}`). To let the test client run delivery automation, add its sales card id to `pilotClientIds` (an id that names no sales client is refused with 422).
 
 ## Myphoner winner skipped for a test client
 

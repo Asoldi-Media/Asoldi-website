@@ -3,7 +3,7 @@
 // does not block an unrelated save. Fictional clients on a temp data dir behind a fake adminAuth.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -22,11 +22,13 @@ const salesOffers = await import('../data/sales-offers.js');
 
 const CARD_ID = 'card-alpha-1';
 const OTHER_CARD_ID = 'card-beta-2';
+const TEST_CARD_ID = 'card-gamma-3';
 const HASH_ID = 'a1b2c3d4e5'; // valid shape, names no client
 const HASH_ID_2 = 'f6a7b8c9d0';
 writeFileSync(join(DATA_DIR, 'sales-clients.json'), JSON.stringify([
   { id: CARD_ID, product: 'asoldi', businessName: 'Alpha Testfirma AS', status: 'active' },
   { id: OTHER_CARD_ID, product: 'asoldi', businessName: 'Beta Testfirma AS', status: 'active' },
+  { id: TEST_CARD_ID, product: 'asoldi', businessName: 'Gamma Testfirma AS', status: 'active', isTest: true },
 ], null, 2));
 
 const app = express();
@@ -36,11 +38,22 @@ const adminAuth = (req, res, next) => {
   req.admin = { username: 'superadmin' };
   next();
 };
-registerDeliveryRoutes(app, { adminAuth, sales, hub, salesOffers });
-registerPromotion(app, { adminAuth, sales, getDataDir: () => DATA_DIR });
+// The routes get the sales module through a wrapper that counts reads of the sales store.
+let indexReads = 0;
+let byIdReads = 0;
+const countingSales = {
+  ...sales,
+  getSalesClientsWithIndex: () => { indexReads += 1; return sales.getSalesClientsWithIndex(); },
+  getSalesClientById: (id) => { byIdReads += 1; return sales.getSalesClientById(id); },
+};
+registerDeliveryRoutes(app, { adminAuth, sales: countingSales, hub, salesOffers });
+registerPromotion(app, { adminAuth, sales: countingSales, getDataDir: () => DATA_DIR });
 const server = app.listen(0);
 const base = `http://127.0.0.1:${server.address().port}`;
-test.after(() => server.close());
+test.after(() => {
+  server.close();
+  rmSync(DATA_DIR, { recursive: true, force: true });
+});
 
 function call(method, path, body) {
   return fetch(`${base}${path}`, {
@@ -117,17 +130,35 @@ test('the settings view and the promotion dashboard show a stored unknown id', a
   const view = await (await call('GET', '/api/admin/automation-settings')).json();
   assert.deepEqual(view.warnings.find((entry) => entry.code === 'pilot-unknown').entries, [HASH_ID]);
 
+  indexReads = 0;
+  byIdReads = 0;
   const promotion = await (await call('GET', '/api/admin/automation/promotion')).json();
+  assert.equal(indexReads, 1, 'one read of the sales store per dashboard load');
+  assert.equal(byIdReads, 0);
   assert.deepEqual(promotion.unknownPilots, [HASH_ID]);
+  // The known pilot still reaches auto, so a partly unknown list is no blocker.
+  assert.ok(!promotion.switches.find((entry) => entry.id === 'signing').blockers.includes('pilot-unknown'));
+});
+
+test('a pilot list with no known entry blocks every pilot switch', async () => {
+  const { settings, audit } = store.readAutomationSettingsFile({ dataDir: DATA_DIR });
+  writeFileSync(join(DATA_DIR, 'automation-settings.json'), JSON.stringify({ ...settings, pilotClientIds: [HASH_ID, HASH_ID_2], audit }));
+  store.invalidateAutomationSettingsCache();
+  indexReads = 0;
+  const promotion = await (await call('GET', '/api/admin/automation/promotion')).json();
+  assert.equal(indexReads, 1);
+  assert.deepEqual(promotion.unknownPilots, [HASH_ID, HASH_ID_2]);
   const signing = promotion.switches.find((entry) => entry.id === 'signing');
   assert.ok(signing.blockers.includes('pilot-unknown'));
   assert.equal(signing.autoReachable, false);
 });
 
-test('promotionBlockers names pilot-unknown only when a lookup is given and an entry misses', () => {
+test('promotionBlockers names pilot-unknown only when a lookup is given and no entry is known', () => {
   const settings = { ...store.defaultAutomationSettings(), pilotClientIds: [CARD_ID, HASH_ID] };
-  assert.ok(promotionBlockers(settings, 'signing', { knownClient: known }).includes('pilot-unknown'));
-  assert.ok(!promotionBlockers(settings, 'signing').includes('pilot-unknown'));
+  const allUnknown = { ...settings, pilotClientIds: [HASH_ID, HASH_ID_2] };
+  assert.ok(promotionBlockers(allUnknown, 'signing', { knownClient: known }).includes('pilot-unknown'));
+  assert.ok(!promotionBlockers(allUnknown, 'signing').includes('pilot-unknown'));
+  assert.ok(!promotionBlockers(settings, 'signing', { knownClient: known }).includes('pilot-unknown'), 'one known pilot is enough');
   assert.ok(!promotionBlockers({ ...settings, pilotClientIds: [CARD_ID] }, 'signing', { knownClient: known }).includes('pilot-unknown'));
 });
 
@@ -140,4 +171,54 @@ test('validateAutomationSettings stays pure without a lookup and refuses added u
   assert.equal(store.validateAutomationSettings({}, { current, knownClient: known }).ok, true);
   // A lookup that throws never blocks a save.
   assert.equal(store.validateAutomationSettings({ pilotClientIds: [HASH_ID] }, { knownClient: () => { throw new Error('store down'); } }).ok, true);
+});
+
+test('a test client card is accepted as a pilot', async () => {
+  const res = await put({ pilotClientIds: [CARD_ID, TEST_CARD_ID] });
+  assert.equal(res.status, 200);
+  assert.deepEqual((await res.json()).settings.pilotClientIds, [CARD_ID, TEST_CARD_ID]);
+});
+
+test('one sales read serves a whole save: the lookup is built once per request', async () => {
+  indexReads = 0;
+  byIdReads = 0;
+  assert.equal((await put({ pilotClientIds: [CARD_ID, OTHER_CARD_ID, TEST_CARD_ID] })).status, 200);
+  assert.equal(indexReads, 1);
+  assert.equal(byIdReads, 0);
+});
+
+test('a sales module with no index lookup checks nothing, in the settings and promotion routes alike', async () => {
+  const bare = express();
+  bare.use(express.json());
+  registerDeliveryRoutes(bare, { adminAuth, sales: { setSalesTestFlag: () => null }, hub, salesOffers });
+  registerPromotion(bare, { adminAuth, sales: {}, getDataDir: () => DATA_DIR });
+  const bareServer = bare.listen(0);
+  try {
+    const bareBase = `http://127.0.0.1:${bareServer.address().port}`;
+    const headers = { 'content-type': 'application/json', authorization: 'Bearer admin' };
+    const saved = await fetch(`${bareBase}/api/admin/automation-settings`, { method: 'PUT', headers, body: JSON.stringify({ pilotClientIds: [HASH_ID] }) });
+    assert.equal(saved.status, 200);
+    const body = await saved.json();
+    assert.equal(body.warnings, undefined);
+    const dashboard = await (await fetch(`${bareBase}/api/admin/automation/promotion`, { headers })).json();
+    assert.deepEqual(dashboard.unknownPilots, []);
+  } finally {
+    bareServer.close();
+  }
+});
+
+test('a damaged sales store reads as empty, so the lookup is unavailable and valid ids still save', async () => {
+  const file = join(DATA_DIR, 'sales-clients.json');
+  const good = readFileSync(file, 'utf8');
+  writeFileSync(file, '{not json');
+  try {
+    assert.equal(store.salesClientLookup(sales), null);
+    const res = await put({ pilotClientIds: [OTHER_CARD_ID] });
+    assert.equal(res.status, 200);
+    const view = await (await call('GET', '/api/admin/automation-settings')).json();
+    assert.equal(view.warnings, undefined);
+  } finally {
+    writeFileSync(file, good);
+  }
+  assert.equal(typeof store.salesClientLookup(sales), 'function');
 });

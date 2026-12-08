@@ -740,6 +740,22 @@ function validatePilotSwitch(value, path, { fail, by, now }) {
 }
 // --- end lifecycle
 
+/**
+ * A pilot lookup from a sales module, built from ONE read of the sales store: id => true when a card
+ * has that id. Null when the module has no index, or the store holds no client (a damaged store reads
+ * as empty, so every id would look unknown). Build it once per request, not per id.
+ */
+export function salesClientLookup(sales) {
+  if (typeof sales?.getSalesClientsWithIndex !== 'function') return null;
+  try {
+    const { byId } = sales.getSalesClientsWithIndex();
+    if (!(byId instanceof Map) || byId.size === 0) return null;
+    return (id) => byId.has(String(id));
+  } catch {
+    return null;
+  }
+}
+
 /** Pilot entries that name no sales client. Empty without a lookup; a lookup that throws counts the id as known. */
 export function unknownPilotIds(pilots, knownClient) {
   if (typeof knownClient !== 'function' || !Array.isArray(pilots)) return [];
