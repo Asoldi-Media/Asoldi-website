@@ -882,6 +882,30 @@ test('verifyRedacted: role words and [nummer] stand for a name or number span; e
   assert.equal(verifier.verifyRedacted('Vi skal ikke ha nettbutikk på siden').how, 'substring');
 });
 
+test('verifyRedacted: a number slot at the end of a quote takes the whole number; a cut inside a number still fails', () => {
+  const verifier = createQuoteVerifier([
+    'Kunde: Du kan nå meg på +47 900 12 345.',
+    'Kunde: Du kan nå meg på +47 90012345.',
+    'Kunde: Bestillingen har nummer 900 12 345 67 og står klar.',
+    'Selger: Beløpet er 20 000 kroner totalt.',
+  ].join('\n'));
+  const grouped = verifier.verifyRedacted('Du kan nå meg på [nummer]', { speaker: 'Kunde' });
+  assert.equal(grouped.ok, true, 'a number written in groups, quote ends in the slot');
+  assert.equal(grouped.how, 'redacted');
+  assert.equal(grouped.line, 0);
+  assert.equal(verifier.verifyRedacted('Bestillingen har nummer [nummer] og står klar').ok, true, 'a slot inside the quote');
+  const solid = createQuoteVerifier('Kunde: Du kan nå meg på +47 90012345.').verifyRedacted('Du kan nå meg på [nummer]');
+  assert.equal(solid.ok, true, 'a number written as one word');
+  // The slot is capped at 8 digit groups, so the quote would end inside the number.
+  const long = createQuoteVerifier('Kunde: Kode 1 2 3 4 5 6 7 8 9 er klar.');
+  assert.equal(long.verifyRedacted('Kode [nummer]').ok, false, 'more groups than the slot takes ends inside the number');
+  // A quote that ends inside a number is still cut: the slot cannot stop after "900 12" of "900 12 345 67".
+  assert.equal(verifier.verifyRedacted('Bestillingen har nummer [nummer] 12').ok, false, 'ends inside a number');
+  // A quote that starts inside a number is still cut.
+  assert.equal(verifier.verifyRedacted('12 345 67 og står klar [nummer]').ok, false);
+  assert.equal(verifier.verifyRedacted('000 kroner totalt kunden').ok, false, 'starts inside "20 000"');
+});
+
 test('a quote from the name pass fails the plain verifier with a role as speaker and passes verifyRedacted', async () => {
   const { buildRedactor } = await import('../lib/delivery-brief/redact.js');
   const transcript = 'Kunde: Kari Fiktivsen vil ha et stort bilde av salongen øverst på forsiden.';
