@@ -1067,3 +1067,18 @@ test('quotes: a transcript run longer than the limit ends at a word and is never
   }
   assert.ok(tried > 0);
 });
+
+test('verifyRedacted: a transcript run longer than the limit ends at a word that is no cut inside a number', () => {
+  let tried = 0;
+  for (let pad = 360; pad <= 440; pad += 1) {
+    const words = [];
+    while (words.join(' ').length < pad) words.push('side');
+    const lead = words.join(' ');
+    const verifier = createQuoteVerifier(`Kunde: ${lead} ring 400 00 123 om kvelden`);
+    const result = verifier.verifyRedacted(`${lead} ring [nummer] om kvelden`);
+    if (!result.ok) continue;
+    tried += 1;
+    assert.equal(/ (?:400|400 00)$/.test(result.quote), false, `pad ${pad}: ${result.quote.slice(-20)}`);
+  }
+  assert.ok(tried > 0);
+});

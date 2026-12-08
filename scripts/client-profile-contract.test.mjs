@@ -7,6 +7,7 @@ import { assembleBrief } from '../lib/delivery-brief/assemble.js';
 import { PURPOSE_RANK } from '../lib/delivery-brief/reduce.js';
 import { validateDeliveryBrief } from '../lib/delivery-brief/facts-contract.js';
 import { buildRedactor, phoneDigitsKey } from '../lib/delivery-brief/redact.js';
+import { createQuoteVerifier } from '../lib/delivery-brief/verify-quotes.js';
 import { backstopBrief, createBackstop } from '../lib/delivery-brief/backstop.js';
 import { renderBriefMarkdown } from '../lib/delivery-brief/render-md.js';
 
@@ -1084,4 +1085,27 @@ test('a number split by a separator the run pattern does not join is left to the
   const brief = { facts: { claims: { stats: [{ value: 4000, label: 'kunder' }, { value: 123, label: 'ansatte' }, { value: 40000123, label: 'x' }] } } };
   assert.equal(backstopBrief(brief, edge), 1);
   assert.deepEqual(brief.facts.claims.stats.map((row) => row.value), [4000, 123]);
+});
+
+test('the backstop replaces a piece of a blocked key at the start or end of a string, whatever the separators, and a cut at a turn border', async () => {
+  const opts = { phoneBlockKeys: ['40000123'] };
+  const stop = createBackstop(opts);
+  const redactor = buildRedactor(opts);
+  const clean = (text) => stop.clean(redactor.text(text));
+  assert.equal(clean('Ring etter kl. 16: 40 00 01'), 'Ring etter kl. 16: [nummer]');
+  assert.equal(clean('01 23: 3 ganger om dagen'), '[nummer]: 3 ganger om dagen');
+  assert.equal(clean('Ring 2​40 00 01'), 'Ring 2​[nummer]');
+  assert.equal(clean('Ring +47 40 00 01'), 'Ring [nummer]');
+  assert.equal(stop.clean('Ring 400: 00'), 'Ring [nummer]');
+  assert.equal(stop.clean('Ring 40. 00. 0'), 'Ring [nummer]');
+  // A cut at a turn border: the quote ends or starts inside the number.
+  const verifier = createQuoteVerifier('Kunde: Ring etter kl. 16: 40 00 01\nKunde: 23 er resten.');
+  const first = verifier.verify('Ring etter kl. 16: 40 00 01');
+  assert.equal(first.ok, true);
+  assert.equal(/\d{3}/.test(clean(first.quote).replace('16', '')), false);
+  // Not on a piece in the middle of a string, not on zeros, not on a piece of fewer than 4 digits.
+  assert.equal(clean('Ring 40 00 01 i morgen'), 'Ring 40 00 01 i morgen');
+  assert.equal(createBackstop({ phoneBlockKeys: ['00000123'] }).clean('Ring 22 00 00 00'), 'Ring 22 00 00 00');
+  assert.equal(createBackstop({ phoneBlockKeys: ['00000123'] }).clean('Ring 00 00 00'), 'Ring 00 00 00');
+  assert.equal(stop.clean('Ring 40: 0'), 'Ring 40: 0');
 });
