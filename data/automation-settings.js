@@ -245,7 +245,15 @@ export function defaultAutomationSettings() {
     },
     // delivery loop: the 60 s delivery tick and the Maker job queue. Off by default; 'shadow'
     // records what the tick would do, 'auto' acts for pilot clients only (lib/spine-mode.js).
-    delivery: { loop: { enabled: false, mode: 'shadow', paused: null } },
+    delivery: {
+      loop: { enabled: false, mode: 'shadow', paused: null },
+      // autoContinue (lib/delivery-auto-continue.js): once a client has signed, its delivery gate says devComplete
+      // and its workshop is processed, the loop asks for one 'continue' job (includeDev) so the Maker carries the
+      // run from the preview on to the production build. Needs delivery.loop on too. Off: nothing is read.
+      // shadow: one delivery-audit record of what it would request, no job. auto: pilot clients only, after a
+      // release pass (lib/spine-mode.js); the job is then requested through the same path as the manual one.
+      autoContinue: { enabled: false, mode: 'shadow', paused: null },
+    },
     // gate: the delivery gate (lib/delivery-gate.js). Off by default; 'shadow' computes the requirement
     // lines and shows them to developers, and the mails that would use them are recorded, never sent.
     gate: { enabled: false, mode: 'shadow', paused: null },
@@ -475,6 +483,7 @@ const ENUMS = {
   'seo.jobGating.mode': ['shadow', 'auto'],
   // delivery loop
   'delivery.loop.mode': ['shadow', 'auto'],
+  'delivery.autoContinue.mode': ['shadow', 'auto'],
   // gate: 'auto' is not offered yet; the gate runs in shadow only.
   'gate.mode': ['shadow'],
   // brief
@@ -575,6 +584,7 @@ const BOOLEANS = new Set([
   'seo.recordPull.enabled',
   // delivery loop
   'delivery.loop.enabled',
+  'delivery.autoContinue.enabled',
   // gate
   'gate.enabled',
   // brief
@@ -847,6 +857,7 @@ export function validateAutomationSettings(patch, { current = null, by = '', now
   // --- booking
   validatePilotSwitch(value, 'booking.selfLink', { fail, by, now });
   // --- end booking
+  validatePilotSwitch(value, 'delivery.autoContinue', { fail, by, now });
   // --- iteration
   validatePilotSwitch(value, 'iteration.projectDocument', { fail, by, now });
   validatePilotSwitch(value, 'iteration.processing', { fail, by, now });
