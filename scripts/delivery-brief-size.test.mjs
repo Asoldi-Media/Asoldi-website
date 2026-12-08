@@ -193,3 +193,22 @@ test('size fit: a menu row never points at a new page that stays cut', () => {
     assert.ok(storedBytes(brief) <= max);
   }
 });
+
+test('size fit: a first menu row that names a cut new page goes too, even when that leaves the menu empty', () => {
+  let emptied = 0;
+  for (let max = 40_000; max <= 70_000; max += 211) {
+    const brief = { ...emptyBrief(), profile: { schema: 'asoldi.brief.profile/1', website: {
+      pages: { new: Array.from({ length: 300 }, (_, i) => ({ title: filler(i, 240), route: `/ny-${i}`, cloneFrom: '' })) },
+      // The menu names the last new pages first, so its first row points at a page the fit cuts.
+      routing: { nav: Array.from({ length: 300 }, (_, i) => ({ label: `Ny ${299 - i}`, route: `/ny-${299 - i}` })) },
+      outOfScope: Array.from({ length: 900 }, (_, i) => filler(i, 220)),
+    } } };
+    fitBriefSize(brief, max);
+    const { pages, routing } = brief.profile.website;
+    const have = new Set(pages.new.map((page) => page.route));
+    assert.deepEqual(routing.nav.filter((row) => !have.has(row.route)), [], `${max}`);
+    if (routing.nav.length === 0) emptied += 1;
+    assert.ok(storedBytes(brief) <= max);
+  }
+  assert.ok(emptied > 0, 'some sizes cut the page the first menu row names');
+});
