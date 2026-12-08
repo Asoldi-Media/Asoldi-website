@@ -1,0 +1,185 @@
+// Blog queue statuses are append-only, and a post only moves along the allowed edges.
+// Every business is made up.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const dataDir = mkdtempSync(join(tmpdir(), 'asoldi-seo-blog-queue-'));
+process.env.APP_DATA_DIR = dataDir;
+process.env.DATA_DIR = dataDir;
+
+const { createSeoOpsStore } = await import('../lib/seo-ops/store.js');
+const queue = await import('../lib/seo-ops/blog-queue.js');
+
+const DAY = 24 * 60 * 60 * 1000;
+const T0 = '2026-03-02T10:00:00.000Z';
+const at = (iso) => iso;
+
+function queued(extra = {}) {
+  return queue.newQueuedPost({ id: 'post-1', siteKey: 'site-a', keyword: 'kafé', at: T0, ...extra });
+}
+
+test('statuses follow the allowed edges, and a sign-off is the only way out of pending-asoldi', () => {
+  let item = queued();
+  item = queue.withBlogStatus(item, 'drafting', { at: at('2026-03-02T11:00:00.000Z') });
+  item = queue.withBlogStatus(item, 'pending-asoldi', { at: at('2026-03-02T12:00:00.000Z') });
+  assert.throws(() => queue.withBlogStatus(item, 'ready', { at: T0 }), /cannot move/);
+  item = queue.signOffBlogPost(item, { at: '2026-03-03T09:00:00.000Z', by: 'Ada' });
+  assert.equal(item.status, 'ready-client');
+  assert.equal(item.statuses.at(-1).reason, 'sign-off:Ada');
+  const signed = queue.signOffBlogPost(
+    queue.withBlogStatus(queue.withBlogStatus(queued({ id: 'signed' }), 'drafting', { at: T0 }), 'pending-asoldi', { at: T0 }),
+    { at: '2026-03-03T09:00:00.000Z', name: 'Ada Kontroll', role: 'redaktør' },
+  );
+  assert.deepEqual(signed.signOff, { name: 'Ada Kontroll', role: 'redaktør', at: '2026-03-03T09:00:00.000Z' });
+  assert.equal(signed.statuses.at(-1).reason, 'sign-off:Ada Kontroll');
+  item = queue.withBlogStatus(item, 'delivered', { at: '2026-03-04T09:00:00.000Z' });
+  const published = queue.withBlogStatus(item, 'published', { at: '2026-03-04T10:00:00.000Z' });
+  const waiting = queue.withBlogStatus(item, 'pending-client', { at: '2026-03-04T10:00:00.000Z' });
+  const acked = queue.withBlogStatus(item, 'ack-failed', { at: '2026-03-04T10:00:00.000Z' });
+  assert.deepEqual([published.status, waiting.status, acked.status], ['published', 'pending-client', 'ack-failed']);
+  assert.throws(() => queue.withBlogStatus(published, 'queued', { at: T0 }), /cannot move/);
+  assert.deepEqual(published.statuses.map((entry) => entry.status), ['queued', 'drafting', 'pending-asoldi', 'ready-client', 'delivered', 'published']);
+});
+
+test('a ready post can be delivered, and drafting can fail or become ready', () => {
+  const ready = queue.withBlogStatus(queue.withBlogStatus(queued(), 'drafting', { at: T0 }), 'ready', { at: T0 });
+  assert.equal(queue.withBlogStatus(ready, 'delivered', { at: T0 }).status, 'delivered');
+  assert.equal(queue.withBlogStatus(ready, 'stopped', { at: T0 }).status, 'stopped');
+  assert.equal(queue.withBlogStatus(ready, 'expired', { at: T0 }).status, 'expired');
+  const drafting = queue.withBlogStatus(queued(), 'drafting', { at: T0 });
+  assert.equal(queue.withBlogStatus(drafting, 'failed', { at: T0 }).status, 'failed');
+  assert.throws(() => queue.withBlogStatus(queued(), 'published', { at: T0 }), (error) => error.code === 'invalid-transition');
+});
+
+test('an undelivered post expires 14 days after it was created, and a delivered one does not', () => {
+  const now = Date.parse('2026-04-01T10:00:00.000Z');
+  const old = new Date(now - 14 * DAY).toISOString();
+  const fresh = new Date(now - 14 * DAY + 60_000).toISOString();
+  const items = queue.expireUndelivered([
+    { ...queued(), id: 'old', createdAt: old, status: 'ready', statuses: [{ status: 'queued', at: old }, { status: 'ready', at: old }] },
+    { ...queued(), id: 'fresh', createdAt: fresh, status: 'queued', statuses: [{ status: 'queued', at: fresh }] },
+    { ...queued(), id: 'out', createdAt: old, status: 'delivered', statuses: [{ status: 'delivered', at: old }] },
+  ], now, 14);
+  assert.deepEqual(items.map((item) => item.status), ['expired', 'queued', 'delivered']);
+  const stopped = queue.stopUndelivered(items, new Date(now).toISOString());
+  assert.equal(stopped.find((item) => item.id === 'fresh').status, 'stopped');
+  assert.equal(stopped.find((item) => item.id === 'out').status, 'delivered');
+});
+
+test('keyword rotation waits 30 days and allows at most two uses in 90 days', () => {
+  const now = Date.parse('2026-06-01T10:00:00.000Z');
+  const post = (keyword, daysAgo, status = 'ready') => ({
+    keyword, createdAt: new Date(now - daysAgo * DAY).toISOString(), status,
+  });
+  assert.equal(queue.keywordBlock('kafé', [post('Kafé', 10)], now), 'cooldown-30d');
+  for (const status of ['queued', 'ready', 'delivered', 'pending-client', 'pending-asoldi', 'ready-client', 'drafting']) {
+    assert.equal(queue.keywordBlock('kafé', [post('Kafé', 40, status)], now), 'cooldown-30d', status);
+  }
+  assert.equal(queue.keywordBlock('kafé', [post('Kafé', 30, 'published')], now), '');
+  const publishedLate = {
+    keyword: 'kafé', status: 'published', createdAt: new Date(now - 40 * DAY).toISOString(),
+    statuses: [{ status: 'published', at: new Date(now - 2 * DAY).toISOString() }],
+  };
+  assert.equal(queue.keywordBlock('kafé', [publishedLate], now), 'cooldown-30d');
+  const acked = {
+    keyword: 'kafé', status: 'ack-failed', createdAt: new Date(now - 40 * DAY).toISOString(),
+    statuses: [{ status: 'ack-failed', at: new Date(now - 3 * DAY).toISOString() }],
+  };
+  assert.equal(queue.keywordBlock('kafé', [acked], now), 'cooldown-30d');
+  assert.equal(queue.keywordBlock('lunsj', [post('lunsj', 40, 'published'), post('lunsj', 60, 'published')], now), 'cap-90d');
+  assert.equal(queue.keywordBlock('ozempic', [], now), 'regulated');
+  assert.equal(queue.pickBlogKeyword(['Kafé', 'lunsj', 'blåbær'], [post('Kafé', 5)], now), 'lunsj');
+  assert.equal(queue.pickBlogKeyword(['kafé'], [post('Kafé', 5)], now), '');
+  assert.equal(queue.pickBlogKeyword(['ozempic', 'blåbær'], [], now), 'blåbær');
+  assert.equal(queue.pickBlogKeyword(['blaabaer'], [post('blåbær', 5)], now), 'blaabaer');
+});
+
+test('one post per Oslo week, and the rolling week is a different rule', () => {
+  const monday = Date.parse('2026-03-02T08:00:00.000Z');
+  const sundayNight = Date.parse('2026-03-08T20:00:00.000Z');
+  const nextMonday = Date.parse('2026-03-08T23:30:00.000Z');
+  assert.equal(queue.osloWeekKey(monday), queue.osloWeekKey(sundayNight));
+  assert.notEqual(queue.osloWeekKey(sundayNight), queue.osloWeekKey(nextMonday));
+  const made = [{ createdAt: new Date(monday).toISOString() }];
+  assert.equal(queue.blogCadenceAllows(made, sundayNight, 1), false);
+  assert.equal(queue.blogCadenceAllows(made, nextMonday, 1), false, 'a new Oslo week inside the 167h gap is still too soon');
+  const weekGap = queue.minBlogGapMs(1);
+  assert.equal(queue.blogCadenceAllows(made, monday + weekGap, 1), true);
+  assert.equal(queue.blogCadenceAllows([], monday, 0), false);
+  const gap = queue.minBlogGapMs(3);
+  assert.equal(gap, 2 * DAY, '3/week waits two days; 55h is not a daily tick and would drop under 3/week');
+  assert.equal(weekGap, 7 * DAY - 60 * 60 * 1000, '1/week is 168 hours minus 1 hour');
+  assert.equal(queue.blogCadenceAllows(made, monday + gap - 1, 3), false);
+  assert.equal(queue.blogCadenceAllows(made, monday + gap, 3), true);
+  const failed = [{ createdAt: new Date(monday).toISOString(), status: 'failed', keyword: 'kafé' }];
+  const expired = [{ createdAt: new Date(monday).toISOString(), status: 'expired', keyword: 'kafé' }];
+  assert.equal(queue.blogCadenceAllows(failed, monday + 60 * 60 * 1000, 1), false, 'a failed draft blocks the next one for 24 hours');
+  assert.equal(queue.blogCadenceAllows(failed, monday + 25 * 60 * 60 * 1000, 1), false, 'after the backoff the failure still takes the weekly slot');
+  assert.equal(queue.blogCadenceAllows(failed, monday + 8 * DAY, 1), true);
+  assert.equal(queue.blogCadenceAllows(expired, monday + 60 * 60 * 1000, 1), true);
+  assert.equal(queue.keywordBlock('kafé', failed, monday + DAY), '');
+  assert.equal(queue.keywordBlock('kafé', expired, monday + DAY), '');
+});
+
+test('a delivered post that is not acknowledged in 14 days becomes ack-failed and loses its html', () => {
+  const now = Date.parse('2026-06-01T10:00:00.000Z');
+  const oldAt = new Date(now - 14 * DAY).toISOString();
+  const freshAt = new Date(now - 13 * DAY).toISOString();
+  const aged = queue.withBlogStatus(queue.withBlogStatus(queued({ id: 'aged', at: oldAt }), 'drafting', { at: oldAt }), 'ready', { at: oldAt });
+  const delivered = { ...queue.withBlogStatus(aged, 'delivered', { at: oldAt }), html: '<p>Lang</p>', slug: 'lang', contentHash: 'abc123' };
+  const fresh = queue.withBlogStatus(queued({ id: 'fresh', at: freshAt }), 'drafting', { at: freshAt });
+  const kept = { ...queue.withBlogStatus(queue.withBlogStatus(fresh, 'ready', { at: freshAt }), 'delivered', { at: freshAt }), html: '<p>Ny</p>', slug: 'ny', contentHash: 'def456' };
+  const items = queue.expireUnacked([delivered, kept], now);
+  assert.equal(items[0].status, 'ack-failed');
+  assert.equal(items[0].html, '');
+  assert.equal(items[0].slug, 'lang');
+  assert.equal(items[0].contentHash, 'abc123');
+  assert.equal(items[1].status, 'delivered');
+  assert.equal(items[1].html, '<p>Ny</p>');
+});
+
+test('a pending-client post expires after 60 days', () => {
+  const now = Date.parse('2026-06-01T10:00:00.000Z');
+  const freshAt = new Date(now - 59 * DAY).toISOString();
+  const oldAt = new Date(now - 60 * DAY).toISOString();
+  let fresh = queue.newQueuedPost({ id: 'fresh', siteKey: 'site-a', keyword: 'kafé', at: freshAt });
+  fresh = queue.withBlogStatus(fresh, 'drafting', { at: freshAt });
+  fresh = queue.withBlogStatus(fresh, 'pending-asoldi', { at: freshAt });
+  fresh = queue.withBlogStatus(fresh, 'ready-client', { at: freshAt });
+  fresh = queue.withBlogStatus(fresh, 'delivered', { at: freshAt });
+  fresh = queue.withBlogStatus(fresh, 'pending-client', { at: freshAt });
+  let old = queue.newQueuedPost({ id: 'old', siteKey: 'site-a', keyword: 'lunsj', at: oldAt });
+  for (const status of ['drafting', 'pending-asoldi', 'ready-client', 'delivered', 'pending-client']) {
+    old = queue.withBlogStatus(old, status, { at: oldAt });
+  }
+  const items = queue.expirePendingClient([fresh, old], now);
+  assert.equal(items[0].status, 'pending-client');
+  assert.equal(items[1].status, 'expired');
+  assert.equal(items[1].statuses.at(-1).reason, 'pending-client-60d');
+});
+
+test('the store keeps a status history that a later write tried to replace', async () => {
+  const store = createSeoOpsStore();
+  const key = 'site-history';
+  await store.updateSite(key, (doc) => {
+    doc.blogQueue.push(queued({ id: 'kept' }));
+  });
+  await store.updateSite(key, (doc) => {
+    const item = doc.blogQueue[0];
+    item.status = 'ready';
+    item.statuses = [{ status: 'ready', at: '2026-03-03T00:00:00.000Z' }];
+    item.updatedAt = '2026-03-03T00:00:00.000Z';
+  });
+  const saved = store.readSite(key).blogQueue[0];
+  assert.equal(saved.status, 'ready');
+  assert.equal(saved.statuses[0].status, 'queued');
+  assert.equal(saved.statuses.at(-1).status, 'ready');
+  assert.ok(saved.statuses.length >= 2);
+});
+
+test.after(() => {
+  rmSync(dataDir, { recursive: true, force: true });
+});

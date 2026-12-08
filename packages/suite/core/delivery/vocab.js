@@ -30,7 +30,8 @@
 // 10: settings keys for the client approval, fleet rollout, e-mail health and admin, one-time purchase, change quote and inbox contract accept switches.
 // 11: settings keys for the publish request and payments-live switches.
 // 12: settings keys for the automatic continue switch (delivery.autoContinue); it is release-gated.
-export const VOCAB_VERSION = 12;
+// 13: settings keys for the automatic blog queue switch.
+export const VOCAB_VERSION = 13;
 
 function freezeList(list) {
   return Object.freeze(list.map((item) => (item && typeof item === 'object' ? Object.freeze({ ...item }) : item)));
@@ -653,6 +654,10 @@ export const SETTINGS_KEYS = Object.freeze({
   // --- inbox contract accept
   inboxContractAccept: 'inbox.contractAccept',
   // --- end inbox contract accept
+  // --- blog queue
+  seoBlogQueue: 'seo.blogQueue.enabled',
+  seoBlogQueueMode: 'seo.blogQueue.mode',
+  // --- end blog queue
 });
 
 export const EMAIL_SETTINGS_FIELDS = Object.freeze(['enabled', 'mode', 'paused']);
