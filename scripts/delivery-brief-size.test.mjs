@@ -2,11 +2,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { assembleBrief, fitBriefSize } from '../lib/delivery-brief/assemble.js';
-import { MAX_BRIEF_BYTES, storedBytes } from '../lib/delivery-brief/store.js';
+import { MAX_BRIEF_BYTES, computeBriefHash, storedBytes } from '../lib/delivery-brief/store.js';
 import { validateDeliveryBrief } from '../lib/delivery-brief/facts-contract.js';
 
 const NOW = new Date('2026-12-04T10:00:00Z');
 const LIMIT = MAX_BRIEF_BYTES - 8 * 1024;
+// The record the store writes: the brief with its version and hash.
+const stored = (brief) => storedBytes({ ...brief, version: 1, hash: computeBriefHash(brief) });
 const filler = (i, n = 220) => `Rad ${i}: ${'tekst '.repeat(Math.ceil(n / 6))}`.slice(0, n);
 
 function directiveItems(count, askLength = 260) {
@@ -51,7 +53,7 @@ test('size fit: long admin-entered profile lists are cut to their first rows and
   assert.equal(outOfScope[0], filler(0), 'the first rows stay, in order');
   assert.equal(routing.nav[0].route, '/meny-0');
   assert.equal(pages.new[0].route, '/ny-0');
-  assert.ok(storedBytes(brief) <= MAX_BRIEF_BYTES, `${storedBytes(brief)} bytes`);
+  assert.ok(stored(brief) <= MAX_BRIEF_BYTES, `${stored(brief)} bytes`);
   assert.deepEqual(validateDeliveryBrief(brief, { maxErrors: 5 }).errors || [], []);
 });
 
@@ -80,7 +82,7 @@ test('size fit: directives alone over the limit are still cut as before, and sma
   const brief = build({ directives: 600, askLength: 1000, reviews: small });
   assert.ok(brief.stats.trimmed.includes('lists'), brief.stats.trimmed.join());
   assert.ok(brief.directives.length < 600 && brief.directives.length <= 200);
-  assert.ok(storedBytes(brief) <= MAX_BRIEF_BYTES);
+  assert.ok(stored(brief) <= MAX_BRIEF_BYTES);
   const { website } = brief.profile;
   assert.equal(website.outOfScope.length, 10);
   assert.equal(website.routing.nav.length, 10);
@@ -109,6 +111,7 @@ test('size fit: stats.trimmedLists names each list that stays cut with the rows 
   fitBriefSize(direct, 5_000);
   assert.deepEqual(direct.stats.trimmedLists, { 'website.sections': { kept: 1, total: 2 } });
   assert.deepEqual(direct.profile.website.outOfScope, ['a', 'b', 'c'], 'a list that fits is not recorded');
+  assert.ok(storedBytes(direct) <= 5_000, `${storedBytes(direct)} bytes`);
 });
 
 test('size fit: rows cut early come back when a later cut frees room', () => {
@@ -142,4 +145,51 @@ test('size fit: lists are cut first, directives only when the brief still does n
   assert.ok(tightSteps.includes('profile'));
   assert.ok(tightSteps.includes('lists'), tightSteps.join());
   for (const list of [tight.profile.website.outOfScope, tight.profile.website.routing.nav, tight.profile.website.pages.new]) assert.equal(list.length, 1);
+});
+
+const emptyBrief = () => ({ directives: [], iterations: [], promises: [], followUps: [], approvalSignals: [], requests: [], openQuestions: [], facts: { media: { manifest: [] }, previewFeedback: [], products: { productFacts: [], catalogs: [] } }, stats: {} });
+
+test('size fit: the stats entry is counted, so the brief fits at every limit', () => {
+  const rows = (n, size) => Array.from({ length: n }, (_, i) => filler(i, size));
+  let cutAtLeastOnce = false;
+  for (let max = 12_000; max <= 24_000; max += 37) {
+    const brief = { ...emptyBrief(), directives: rows(10, 400).map((ask, i) => ({ id: `d${i}`, ask, status: 'accepted' })), profile: { schema: 'asoldi.brief.profile/1', website: { outOfScope: rows(60, 250), routing: { nav: rows(60, 90) }, pages: { new: rows(40, 200) } } } };
+    fitBriefSize(brief, max);
+    assert.ok(storedBytes(brief) <= max, `${max}: ${storedBytes(brief)} bytes`);
+    // The store adds a version and a hash (about 100 bytes) on top of what the fit measured.
+    assert.ok(stored(brief) - storedBytes(brief) < 120);
+    if (brief.stats.trimmedLists) cutAtLeastOnce = true;
+  }
+  assert.ok(cutAtLeastOnce);
+});
+
+test('size fit: a whole list that fits is restored whole, though its stats entry then disappears', () => {
+  const oos = [...Array.from({ length: 11 }, (_, i) => filler(i, 300)), 'a'];
+  const edits = [{ kind: 'text', target: '/', ask: filler(0, 200) }, { kind: 'text', target: '/', ask: filler(1, 20000) }];
+  const make = (directives) => ({ ...emptyBrief(), directives: Array.from({ length: directives }, (_, i) => ({ id: `d${i}`, ask: filler(i, 900), status: 'accepted' })), profile: { schema: 'asoldi.brief.profile/1', website: { edits: [...edits], outOfScope: [...oos] } } });
+  // The state after the directives were cut to 200 and edits stays at one row: its size is the limit.
+  const target = make(200);
+  target.profile.website.edits = edits.slice(0, 1);
+  target.stats.trimmedLists = { 'website.edits': { kept: 1, total: 2 } };
+  const max = storedBytes(target);
+  const brief = make(300);
+  fitBriefSize(brief, max);
+  assert.equal(brief.profile.website.outOfScope.length, 12);
+  assert.deepEqual(brief.stats.trimmedLists, { 'website.edits': { kept: 1, total: 2 } });
+  assert.ok(storedBytes(brief) <= max);
+});
+
+test('size fit: a menu row never points at a new page that stays cut', () => {
+  for (let max = 40_000; max <= 70_000; max += 211) {
+    const brief = { ...emptyBrief(), profile: { schema: 'asoldi.brief.profile/1', website: {
+      pages: { new: Array.from({ length: 300 }, (_, i) => ({ title: filler(i, 240), route: `/ny-${i}`, cloneFrom: '' })) },
+      routing: { nav: Array.from({ length: 300 }, (_, i) => ({ label: `Ny ${i}`, route: `/ny-${i}` })) },
+      outOfScope: Array.from({ length: 900 }, (_, i) => filler(i, 220)),
+    } } };
+    fitBriefSize(brief, max);
+    const { pages, routing } = brief.profile.website;
+    const have = new Set(pages.new.map((page) => page.route));
+    assert.deepEqual(routing.nav.filter((row) => !have.has(row.route)), [], `${max}`);
+    assert.ok(storedBytes(brief) <= max);
+  }
 });
