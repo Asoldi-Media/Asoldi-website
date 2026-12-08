@@ -593,3 +593,251 @@ test('the parse memo is empty after a profile is built, also after a throw', () 
   sameSocialAccount('https://www.instagram.com/kari.frisor', '@ola.ror');
   assert.equal(profileMemoSize(), 0);
 });
+
+// Tab pages of an account, short hosts and x.com / twitter.com: the same account in more forms, still read conservatively.
+test('a tab page of an account is the same account as its main page', () => {
+  const same = [
+    ['https://www.instagram.com/kari.frisor/reels/', 'https://www.instagram.com/kari.frisor'],
+    ['https://www.instagram.com/kari.frisor/tagged/', 'instagram.com/Kari.Frisor/'],
+    ['https://www.instagram.com/kari.frisor/guides/', 'https://www.instagram.com/kari.frisor/guide/'],
+    ['https://www.facebook.com/karifrisor/about', 'https://www.facebook.com/karifrisor'],
+    ['https://www.facebook.com/karifrisor/photos/', 'https://m.facebook.com/KariFrisor/reviews'],
+    ['https://www.facebook.com/karifrisor/followers', 'https://www.facebook.com/karifrisor/live/'],
+    ['https://www.facebook.com/profile.php?id=100000000000001&sk=about', 'https://www.facebook.com/profile.php?id=100000000000001'],
+    ['https://www.facebook.com/profile.php?id=100000000000001&sk=about', 'https://www.facebook.com/people/Fiktiv-A/100000000000001/'],
+    ['https://www.facebook.com/pg/karifrisor/about/', 'https://www.facebook.com/karifrisor'],
+    ['https://www.youtube.com/@kari-frisor/videos', 'https://www.youtube.com/@kari-frisor'],
+    ['https://www.youtube.com/@kari-frisor/shorts', 'youtube.com/@Kari-Frisor/podcasts'],
+    ['https://www.youtube.com/c/kari-frisor/featured', 'https://www.youtube.com/c/kari-frisor'],
+    ['https://www.youtube.com/user/kari/playlists', 'https://www.youtube.com/user/kari/community'],
+    ['https://www.youtube.com/channel/UCfiktivAAA/streams', 'https://www.youtube.com/channel/UCfiktivAAA'],
+    ['https://www.linkedin.com/company/fiktiv-firma/about/', 'https://www.linkedin.com/company/fiktiv-firma'],
+    ['https://www.linkedin.com/company/fiktiv-firma/posts/?feedView=all', 'https://no.linkedin.com/company/fiktiv-firma/jobs'],
+    ['https://www.linkedin.com/school/fiktiv-skole/people/', 'https://www.linkedin.com/school/fiktiv-skole'],
+    ['https://www.linkedin.com/showcase/fiktiv-linje/life', 'https://www.linkedin.com/showcase/fiktiv-linje/mycompany/'],
+    ['https://www.linkedin.com/in/kari-frisor/details/experience/', 'https://www.linkedin.com/in/kari-frisor'],
+    ['https://www.linkedin.com/in/kari-frisor/recent-activity/all/', 'https://no.linkedin.com/in/kari-frisor/details/skills'],
+    ['https://instagr.am/kari.frisor', 'https://www.instagram.com/kari.frisor/'],
+    ['https://instagr.am/kari.frisor/reels', 'instagram.com/kari.frisor'],
+  ];
+  for (const [a, b] of same) {
+    assert.equal(sameSocialAccount(a, b), true, `${a} ~ ${b}`);
+    assert.equal(sameSocialAccount(b, a), true, `${b} ~ ${a}`);
+  }
+  assert.deepEqual(socialAccount('https://www.youtube.com/@kari/videos'), socialAccount('https://www.youtube.com/@kari'));
+  assert.deepEqual(socialAccount('https://www.youtube.com/channel/UCfiktivAAA/videos'), { platform: 'youtube.com', handle: 'channel/UCfiktivAAA' });
+  assert.deepEqual(socialAccount('https://www.linkedin.com/company/fiktiv-firma/about'), { platform: 'linkedin.com', handle: 'company/fiktiv-firma' });
+  assert.deepEqual(socialAccount('https://www.linkedin.com/in/Kari-Frisor/details/experience'), { platform: 'linkedin.com', handle: 'in/kari-frisor' });
+  assert.deepEqual(socialAccount('https://instagr.am/kari.frisor'), { platform: 'instagram.com', handle: 'kari.frisor' });
+});
+
+test('a tab page keeps its section and its handle: another handle, another section and a post are not the same account', () => {
+  const different = [
+    ['https://www.instagram.com/kari.frisor/reels/', 'https://www.instagram.com/ola.ror/reels/'],
+    ['https://www.instagram.com/kari.frisor/tagged/', 'https://www.instagram.com/ola.ror'],
+    ['https://instagr.am/kari.frisor', 'https://instagr.am/ola.ror'],
+    ['https://www.facebook.com/karifrisor/about', 'https://www.facebook.com/olaror/about'],
+    ['https://www.facebook.com/karifrisor/photos', 'https://www.facebook.com/olaror'],
+    ['https://www.facebook.com/profile.php?id=100000000000001&sk=about', 'https://www.facebook.com/profile.php?id=100000000000002&sk=about'],
+    ['https://www.youtube.com/@kari/videos', 'https://www.youtube.com/@ola/videos'],
+    ['https://www.youtube.com/@kari/videos', 'https://www.youtube.com/user/kari/videos'],
+    ['https://www.youtube.com/c/kari/about', 'https://www.youtube.com/user/kari/about'],
+    ['https://www.youtube.com/channel/UCfiktivAAA/videos', 'https://www.youtube.com/channel/UCfiktivaaa/videos'],
+    ['https://www.linkedin.com/company/fiktiv-a/about', 'https://www.linkedin.com/company/fiktiv-b/about'],
+    ['https://www.linkedin.com/company/kari-frisor/about', 'https://www.linkedin.com/in/kari-frisor'],
+    ['https://www.linkedin.com/showcase/kari-frisor/posts', 'https://www.linkedin.com/company/kari-frisor/posts'],
+    ['https://www.linkedin.com/in/kari-frisor/details/experience', 'https://www.linkedin.com/in/ola-ror/details/experience'],
+    ['https://www.linkedin.com/in/kari-frisor/recent-activity/all', 'https://www.linkedin.com/company/kari-frisor'],
+  ];
+  for (const [a, b] of different) assert.equal(sameSocialAccount(a, b), false, `${a} vs ${b}`);
+  // A post, a photo or any other second segment names no account, and no account is never the same as another.
+  const posts = [
+    'https://www.instagram.com/kari.frisor/p/AAA111/',
+    'https://www.instagram.com/kari.frisor/reel/AAA111/',
+    'https://www.instagram.com/kari.frisor/reels/AAA111/',
+    'https://www.instagram.com/kari.frisor/followers/',
+    'https://www.facebook.com/karifrisor/posts/100000000000001',
+    'https://www.facebook.com/karifrisor/photos/a.1/2',
+    'https://www.facebook.com/karifrisor/videos/100000000000001',
+    'https://www.facebook.com/karifrisor/status/1',
+    'https://www.facebook.com/karifrisor/settings',
+    'https://www.facebook.com/photo.php?fbid=100000000000001',
+    'https://www.facebook.com/profile.php?sk=about',
+    'https://www.facebook.com/groups/123456/about',
+    'https://www.facebook.com/events/about',
+    'https://www.youtube.com/@kari/videos/AAA111',
+    'https://www.youtube.com/@kari/store',
+    'https://www.youtube.com/channel/UCfiktivAAA/search',
+    'https://www.youtube.com/watch/videos',
+    'https://www.linkedin.com/company/fiktiv-firma/posts/fiktiv-innlegg-100000000000001',
+    'https://www.linkedin.com/company/fiktiv-firma/admin',
+    'https://www.linkedin.com/in/kari-frisor/about',
+    'https://www.linkedin.com/in/kari-frisor/overlay/photo',
+    'https://www.linkedin.com/in/kari-frisor/details/a/b/c/d',
+    'https://www.linkedin.com/posts/kari-frisor_fiktiv-innlegg-activity-1000000000000000001',
+    'https://www.linkedin.com/feed/update/urn:li:activity:1000000000000000001/',
+    'https://www.tiktok.com/@kari.frisor/video/100000000000001',
+    'https://instagr.am/p/AAA111/',
+  ];
+  for (const link of posts) {
+    assert.equal(socialAccount(link).handle, '', link);
+    assert.equal(sameSocialAccount(link, 'https://www.instagram.com/kari.frisor'), false, link);
+  }
+  assert.equal(sameSocialAccount('https://www.instagram.com/p/AAA111/', 'https://instagr.am/p/BBB222/'), false);
+});
+
+test('x.com and twitter.com are one platform, an account page and its tabs are one account', () => {
+  const same = [
+    ['https://twitter.com/KariFrisor', 'https://x.com/karifrisor'],
+    ['https://mobile.twitter.com/karifrisor/', 'https://www.x.com/KariFrisor'],
+    ['https://www.twitter.com/karifrisor?lang=nb', 'https://x.com/karifrisor/'],
+    ['https://x.com/karifrisor/with_replies', 'https://twitter.com/karifrisor'],
+    ['https://x.com/karifrisor/media', 'https://mobile.twitter.com/KariFrisor/likes'],
+    ['https://twitter.com/karifrisor/highlights', 'https://x.com/karifrisor/articles/'],
+    ['twitter.com/karifrisor', 'x.com/karifrisor'],
+    ['https://twitter.com/Kari_Frisor/with_replies', 'https://twitter.com/kari_frisor'],
+  ];
+  for (const [a, b] of same) assert.equal(sameSocialAccount(a, b), true, `${a} ~ ${b}`);
+  assert.deepEqual(socialAccount('https://twitter.com/KariFrisor'), { platform: 'x.com', handle: 'karifrisor' });
+  assert.deepEqual(socialAccount('https://mobile.twitter.com/karifrisor/media'), { platform: 'x.com', handle: 'karifrisor' });
+  // A bare handle kept under socials.twitter or socials.x is the x.com account; under another platform it is not.
+  assert.equal(sameSocialAccount('@KariFrisor', 'https://twitter.com/karifrisor', 'x.com', ''), true);
+  assert.equal(sameSocialAccount('https://x.com/karifrisor/media', 'karifrisor', '', 'x.com'), true);
+  assert.equal(sameSocialAccount('@karifrisor', 'https://x.com/karifrisor', 'instagram.com', ''), false);
+  assert.equal(sameSocialAccount('@karifrisor', 'https://x.com/karifrisor'), false);
+});
+
+test('on x.com another handle, a post, a reserved word and another subdomain are not the same account', () => {
+  const different = [
+    ['https://twitter.com/karifrisor', 'https://x.com/olaror'],
+    ['https://x.com/karifrisor/media', 'https://x.com/olaror/media'],
+    ['https://x.com/karifrisor', 'https://www.instagram.com/karifrisor'],
+    ['https://x.com/karifrisor/status/100000000000001', 'https://x.com/karifrisor'],
+    ['https://twitter.com/karifrisor/status/100000000000001', 'https://x.com/olaror/status/100000000000002'],
+  ];
+  for (const [a, b] of different) assert.equal(sameSocialAccount(a, b), false, `${a} vs ${b}`);
+  const none = [
+    'https://x.com/karifrisor/status/100000000000001',
+    'https://twitter.com/karifrisor/status/100000000000001/photo/1',
+    'https://x.com/karifrisor/following',
+    'https://x.com/karifrisor/status',
+    'https://x.com/i/web/status/100000000000001',
+    'https://x.com/i/flow/login',
+    'https://x.com/home',
+    'https://x.com/explore',
+    'https://x.com/search?q=fiktiv',
+    'https://twitter.com/intent/follow?screen_name=karifrisor',
+    'https://twitter.com/share?url=https%3A%2F%2Fexample.test',
+    'https://twitter.com/hashtag/fiktiv',
+    'https://x.com/settings/account',
+    'https://x.com/messages',
+    'https://x.com/notifications',
+    'https://x.com/login',
+    'https://x.com/signup',
+    'https://x.com/tos',
+    'https://x.com/privacy',
+    'https://x.com/compose/post',
+    'https://x.com/status',
+    'https://x.com/home/media',
+    'https://x.com/status/media',
+    'https://help.x.com/karifrisor',
+    'https://developer.twitter.com/karifrisor',
+    'https://x.com/',
+  ];
+  for (const link of none) {
+    assert.equal(socialAccount(link).handle, '', link);
+    assert.equal(sameSocialAccount(link, 'https://x.com/karifrisor'), false, link);
+  }
+  assert.equal(sameSocialAccount('https://x.com/status/media', 'https://x.com/home/media'), false);
+  // Another host that only looks like x.com is another host.
+  assert.equal(sameSocialAccount('https://twitter.test/karifrisor', 'https://x.com/karifrisor'), false);
+  assert.equal(sameSocialAccount('https://max.com/karifrisor', 'https://x.com/karifrisor'), false);
+});
+
+test('two calls on the same account in tab and short-host forms are no conflict, another account or a post is', () => {
+  const pairs = [
+    ['socials.instagram', 'https://www.instagram.com/kari.frisor/reels/', 'https://instagr.am/kari.frisor', 'filled'],
+    ['socials.instagram', 'https://www.instagram.com/kari.frisor/tagged/', 'https://www.instagram.com/ola.ror/tagged/', 'conflict'],
+    ['socials.facebook', 'https://www.facebook.com/karifrisor/about', 'https://www.facebook.com/karifrisor/photos', 'filled'],
+    ['socials.facebook', 'https://www.facebook.com/profile.php?id=100000000000001&sk=about', 'https://www.facebook.com/p/Fiktiv-A-100000000000001/', 'filled'],
+    ['socials.facebook', 'https://www.facebook.com/karifrisor/posts/100000000000001', 'https://www.facebook.com/karifrisor/posts/100000000000002', 'conflict'],
+    ['socials.youtube', 'https://www.youtube.com/@kari/videos', 'https://www.youtube.com/@kari/shorts', 'filled'],
+    ['socials.youtube', 'https://www.youtube.com/@kari/videos', 'https://www.youtube.com/user/kari/videos', 'conflict'],
+    ['socials.linkedin', 'https://www.linkedin.com/company/fiktiv-firma/about', 'https://no.linkedin.com/company/fiktiv-firma/posts', 'filled'],
+    ['socials.linkedin', 'https://www.linkedin.com/in/kari-frisor/details/experience', 'https://no.linkedin.com/in/kari-frisor/', 'filled'],
+    ['socials.linkedin', 'https://www.linkedin.com/company/fiktiv-a/about', 'https://www.linkedin.com/company/fiktiv-b/about', 'conflict'],
+  ];
+  for (const [path, a, b, status] of pairs) {
+    const profile = build({ items: [fact(path, a), fact(path, b, { meetingId: 'call-booker-1', purpose: 'booker' })], facts: { socials: { [path.split('.')[1]]: a } } });
+    assert.equal(profile.fieldStatus['business.socials'], status, `${a} vs ${b}`);
+  }
+});
+
+test('a call link on a tab page against the Kundedata link is no conflict on the same account and a conflict on another', () => {
+  const same = build({
+    items: [fact('socials.facebook', 'https://www.facebook.com/karifrisor/about')],
+    bank: { generalInfo: { facebookUrl: 'https://www.facebook.com/karifrisor' } },
+  });
+  assert.equal(same.fieldStatus['business.socials'], 'filled');
+  assert.equal(questionFor(same, 'business.socials'), undefined);
+  const other = build({
+    items: [fact('socials.facebook', 'https://www.facebook.com/olaror/about')],
+    bank: { generalInfo: { facebookUrl: 'https://www.facebook.com/karifrisor' } },
+  });
+  assert.equal(other.fieldStatus['business.socials'], 'conflict');
+  assert.equal(questionFor(other, 'business.socials').winner, 'portal');
+});
+
+test('Meta Business Suite links and non-account roots with a tab word name no account', () => {
+  const different = [
+    ['https://business.facebook.com/latest/posts?asset_id=111', 'https://business.facebook.com/latest/posts?asset_id=222'],
+    ['https://business.facebook.com/latest/posts?asset_id=111', 'https://business.facebook.com/latest/events?asset_id=111'],
+    ['https://business.facebook.com/latest?asset_id=111', 'https://business.facebook.com/latest?asset_id=222'],
+    ['https://www.facebook.com/me/about', 'https://www.facebook.com/me/photos'],
+    ['https://www.instagram.com/web/reels', 'https://www.instagram.com/web/tagged'],
+  ];
+  for (const [a, b] of different) assert.equal(sameSocialAccount(a, b), false, `${a} vs ${b}`);
+  for (const link of [
+    'https://business.facebook.com/latest',
+    'https://business.facebook.com/latest/posts?asset_id=111',
+    'https://www.facebook.com/me/about',
+    'https://www.facebook.com/me',
+    'https://www.instagram.com/web/reels',
+    'https://www.instagram.com/reels/tagged',
+    'https://www.facebook.com/photos/about',
+  ]) assert.equal(socialAccount(link).handle, '', link);
+  assert.equal(sameSocialAccount('https://www.facebook.com/latestfrisor/about', 'https://www.facebook.com/latestfrisor'), true);
+});
+
+test('a tab page whose query carries a post names no account', () => {
+  const none = [
+    'https://www.youtube.com/@kari/community?lb=AAA111',
+    'https://www.facebook.com/karifrisor/photos?fbid=100000000000001',
+    'https://www.facebook.com/karifrisor/videos?v=100000000000001',
+    'https://www.facebook.com/karifrisor/posts?story_fbid=100000000000001',
+    'https://www.facebook.com/karifrisor/photos?set=a.100000000000001',
+    'https://www.facebook.com/pg/karifrisor/photos?fbid=100000000000001',
+    'https://www.linkedin.com/company/fiktiv-firma/posts?v=1',
+    'https://www.instagram.com/kari.frisor/reels?v=1',
+    'https://x.com/karifrisor/media?fbid=1',
+  ];
+  for (const link of none) {
+    assert.equal(socialAccount(link).handle, '', link);
+    assert.equal(sameSocialAccount(link, link.replace(/\?.*$/, '')), false, link);
+  }
+  assert.equal(sameSocialAccount('https://www.facebook.com/karifrisor/photos?fbid=1', 'https://www.facebook.com/karifrisor/photos?fbid=2'), false);
+  // A query that is no post keeps the tab page on its account.
+  assert.equal(sameSocialAccount('https://www.facebook.com/karifrisor/photos?locale=nb_NO', 'https://www.facebook.com/karifrisor'), true);
+  assert.equal(sameSocialAccount('https://www.youtube.com/@kari/community?hl=nb', 'https://www.youtube.com/@kari'), true);
+});
+
+test('a Twitter or X label names x.com', () => {
+  assert.deepEqual(socialAccount('Twitter: @KariFrisor'), { platform: 'x.com', handle: 'karifrisor' });
+  assert.deepEqual(socialAccount('X: kari'), { platform: 'x.com', handle: 'kari' });
+  assert.equal(sameSocialAccount('Twitter: @KariFrisor', 'https://x.com/karifrisor/media'), true);
+  assert.equal(sameSocialAccount('X: kari', 'https://twitter.com/Kari'), true);
+  assert.equal(sameSocialAccount('X: kari', 'https://twitter.com/ola'), false);
+  assert.equal(sameSocialAccount('Twitter: kari', 'https://www.instagram.com/kari'), false);
+  assert.equal(sameSocialAccount('Twitter: kari', 'kari', '', 'instagram.com'), false);
+  assert.equal(sameSocialAccount('Twitter: kari', 'kari', '', 'x.com'), true);
+});
