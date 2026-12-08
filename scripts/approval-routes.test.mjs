@@ -291,6 +291,9 @@ test('dev-accept: a session of another run is refused, only a session in review 
     const cont = await call(base, 'POST', '/api/admin/sales/rt-1/continue', { headers: dev, body: {} });
     assert.equal(cont.status, 201);
     assert.equal(cont.body.job.kind, 'continue');
+    // The manual continue leaves the durable record the automatic step reads after the job store prunes it.
+    const record = sales.getSalesClientById('rt-1').delivery.autoContinue;
+    assert.deepEqual([record.runId, record.jobId, record.by], ['run-routes-0001', cont.body.job.id, 'developer:dev-example']);
   } finally {
     server.close();
   }

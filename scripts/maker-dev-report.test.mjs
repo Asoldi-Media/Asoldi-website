@@ -84,6 +84,7 @@ async function setup(t, { enabled = true } = {}) {
     [OTHER_CLIENT]: { id: OTHER_CLIENT, businessName: 'Syn Other AS', developerOwnerId: 'developer:dev-1', makerRun: { runId: OTHER_RUN } },
   };
   const writes = [];
+  const builds = [];
   const sales = {
     getSalesClientById: (id) => clients[id] || null,
     getSalesClients: () => Object.values(clients),
@@ -91,6 +92,7 @@ async function setup(t, { enabled = true } = {}) {
       writes.push({ id, dev });
       clients[id] = { ...clients[id], makerRun: { ...clients[id].makerRun, dev } };
     },
+    noteSalesDevBuilt: (id, info) => builds.push({ id, ...info }),
   };
   const current = { settings: defaultAutomationSettings() };
   if (enabled) current.settings = { ...current.settings, devReport: { enabled: true, mode: 'shadow', paused: null } };
@@ -119,7 +121,7 @@ async function setup(t, { enabled = true } = {}) {
     headers: { ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...headers },
     ...(raw !== undefined ? { body: raw } : body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
-  return { dir, current, writes, clients, call, token, otherToken, host, maker: { 'x-maker-host-token': token }, admin: { 'x-test-user': 'admin' } };
+  return { dir, current, writes, builds, clients, call, token, otherToken, host, maker: { 'x-maker-host-token': token }, admin: { 'x-test-user': 'admin' } };
 }
 
 const reportCase = (id) => fixture.reports.find((row) => row.id === id);
@@ -172,6 +174,8 @@ test('fixture reports: valid ones are stored with their summary, invalid ones an
   // The stored report round-trips and the summary on the client stays small and empty of arrays.
   const stored = reports.listReports(CLIENT_ID, { dataDir: hub.dir });
   assert.ok(stored.length >= 3);
+  assert.ok(hub.builds.length >= 1, 'a stored report leaves the durable build fact');
+  assert.deepEqual([hub.builds[0].id, hub.builds[0].runId, hub.builds[0].sessionId], [CLIENT_ID, RUN, SESSION]);
   const latest = hub.clients[CLIENT_ID].makerRun.dev;
   assert.ok(Buffer.byteLength(JSON.stringify(latest)) <= 2048);
   assert.equal(latest.render.routes, 0, 'a count, not the route list');
@@ -425,4 +429,22 @@ test('step keys cms, dev and dev-verify and the dev summary round-trip through t
   assert.equal(reread.makerRun.steps.dev, 'ready');
   assert.equal(sales.setSalesMakerRun('syn-steps', { dev: { injected: true } }, { devSteps: true }).makerRun.dev.sessionId, SESSION, 'a later patch leaves it alone');
   assert.equal(sales.setSalesMakerRun('syn-steps', { steps: { dev: 'idle' } }).makerRun.steps.dev, 'ready', 'a rep patch cannot change an agent token');
+});
+
+test('a stored failed or reverted report also leaves the durable build fact (the policy: any stored report counts)', async (t) => {
+  const hub = await setup(t);
+  const row = fixture.reports.find((entry) => entry.valid && entry.expect.stored && entry.route.runId === RUN);
+  assert.ok(row, 'a valid stored fixture report for the main run');
+  let index = 0;
+  for (const status of ['failed', 'reverted']) {
+    index += 1;
+    const body = structuredClone(row.body);
+    body.dev.status = status;
+    body.dev.sessionId = `ds_20261201_1000_f${index}`;
+    const res = await hub.call('POST', `/api/maker/runs/${RUN}/dev-report`, { headers: hub.maker, body });
+    assert.equal(res.status, 200, `${status}: ${JSON.stringify(await res.json())}`);
+    assert.equal(hub.writes.at(-1).dev.status, status);
+    assert.deepEqual([hub.builds.at(-1).runId, hub.builds.at(-1).sessionId], [RUN, body.dev.sessionId], status);
+  }
+  assert.equal(hub.builds.length, hub.writes.length, 'every stored report leaves the fact');
 });

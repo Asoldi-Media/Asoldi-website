@@ -68,9 +68,10 @@ function client(id, name) {
   };
 }
 
-const PILOTS = ['pc-up', 'pc-down', 'pc-over', 'pc-off', 'pc-shadow', 'pc-legal', 'pc-legacy'];
+const PILOTS = ['pc-cont', 'pc-up', 'pc-down', 'pc-over', 'pc-off', 'pc-shadow', 'pc-legal', 'pc-legacy'];
 writeFileSync(join(DATA_DIR, 'sales-clients.json'), JSON.stringify([
   client('pc-up', 'Fjellstue Kafe AS'),
+  client('pc-cont', 'Elvekanten Bakeri AS'),
   client('pc-down', 'Brygga Butikk AS'),
   client('pc-over', 'Solsiden Snekker AS'),
   client('pc-off', 'Vindheim Maler AS'),
@@ -80,6 +81,8 @@ writeFileSync(join(DATA_DIR, 'sales-clients.json'), JSON.stringify([
 ], null, 2));
 writeFileSync(join(DATA_DIR, 'sales-offers.json'), JSON.stringify([
   sentOffer('so-pc-up-1', 'pc-up', 1, '2026-10-21T09:00:00.000Z'),
+  sentOffer('so-pc-cont-1', 'pc-cont', 1, '2026-10-21T09:00:00.000Z'),
+  sentOffer('so-pc-cont-2', 'pc-cont', 2, '2026-10-24T09:00:00.000Z'),
   sentOffer('so-pc-up-2', 'pc-up', 2, '2026-10-24T09:00:00.000Z'),
   sentOffer('so-pc-down-3', 'pc-down', 3, '2026-10-21T09:00:00.000Z'),
   sentOffer('so-pc-over-1', 'pc-over', 1, '2026-10-21T09:00:00.000Z'),
@@ -173,6 +176,21 @@ test('upgrade: tier 1 signed, then a tier 2 offer accepted, changes the plan, th
   await signOn('pc-up', 'so-pc-up-2');
   assert.equal(sales.getSalesClientById('pc-up').sitePlan.history.length, 2);
   assert.equal(jobs.listJobs({ clientId: 'pc-up', fresh: true }).length, 1);
+});
+
+test('a plan change that asks for a continue job leaves the durable continue record on the client', async () => {
+  await signOn('pc-cont', 'so-pc-cont-1');
+  sales.updateSalesClient('pc-cont', { makerRun: { runId: 'run-pc-cont-0001' } });
+  // An announced preview puts the client at client_preview, so the upgrade asks for a new continue job too.
+  sales.setSalesDelivery('pc-cont', { events: { previewReady: { at: '2026-10-25T09:00:00.000Z', previewHash: 'a'.repeat(64) } } });
+  await signOn('pc-cont', 'so-pc-cont-2');
+  const queued = jobs.listJobs({ clientId: 'pc-cont', fresh: true, kind: 'continue' });
+  assert.equal(queued.length, 1);
+  assert.equal(queued[0].input.includeDev, true);
+  const record = sales.getSalesClientById('pc-cont').delivery.autoContinue;
+  assert.equal(record.runId, 'run-pc-cont-0001');
+  assert.equal(record.jobId, queued[0].id);
+  assert.equal(record.by, queued[0].createdBy);
 });
 
 test('an accepted upgrade rebinds the client to the new offer\'s catalog version and keeps the notice', async () => {

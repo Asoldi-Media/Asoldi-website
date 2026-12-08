@@ -29,7 +29,8 @@
 // 9: settings keys for the developer board view, developer report, client purge and legal clause switches.
 // 10: settings keys for the client approval, fleet rollout, e-mail health and admin, one-time purchase, change quote and inbox contract accept switches.
 // 11: settings keys for the publish request and payments-live switches.
-export const VOCAB_VERSION = 11;
+// 12: settings keys for the automatic continue switch (delivery.autoContinue); it is release-gated.
+export const VOCAB_VERSION = 12;
 
 function freezeList(list) {
   return Object.freeze(list.map((item) => (item && typeof item === 'object' ? Object.freeze({ ...item }) : item)));
@@ -535,6 +536,9 @@ export const SETTINGS_KEYS = Object.freeze({
   deliveryLoopEnabled: 'delivery.loop.enabled',
   deliveryLoopMode: 'delivery.loop.mode',
   deliveryLoopPaused: 'delivery.loop.paused',
+  deliveryAutoContinueEnabled: 'delivery.autoContinue.enabled',
+  deliveryAutoContinueMode: 'delivery.autoContinue.mode',
+  deliveryAutoContinuePaused: 'delivery.autoContinue.paused',
   // gate: the delivery gate switch (off by default; shadow only for now)
   gateEnabled: 'gate.enabled',
   gateMode: 'gate.mode',
@@ -687,6 +691,7 @@ export const RELEASE_GATED_SWITCHES = Object.freeze([
   // --- end iteration
   // release suite: the other delivery spine switches
   'delivery.loop',
+  'delivery.autoContinue',
   'gate',
   'privacy.purge',
   // end release suite

@@ -617,3 +617,28 @@ test('daily snapshot: one dated copy per day, the newest 7 kept', () => {
   assert.equal(files.at(-1), '2026-11-10.json');
   assert.equal(JSON.parse(readFileSync(join(dir, files.at(-1)), 'utf8')).jobs.length, 1);
 });
+
+test('admin route: clearing the automatic continue marker writes an audit row each time and always sets the cut-off', async (t) => {
+  resetJobs();
+  seedClients(baseClients());
+  loopOn();
+  const app = routeApp();
+  const { base, close } = await serve(app);
+  t.after(close);
+  const clear = (id) => fetch(`${base}/api/admin/delivery/auto-continue/${id}/clear`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+  assert.equal((await clear('cl-missing')).status, 404);
+  sales.setSalesDelivery('cl-linked', { autoContinue: { runId: 'run-linked-0001', jobId: 'job_abcdefgh12', at: '2026-11-02T09:00:00.000Z' } });
+  assert.equal(sales.getSalesClientById('cl-linked').delivery.autoContinue.runId, 'run-linked-0001');
+  const first = await clear('cl-linked');
+  assert.equal(first.status, 200);
+  assert.equal((await first.json()).cleared, true);
+  assert.equal(sales.getSalesClientById('cl-linked').delivery.autoContinue.runId, '');
+  const rows = readDeliveryAudit().filter((row) => row.kind === 'auto-continue-clear' && row.clientId === 'cl-linked');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].by, 'admin:admin');
+  const second = await (await clear('cl-linked')).json();
+  assert.deepEqual([second.cleared, second.hadRecord], [true, false], 'a second clear only moves the cut-off');
+  assert.equal(readDeliveryAudit().filter((row) => row.kind === 'auto-continue-clear').length, 2);
+  const cutOff = await (await clear('cl-auto')).json();
+  assert.deepEqual([cutOff.cleared, cutOff.hadRecord], [true, false], 'a client with no record gets the cut-off too');
+});
