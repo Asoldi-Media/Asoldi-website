@@ -729,3 +729,77 @@ test('a client whose developed build was approved gets no second job: the contin
   const decision = stepLib.evaluateAutoContinue(realClient(), { now: T0 + 40 * DAY, settings: settingsObject() });
   assert.ok(decision.reasons.includes('already-requested') && decision.reasons.includes('preview-announced-for-job'), JSON.stringify(decision.reasons));
 });
+
+// ── a finished build of an earlier run is not built again for a newly linked run ──
+
+async function builtAnnouncedApproved(approve) {
+  seedRealStore();
+  const jobId = runRealJob('continue', {}, 'developer:dev-one', T0 - 10 * DAY, T0 - 9 * DAY);
+  await stageTick(T0 - 9 * DAY + 1000);
+  salesLib.setSalesDelivery('pilot-one', { events: {
+    previewReady: { at: iso(T0 - 8 * DAY), previewHash: HASH, jobId, variant: 'first' },
+    ...(approve ? { approval: { at: iso(T0 - 7 * DAY), by: 'client', source: 'portal', previewHash: HASH } } : {}),
+  } });
+  await stageTick(T0 - 7 * DAY + 1000);
+  return jobId;
+}
+
+for (const approve of [false, true]) {
+  test(`run A built and announced${approve ? ' and approved' : ''}, then run B is linked: no new job, before and after the job store prunes`, async () => {
+    await builtAnnouncedApproved(approve);
+    salesLib.updateSalesClient('pilot-one', { makerRun: { ...realClient().makerRun, runId: 'run-pilot-two' } });
+    for (const now of [T0, T0 + 60_000]) {
+      const result = await autoStepReal(now);
+      assert.equal(result.decision, 'skip', JSON.stringify(result.reasons));
+      assert.ok(result.reasons.includes('preview-announced-for-job') && result.reasons.includes('history:dev_review'), JSON.stringify(result.reasons));
+    }
+    jobsLib.enqueueJob({ salesClientId: 'other-one', kind: 'materials_sync', input: {}, createdBy: 'other' }, { dataDir, now: T0 + 40 * DAY });
+    clearJsonCacheForTests();
+    assert.equal(jobsLib.listJobs({ dataDir, clientId: 'pilot-one', fresh: true }).length, 0, 'the finished job is pruned');
+    await stageTick(T0 + 40 * DAY + 1000);
+    const later = await autoStepReal(T0 + 40 * DAY + 2000);
+    assert.equal(later.decision, 'skip', JSON.stringify(later.reasons));
+    assert.equal(continueJobs().length, 0);
+  });
+}
+
+test('a live client unlinked and relinked to another run 40 days later gets no new job', () => {
+  const live = readyClient('pilot-one', {
+    makerRun: { runId: 'run-pilot-two' },
+    delivery: {
+      gate: { devComplete: true },
+      autoContinue: { runId: 'run-pilot-one', jobId: 'job_gone00003', at: iso(T0 - 80 * DAY), by: 'auto-continue' },
+      stage: 'live',
+      stageAt: iso(T0 - 50 * DAY),
+      history: [
+        { from: 'gate', to: 'developing', at: iso(T0 - 80 * DAY) },
+        { from: 'developing', to: 'dev_review', at: iso(T0 - 70 * DAY) },
+        { from: 'dev_review', to: 'live', at: iso(T0 - 50 * DAY) },
+      ],
+    },
+  });
+  const decision = stepLib.evaluateAutoContinue(live, { now: T0, settings: settingsObject() });
+  assert.equal(decision.eligible, false);
+  assert.ok(decision.reasons.includes('stored-stage:live') && decision.reasons.includes('history:dev_review'), JSON.stringify(decision.reasons));
+});
+
+test('under the other-run cut-off a build that never finished is ignored; a finished one is not', () => {
+  const record = { runId: 'run-pilot-one', jobId: 'job_gone00004', at: iso(T0 - 5 * DAY), by: 'auto-continue' };
+  const base = (history, stage) => readyClient('pilot-one', { makerRun: { runId: 'run-pilot-two' }, delivery: { gate: { devComplete: true }, autoContinue: record, stage, stageAt: iso(T0 - 4 * DAY), history } });
+  const unfinished = base([{ from: 'gate', to: 'developing', at: iso(T0 - 4 * DAY) }], 'developing');
+  assert.deepEqual(stepLib.evaluateAutoContinue(unfinished, { now: T0, settings: settingsObject() }).reasons, [], 'a cancelled build of run A allows run B');
+  const finished = base([{ from: 'gate', to: 'developing', at: iso(T0 - 4 * DAY) }, { from: 'developing', to: 'dev_review', at: iso(T0 - 3 * DAY) }], 'dev_review');
+  assert.ok(stepLib.evaluateAutoContinue(finished, { now: T0, settings: settingsObject() }).reasons.includes('history:dev_review'));
+});
+
+test('the developer agent step tokens count as a build; an existing custom site alone does not', async () => {
+  resetData();
+  const settings = settingsObject();
+  for (const [name, steps] of [['dev ready', { dev: 'ready' }], ['dev partial', { dev: 'partial' }], ['dev-verify ready', { 'dev-verify': 'ready' }]]) {
+    const client = readyClient('pilot-one', { makerRun: { runId: 'run-pilot-one', steps } });
+    const decision = stepLib.evaluateAutoContinue(client, { now: T0, settings });
+    assert.ok(decision.reasons.includes('dev-step'), `${name}: ${JSON.stringify(decision.reasons)}`);
+  }
+  const custom = readyClient('pilot-one', { makerRun: { runId: 'run-pilot-one', customSite: { exists: true, previewPath: '/preview/run-pilot-one/custom' }, steps: { dev: 'idle' } } });
+  assert.deepEqual(stepLib.evaluateAutoContinue(custom, { now: T0, settings }).reasons, []);
+});
