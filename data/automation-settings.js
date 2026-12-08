@@ -247,6 +247,12 @@ export function defaultAutomationSettings() {
       dfsLedger: { enabled: false, paused: null },
       recordPull: { enabled: false, paused: null },
       blogQueue: { enabled: false, mode: 'shadow', paused: null },
+      // linkNetwork: partner links between client sites. Off: the partner route answers 404 and
+      // site-config has no linkNetwork field. Shadow: the assignment is stored and not served.
+      // Auto: a site on the blog-scheduler allow-list is told to ask for its links.
+      // The suite vocabulary names these two paths in the release-wiring pass. Until then the hub
+      // keeps them here so the defaults stay valid without editing packages/suite.
+      linkNetwork: { enabled: false, mode: 'shadow', paused: null },
     },
     // delivery loop: the 60 s delivery tick and the Maker job queue. Off by default; 'shadow'
     // records what the tick would do, 'auto' acts for pilot clients only (lib/spine-mode.js).
@@ -456,6 +462,12 @@ function leafPaths(obj, prefix = '') {
 const LEAF_OBJECT_PATHS = [/^releases$/, /\.paused$/, /^inbox\.autoActions$/, /^inbox\.autoReply$/];
 const REPLACE_OBJECT_PATHS = [/^releases$/, /\.paused$/];
 
+/** seo.linkNetwork leaves. Named in the suite vocabulary by the release-wiring pass, not before. */
+export const LINK_NETWORK_SETTING_PATHS = Object.freeze([
+  'seo.linkNetwork.enabled',
+  'seo.linkNetwork.mode',
+]);
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i;
 const DOMAIN_RE = /^(?=.{1,253}$)([a-z0-9-]+\.)+[a-z]{2,}$/i;
 
@@ -487,6 +499,7 @@ const ENUMS = {
   // seo
   'seo.jobGating.mode': ['shadow', 'auto'],
   'seo.blogQueue.mode': ['shadow', 'auto'],
+  'seo.linkNetwork.mode': ['shadow', 'auto'],
   // delivery loop
   'delivery.loop.mode': ['shadow', 'auto'],
   'delivery.autoContinue.mode': ['shadow', 'auto'],
@@ -589,6 +602,7 @@ const BOOLEANS = new Set([
   'seo.dfsLedger.enabled',
   'seo.recordPull.enabled',
   'seo.blogQueue.enabled',
+  'seo.linkNetwork.enabled',
   // delivery loop
   'delivery.loop.enabled',
   'delivery.autoContinue.enabled',
@@ -980,6 +994,15 @@ export function validateAutomationSettings(patch, { current = null, by = '', now
     else value.clientApproval.paused = paused;
   }
   // --- end client approval
+  // --- link network
+  if (isPlainObject(value.seo?.linkNetwork)) {
+    const mode = normalizeAutomationMode(value.seo.linkNetwork.mode);
+    if (mode) value.seo.linkNetwork.mode = mode;
+    const paused = normalizePaused(value.seo.linkNetwork.paused, { by, now });
+    if (paused === undefined) fail('seo.linkNetwork.paused', 'Must be null or {reason}.');
+    else value.seo.linkNetwork.paused = paused;
+  }
+  // --- end link network
   // --- legal clauses
   if (isPlainObject(value.legalClauses)) {
     const paused = normalizePaused(value.legalClauses.paused, { by, now });
