@@ -430,3 +430,21 @@ test('step keys cms, dev and dev-verify and the dev summary round-trip through t
   assert.equal(sales.setSalesMakerRun('syn-steps', { dev: { injected: true } }, { devSteps: true }).makerRun.dev.sessionId, SESSION, 'a later patch leaves it alone');
   assert.equal(sales.setSalesMakerRun('syn-steps', { steps: { dev: 'idle' } }).makerRun.steps.dev, 'ready', 'a rep patch cannot change an agent token');
 });
+
+test('a stored failed or reverted report also leaves the durable build fact (the policy: any stored report counts)', async (t) => {
+  const hub = await setup(t);
+  const row = fixture.reports.find((entry) => entry.valid && entry.expect.stored && entry.route.runId === RUN);
+  assert.ok(row, 'a valid stored fixture report for the main run');
+  let index = 0;
+  for (const status of ['failed', 'reverted']) {
+    index += 1;
+    const body = structuredClone(row.body);
+    body.dev.status = status;
+    body.dev.sessionId = `ds_20261201_1000_f${index}`;
+    const res = await hub.call('POST', `/api/maker/runs/${RUN}/dev-report`, { headers: hub.maker, body });
+    assert.equal(res.status, 200, `${status}: ${JSON.stringify(await res.json())}`);
+    assert.equal(hub.writes.at(-1).dev.status, status);
+    assert.deepEqual([hub.builds.at(-1).runId, hub.builds.at(-1).sessionId], [RUN, body.dev.sessionId], status);
+  }
+  assert.equal(hub.builds.length, hub.writes.length, 'every stored report leaves the fact');
+});

@@ -618,7 +618,7 @@ test('daily snapshot: one dated copy per day, the newest 7 kept', () => {
   assert.equal(JSON.parse(readFileSync(join(dir, files.at(-1)), 'utf8')).jobs.length, 1);
 });
 
-test('admin route: clearing the automatic continue marker writes one audit row, a second clear changes nothing', async (t) => {
+test('admin route: clearing the automatic continue marker writes an audit row each time and always sets the cut-off', async (t) => {
   resetJobs();
   seedClients(baseClients());
   loopOn();
@@ -637,6 +637,8 @@ test('admin route: clearing the automatic continue marker writes one audit row, 
   assert.equal(rows.length, 1);
   assert.equal(rows[0].by, 'admin:admin');
   const second = await (await clear('cl-linked')).json();
-  assert.equal(second.cleared, false);
-  assert.equal(readDeliveryAudit().filter((row) => row.kind === 'auto-continue-clear').length, 1);
+  assert.deepEqual([second.cleared, second.hadRecord], [true, false], 'a second clear only moves the cut-off');
+  assert.equal(readDeliveryAudit().filter((row) => row.kind === 'auto-continue-clear').length, 2);
+  const cutOff = await (await clear('cl-auto')).json();
+  assert.deepEqual([cutOff.cleared, cutOff.hadRecord], [true, false], 'a client with no record gets the cut-off too');
 });

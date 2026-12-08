@@ -636,11 +636,13 @@ test('a new makerRun.runId is a new decision: with the stage step run in between
 test('the admin clear, with the stage step run in between, allows exactly one more request and writes one audit row', async () => {
   const first = await askCancelPrune();
   assert.deepEqual(stepLib.clearAutoContinueMarker('missing-one', { by: 'admin:test', sales: salesLib, dataDir }), { ok: false, status: 404, code: 'unknown-client', cleared: false });
-  assert.deepEqual(stepLib.clearAutoContinueMarker('pilot-one', { by: 'admin:test', sales: salesLib, dataDir, now: T0 + 500 }), { ok: true, status: 200, cleared: true });
+  assert.deepEqual(stepLib.clearAutoContinueMarker('pilot-one', { by: 'admin:test', sales: salesLib, dataDir, now: T0 + 500 }), { ok: true, status: 200, cleared: true, hadRecord: true });
   const rows = readDeliveryAudit({ dataDir, month: new Date().toISOString().slice(0, 7) }).filter((row) => row.kind === 'auto-continue-clear');
   assert.equal(rows.length, 1);
   assert.deepEqual([rows[0].clientId, rows[0].by, rows[0].jobId], ['pilot-one', 'admin:test', first.jobId]);
-  assert.equal(stepLib.clearAutoContinueMarker('pilot-one', { by: 'admin:test', sales: salesLib, dataDir, now: T0 + 600 }).cleared, false, 'a second clear changes nothing');
+  const again = stepLib.clearAutoContinueMarker('pilot-one', { by: 'admin:test', sales: salesLib, dataDir, now: T0 + 600 });
+  assert.deepEqual([again.cleared, again.hadRecord], [true, false], 'a second clear only moves the cut-off');
+  assert.equal(readDeliveryAudit({ dataDir, month: new Date().toISOString().slice(0, 7) }).filter((row) => row.kind === 'auto-continue-clear').length, 2);
   const second = await autoStepReal(T0 + 1000);
   assert.equal(second.decision, 'requested', JSON.stringify(second.reasons));
   assert.equal(continueJobs().length, 1);
@@ -852,7 +854,7 @@ test('the admin clear allows exactly one request when the only build fact is old
   assert.equal(continueJobs().length, 1);
 });
 
-test('a dev report stored by the route and a preview announcement: only the report leaves the durable fact', () => {
+test('the build fact: a preview and its announcement write nothing; a new session or run moves it forward, repeats keep it, and it is audited', () => {
   seedRealStore();
   salesLib.setSalesMakerRunOwned('pilot-one', { previewPush: { at: iso(T0 - DAY), sha256: HASH, runId: 'run-pilot-one' } });
   const preview = approvalLib.markPreviewReady(realClient(), { sales: salesLib, by: 'dev', now: T0, jobs: [] });
@@ -862,10 +864,73 @@ test('a dev report stored by the route and a preview announcement: only the repo
   assert.equal(realClient().delivery.events.devBuiltAt, undefined, 'the preview steps write nothing');
   salesLib.noteSalesDevBuilt('pilot-one', { runId: 'run-pilot-one', sessionId: 'sess-r1', at: iso(T0) });
   const first = realClient().delivery.events.devBuiltAt;
-  salesLib.noteSalesDevBuilt('pilot-one', { runId: 'run-pilot-two', sessionId: 'sess-r2', at: iso(T0 + DAY) });
+  assert.equal(first.at, iso(T0));
+  salesLib.noteSalesDevBuilt('pilot-one', { runId: 'run-pilot-one', at: iso(T0 + DAY) });
+  assert.equal(realClient().delivery.events.devBuiltAt.at, first.at, 'a repeated callback without a session id keeps the time');
+  salesLib.noteSalesDevBuilt('pilot-one', { runId: 'run-pilot-one', sessionId: 'sess-r1', at: iso(T0 + 2 * DAY) });
+  assert.equal(realClient().delivery.events.devBuiltAt.at, first.at, 'the same session keeps the time');
+  salesLib.noteSalesDevBuilt('pilot-one', { runId: 'run-pilot-one', sessionId: 'sess-r2', at: iso(T0 + 3 * DAY) });
+  assert.equal(realClient().delivery.events.devBuiltAt.at, iso(T0 + 3 * DAY), 'a new session moves it forward');
+  salesLib.noteSalesDevBuilt('pilot-one', { runId: 'run-pilot-two', at: iso(T0 + 4 * DAY) });
   const later = realClient().delivery.events.devBuiltAt;
-  assert.equal(later.at, first.at, 'the first write keeps its time');
+  assert.equal(later.at, iso(T0 + 4 * DAY), 'another run moves it forward');
   assert.deepEqual([later.runId, later.sessionId], ['run-pilot-two', 'sess-r2']);
+  const rows = readDeliveryAudit({ dataDir, month: new Date().toISOString().slice(0, 7) }).filter((row) => row.kind === 'delivery' && row.reason === 'dev-built' && row.clientId === 'pilot-one');
+  assert.ok(rows.length >= 3 && rows.every((row) => row.by === 'maker'), 'each change leaves an audit row with ids only');
+});
+
+test('one failed Maker-direct session blocks, an admin clear then allows exactly one request, and a newer build fact stops it again', async () => {
+  seedRealStore();
+  setSettings(AUTO);
+  // The dev-report route's two writes for a session that failed.
+  salesLib.setSalesMakerRunDev('pilot-one', { sessionId: 'ds_failed0001', kind: 'initial', status: 'failed' });
+  salesLib.noteSalesDevBuilt('pilot-one', { runId: 'run-pilot-one', sessionId: 'ds_failed0001', at: iso(T0 - 30 * DAY) });
+  const blocked = await autoStepReal(T0 - 29 * DAY);
+  assert.ok(blocked.reasons.includes('dev-built'), JSON.stringify(blocked.reasons));
+  assert.equal(realClient().delivery.autoContinue, undefined, 'there is no record yet');
+  const cleared = stepLib.clearAutoContinueMarker('pilot-one', { by: 'admin:test', sales: salesLib, dataDir, now: T0 - 28 * DAY });
+  assert.deepEqual([cleared.cleared, cleared.hadRecord], [true, false]);
+  assert.equal(realClient().delivery.autoContinue.runId, '');
+  // The failed session's own summary on the run still blocks until the run is relinked.
+  salesLib.replaceSalesMakerRun('pilot-one', {});
+  salesLib.setSalesMakerRun('pilot-one', { runId: 'run-pilot-one' });
+  const asked = await autoStepReal(T0 - 27 * DAY);
+  assert.equal(asked.decision, 'requested', JSON.stringify(asked.reasons));
+  assert.equal(continueJobs().length, 1);
+  assert.equal((await autoStepReal(T0 - 26 * DAY)).decision, 'skip');
+  // A build fact newer than the clear stops a client whose record was cleared again.
+  stepLib.clearAutoContinueMarker('pilot-one', { by: 'admin:test', sales: salesLib, dataDir, now: T0 - 20 * DAY });
+  jobsLib.cancelJob(continueJobs()[0].id, { by: 'admin', dataDir, now: T0 - 19 * DAY, sales: salesLib });
+  jobsLib.enqueueJob({ salesClientId: 'other-one', kind: 'materials_sync', input: {}, createdBy: 'other' }, { dataDir, now: T0 + 40 * DAY });
+  clearJsonCacheForTests();
+  salesLib.noteSalesDevBuilt('pilot-one', { runId: 'run-pilot-one', sessionId: 'ds_accept0002', at: iso(T0 - 10 * DAY) });
+  const again = await autoStepReal(T0 + 40 * DAY);
+  assert.ok(again.reasons.includes('dev-built'), JSON.stringify(again.reasons));
+  assert.equal(continueJobs().length, 0);
+});
+
+test('a build after the clear stays counted when the run is unlinked: the build fact moves forward with a new session', async () => {
+  seedRealStore();
+  setSettings(AUTO);
+  const first = await autoStepReal(T0 - 40 * DAY);
+  assert.equal(first.decision, 'requested');
+  await stageTick(T0 - 40 * DAY + 500);
+  jobsLib.cancelJob(first.jobId, { by: 'admin', dataDir, now: T0 - 40 * DAY + 1000, sales: salesLib });
+  await stageTick(T0 - 40 * DAY + 2000);
+  // t2: a Maker-direct session fails; t3: an admin clear; t4: the developer's retry is accepted.
+  salesLib.setSalesMakerRunDev('pilot-one', { sessionId: 'ds_failed0001', kind: 'initial', status: 'failed' });
+  salesLib.noteSalesDevBuilt('pilot-one', { runId: 'run-pilot-one', sessionId: 'ds_failed0001', at: iso(T0 - 30 * DAY) });
+  stepLib.clearAutoContinueMarker('pilot-one', { by: 'admin:test', sales: salesLib, dataDir, now: T0 - 20 * DAY });
+  salesLib.setSalesMakerRunDev('pilot-one', { sessionId: 'ds_accept0002', kind: 'initial', status: 'accepted' });
+  salesLib.noteSalesDevBuilt('pilot-one', { runId: 'run-pilot-one', sessionId: 'ds_accept0002', at: iso(T0 - 10 * DAY) });
+  salesLib.replaceSalesMakerRun('pilot-one', {});
+  salesLib.setSalesMakerRun('pilot-one', { runId: 'run-pilot-two' });
+  for (const now of [T0, T0 + 60_000]) {
+    const result = await autoStepReal(now);
+    assert.equal(result.decision, 'skip', JSON.stringify(result.reasons));
+    assert.ok(result.reasons.includes('dev-built'), JSON.stringify(result.reasons));
+  }
+  assert.deepEqual(continueJobs().map((job) => job.id), [first.jobId], 'no second production build over the built site (only the cancelled first job)');
 });
 
 test('a fact with an unparsable time counts (fail safe) under no record, an old record and an admin clear', () => {

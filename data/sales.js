@@ -1970,7 +1970,8 @@ export function setSalesMakerRun(id, makerPatch = {}, options = {}) {
 /**
  * delivery.events.devBuiltAt = { at, runId, sessionId }: the durable fact that a production build ran in the
  * Maker. An unlink replaces makerRun and loses the step tokens and the dev summary; this fact stays on
- * delivery. The first write keeps its `at`; a later one only updates the run or session id. Written by the
+ * delivery. `at` is the time of the latest build fact: a new session id or another run moves it forward,
+ * repeated callbacks keep it. Written by the
  * authenticated Maker callback (a ready or partial steps.dev token) and the dev-report route, never by the
  * preview or its announcement. Returns the client.
  */
@@ -1978,13 +1979,15 @@ export function noteSalesDevBuilt(id, { runId = '', sessionId = '', at = nowIso(
   const current = getSalesClientById(id);
   if (!current) return null;
   const known = current.delivery?.events?.devBuiltAt;
-  const next = {
-    at: sanitizeText(known?.at) || at,
-    runId: sanitizeText(runId) || sanitizeText(known?.runId),
-    sessionId: sanitizeText(sessionId) || sanitizeText(known?.sessionId),
-  };
-  if (known && known.at === next.at && sanitizeText(known.runId) === next.runId && sanitizeText(known.sessionId) === next.sessionId) return current;
-  return setSalesDelivery(id, { events: { devBuiltAt: next } });
+  const nextRun = sanitizeText(runId) || sanitizeText(known?.runId);
+  const nextSession = sanitizeText(sessionId) || sanitizeText(known?.sessionId);
+  // A new session or another run is a new build fact, so `at` moves forward; repeated callbacks keep it.
+  const newer = !sanitizeText(known?.at)
+    || (sanitizeText(sessionId) && sanitizeText(sessionId) !== sanitizeText(known?.sessionId))
+    || (sanitizeText(runId) && sanitizeText(runId) !== sanitizeText(known?.runId));
+  const next = { at: newer ? at : sanitizeText(known.at), runId: nextRun, sessionId: nextSession };
+  if (known && sanitizeText(known.at) === next.at && sanitizeText(known.runId) === next.runId && sanitizeText(known.sessionId) === next.sessionId) return current;
+  return setSalesDelivery(id, { events: { devBuiltAt: next } }, { by: 'maker', reason: 'dev-built' });
 }
 
 /**
