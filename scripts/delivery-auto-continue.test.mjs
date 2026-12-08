@@ -390,41 +390,6 @@ test('a done, failed or cancelled continue job pruned after 31 days still means 
   }
 });
 
-test('a new makerRun.runId is a new decision and allows one more request', async () => {
-  resetData();
-  const client = readyClient();
-  const stub = salesStub([client]);
-  await askThenPrune(client, 'cancelled', stub);
-  client.makerRun = { runId: 'run-pilot-two' };
-  const { result } = await runStep(client, { settings: settingsObject(), sales: stub });
-  assert.equal(result.decision, 'requested');
-  assert.equal(continueJobs().length, 1);
-  assert.equal(continueJobs()[0].runId, 'run-pilot-two');
-  assert.equal(client.delivery.autoContinue.runId, 'run-pilot-two');
-  const again = await runStep(client, { settings: settingsObject(), sales: stub });
-  assert.equal(again.result.decision, 'skip');
-  assert.equal(continueJobs().length, 1);
-});
-
-test('a person clears the marker (admin action, one audit row) and the step may ask once more', async () => {
-  resetData();
-  const client = readyClient();
-  const stub = salesStub([client]);
-  const asked = await askThenPrune(client, 'failed', stub);
-  const blocked = await runStep(client, { settings: settingsObject(), sales: stub });
-  assert.ok(blocked.result.reasons.includes('already-requested'));
-  assert.deepEqual(stepLib.clearAutoContinueMarker('missing-one', { by: 'admin:test', sales: stub, dataDir }), { ok: false, status: 404, code: 'unknown-client', cleared: false });
-  const cleared = stepLib.clearAutoContinueMarker(client.id, { by: 'admin:test', sales: stub, dataDir });
-  assert.deepEqual(cleared, { ok: true, status: 200, cleared: true });
-  const rows = readDeliveryAudit({ dataDir, month: new Date().toISOString().slice(0, 7) }).filter((row) => row.kind === 'auto-continue-clear');
-  assert.equal(rows.length, 1);
-  assert.deepEqual([rows[0].clientId, rows[0].by, rows[0].jobId], [client.id, 'admin:test', asked.jobId]);
-  assert.equal(stepLib.clearAutoContinueMarker(client.id, { by: 'admin:test', sales: stub, dataDir }).cleared, false, 'a second clear changes nothing');
-  const again = await runStep(client, { settings: settingsObject(), sales: stub });
-  assert.equal(again.result.decision, 'requested');
-  assert.equal(continueJobs().length, 1);
-});
-
 // ── stage blind spots ────────────────────────────────────────────────────────
 
 test('work that already moved the stage on stops the step: a done iteration job, an active publish job, a dev session, a stored stage past the gate', async () => {
@@ -635,4 +600,132 @@ test('a client record that names an announced preview for a build or a stage pas
   const three = await runStep(preview, { settings, sales: salesStub([preview]) });
   assert.equal(three.result.decision, 'requested', JSON.stringify(three.result.reasons));
   assert.equal(continueJobs().length, 1);
+});
+
+/** The step's own request, the stage step writing 'developing', a person cancelling, the stage falling back, the prune. */
+async function askCancelPrune() {
+  seedRealStore();
+  const t1 = T0 - 40 * DAY;
+  const first = await autoStepReal(t1);
+  assert.equal(first.decision, 'requested', JSON.stringify(first.reasons));
+  await stageTick(t1 + 1000);
+  assert.ok(realClient().delivery.history.some((entry) => entry.to === 'developing'), 'the stage step recorded the build');
+  const cancelled = jobsLib.cancelJob(first.jobId, { by: 'admin', dataDir, now: t1 + 2000, sales: salesLib });
+  assert.equal(cancelled.status, 200);
+  await stageTick(t1 + 3000);
+  jobsLib.enqueueJob({ salesClientId: 'other-one', kind: 'materials_sync', input: {}, createdBy: 'other' }, { dataDir, now: T0 });
+  clearJsonCacheForTests();
+  assert.equal(jobsLib.listJobs({ dataDir, clientId: 'pilot-one', fresh: true }).length, 0, 'the cancelled job is pruned');
+  const blocked = await autoStepReal(T0);
+  assert.ok(blocked.reasons.includes('already-requested'));
+  return first;
+}
+
+test('a new makerRun.runId is a new decision: with the stage step run in between, it allows exactly one more request', async () => {
+  await askCancelPrune();
+  salesLib.updateSalesClient('pilot-one', { makerRun: { ...realClient().makerRun, runId: 'run-pilot-two' } });
+  const second = await autoStepReal(T0 + 1000);
+  assert.equal(second.decision, 'requested', JSON.stringify(second.reasons));
+  assert.deepEqual(continueJobs().map((job) => job.runId), ['run-pilot-two']);
+  assert.equal(realClient().delivery.autoContinue.runId, 'run-pilot-two');
+  await stageTick(T0 + 2000);
+  for (const now of [T0 + 3000, T0 + 60_000]) assert.equal((await autoStepReal(now)).decision, 'skip');
+  assert.equal(continueJobs().length, 1);
+});
+
+test('the admin clear, with the stage step run in between, allows exactly one more request and writes one audit row', async () => {
+  const first = await askCancelPrune();
+  assert.deepEqual(stepLib.clearAutoContinueMarker('missing-one', { by: 'admin:test', sales: salesLib, dataDir }), { ok: false, status: 404, code: 'unknown-client', cleared: false });
+  assert.deepEqual(stepLib.clearAutoContinueMarker('pilot-one', { by: 'admin:test', sales: salesLib, dataDir, now: T0 + 500 }), { ok: true, status: 200, cleared: true });
+  const rows = readDeliveryAudit({ dataDir, month: new Date().toISOString().slice(0, 7) }).filter((row) => row.kind === 'auto-continue-clear');
+  assert.equal(rows.length, 1);
+  assert.deepEqual([rows[0].clientId, rows[0].by, rows[0].jobId], ['pilot-one', 'admin:test', first.jobId]);
+  assert.equal(stepLib.clearAutoContinueMarker('pilot-one', { by: 'admin:test', sales: salesLib, dataDir, now: T0 + 600 }).cleared, false, 'a second clear changes nothing');
+  const second = await autoStepReal(T0 + 1000);
+  assert.equal(second.decision, 'requested', JSON.stringify(second.reasons));
+  assert.equal(continueJobs().length, 1);
+  await stageTick(T0 + 2000);
+  for (const now of [T0 + 3000, T0 + 60_000]) assert.equal((await autoStepReal(now)).decision, 'skip');
+  assert.equal(continueJobs().length, 1, 'still one job after the stage step wrote the new build');
+});
+
+test('a build that started before the clear no longer counts; one that started after it does', () => {
+  const cleared = { runId: '', clearedAt: '2026-12-10T09:00:00.000Z' };
+  const history = (at) => [{ from: 'gate', to: 'developing', at }];
+  const base = readyClient('pilot-one');
+  const before = { ...base, delivery: { gate: { devComplete: true }, autoContinue: cleared, history: history('2026-12-01T09:00:00.000Z') } };
+  const after = { ...base, delivery: { gate: { devComplete: true }, autoContinue: cleared, history: history('2026-12-11T09:00:00.000Z') } };
+  assert.deepEqual(stepLib.evaluateAutoContinue(before, { now: T0, settings: settingsObject() }).reasons, []);
+  assert.deepEqual(stepLib.evaluateAutoContinue(after, { now: T0, settings: settingsObject() }).reasons, ['history:developing']);
+});
+
+// ── an approved preview is information only ──────────────────────────────────
+
+const HASH = 'c'.repeat(64);
+
+function realLoop() {
+  return loopLib.createDeliveryLoop({
+    sales: salesLib,
+    dataDir,
+    log: quiet,
+    steps: [loopLib.stageStep, ...stepLib.tickSteps],
+    listMakerHosts: () => [HOST],
+    acquireLease: async () => ({ renew: async () => true, release: async () => true }),
+  });
+}
+
+test('a pilot whose cheap preview was announced (no job) and approved gets exactly one job over several real loop ticks', async () => {
+  seedRealStore();
+  setSettings(AUTO);
+  salesLib.setSalesDelivery('pilot-one', { events: {
+    previewReady: { at: iso(T0 - 3 * DAY), previewHash: HASH, jobId: '', variant: 'first' },
+    approval: { at: iso(T0 - 2 * DAY), by: 'client', source: 'portal', previewHash: HASH },
+  } });
+  clearJsonCacheForTests();
+  assert.equal((await import('../lib/delivery-state.js')).deriveStage(realClient(), { now: T0, previewPushCheck: false }).stage, 'approved');
+  const loop = realLoop();
+  for (let tick = 1; tick <= 4; tick += 1) {
+    const result = await loop.tick({ now: T0 + tick * 60_000 });
+    assert.equal(result.ran, true);
+    assert.equal(continueJobs().length, 1, `tick ${tick}: exactly one continue job`);
+  }
+  assert.equal(continueJobs()[0].input.includeDev, true);
+  const decision = stepLib.evaluateAutoContinue(realClient(), { now: T0, settings: settingsObject() });
+  assert.equal(decision.previewApproved, true, 'the approval is carried as information');
+});
+
+test('the decision says whether the preview was approved, and the approval changes nothing else', () => {
+  const plain = readyClient('pilot-one', { delivery: { gate: { devComplete: true }, events: { previewReady: { at: iso(T0 - DAY), previewHash: HASH, jobId: '' } } } });
+  const approved = readyClient('pilot-one', { delivery: { gate: { devComplete: true }, events: { previewReady: { at: iso(T0 - DAY), previewHash: HASH, jobId: '' }, approval: { at: iso(T0 - DAY / 2), by: 'client', source: 'portal', previewHash: HASH } } } });
+  const a = stepLib.evaluateAutoContinue(plain, { now: T0, settings: settingsObject() });
+  const b = stepLib.evaluateAutoContinue(approved, { now: T0, settings: settingsObject() });
+  assert.deepEqual([a.eligible, a.previewApproved], [true, false]);
+  assert.deepEqual([b.eligible, b.previewApproved], [true, true]);
+  assert.deepEqual(a.reasons, b.reasons);
+});
+
+test('a client whose developed build was approved gets no second job: the continue job is done and the announced preview names it', async () => {
+  seedRealStore();
+  setSettings(AUTO);
+  const jobId = runRealJob('continue', {}, 'developer:dev-one', T0 - 10 * DAY, T0 - 9 * DAY);
+  salesLib.setSalesDelivery('pilot-one', { events: {
+    previewReady: { at: iso(T0 - 8 * DAY), previewHash: HASH, jobId, variant: 'first' },
+    approval: { at: iso(T0 - 7 * DAY), by: 'client', source: 'portal', previewHash: HASH },
+  } });
+  clearJsonCacheForTests();
+  const loop = realLoop();
+  for (let tick = 1; tick <= 3; tick += 1) {
+    await loop.tick({ now: T0 + tick * 60_000 });
+    assert.equal(continueJobs().length, 1, `tick ${tick}: only the manual job`);
+    assert.equal(continueJobs()[0].id, jobId);
+  }
+  // The same client once the finished job is pruned: the record, the announced job and the history still hold.
+  jobsLib.enqueueJob({ salesClientId: 'other-one', kind: 'materials_sync', input: {}, createdBy: 'other' }, { dataDir, now: T0 + 40 * DAY });
+  clearJsonCacheForTests();
+  assert.equal(continueJobs().length, 0, 'the manual job is pruned');
+  await loop.tick({ now: T0 + 40 * DAY + 60_000 });
+  await loop.tick({ now: T0 + 40 * DAY + 120_000 });
+  assert.equal(continueJobs().length, 0);
+  const decision = stepLib.evaluateAutoContinue(realClient(), { now: T0 + 40 * DAY, settings: settingsObject() });
+  assert.ok(decision.reasons.includes('already-requested') && decision.reasons.includes('preview-announced-for-job'), JSON.stringify(decision.reasons));
 });
