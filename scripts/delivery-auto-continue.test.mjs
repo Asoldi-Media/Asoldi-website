@@ -347,13 +347,13 @@ async function askThenPrune(client, status, stub) {
   return first.result;
 }
 
-test('the request stores the marker { runId, jobId, at } on the client', async () => {
+test('the request stores the record { runId, jobId, at, by } on the client, once', async () => {
   resetData();
   const client = readyClient();
   const stub = salesStub([client]);
   const { result } = await runStep(client, { settings: settingsObject(), sales: stub });
   assert.equal(result.decision, 'requested');
-  assert.deepEqual(client.delivery.autoContinue, { runId: 'run-pilot-one', jobId: result.jobId, at: new Date(T0).toISOString() });
+  assert.deepEqual(client.delivery.autoContinue, { runId: 'run-pilot-one', jobId: result.jobId, at: new Date(T0).toISOString(), by: 'auto-continue' });
   assert.equal(stepLib.autoContinueMarker(client).runId, 'run-pilot-one');
 });
 
@@ -465,23 +465,38 @@ test('a pilot with a pushed preview and nothing else still gets one continue job
 
 // ── a paused or failing contract ─────────────────────────────────────────────
 
-test('a failed payment or a pause stops the step whatever the cancellation switch does', async () => {
+test('a failed payment or a cancelled contract stops the step while lifecycle.cancellation is in auto, and is noted once', async () => {
   const settings = settingsObject();
-  assert.equal(settings.lifecycle.cancellation.enabled, false, 'the cancellation switch is not in auto');
+  settings.lifecycle.cancellation = { enabled: true, mode: 'auto', paused: null };
   const cases = [
     ['payment failed, grace over', { events: { paymentFailedAt: '2026-11-01T09:00:00.000Z' } }, 'lifecycle:paused'],
     ['payment failed, within grace', { events: { paymentFailedAt: '2026-12-19T09:00:00.000Z' } }, 'lifecycle:payment-failed'],
-    ['a stored pause', { events: { pausedAt: '2026-12-01T09:00:00.000Z', pauseReason: 'owner request' } }, 'lifecycle:paused'],
     ['cancelled', { events: { cancelled: { at: '2026-12-01T09:00:00.000Z' }, serviceEndsAt: '2027-02-01T00:00:00.000Z' } }, 'lifecycle:cancelled'],
   ];
   for (const [name, delivery, reason] of cases) {
     resetData();
     const client = readyClient('pilot-one', { delivery: { gate: { devComplete: true }, ...delivery } });
-    const { result } = await runStep(client, { settings, now: Date.parse('2026-12-20T09:00:00.000Z'), sales: salesStub([client]) });
-    assert.equal(result.wrote, false, name);
+    const { result, records } = await runStep(client, { settings, now: Date.parse('2026-12-20T09:00:00.000Z'), sales: salesStub([client]) });
+    assert.equal(result.wrote, true, `${name}: the stop is recorded`);
     assert.ok(result.reasons.includes(reason), `${name}: ${JSON.stringify(result.reasons)}`);
+    assert.deepEqual(records.map((row) => [row.decision, row.clientId]), [['lifecycle-skip', 'pilot-one']], name);
     assert.equal(continueJobs().length, 0, name);
   }
+});
+
+test('with lifecycle.cancellation not in auto an old failed payment alone does not stop the step; a stored pause still does', async () => {
+  const settings = settingsObject();
+  assert.equal(settings.lifecycle.cancellation.enabled, false);
+  resetData();
+  const failing = readyClient('pilot-one', { delivery: { gate: { devComplete: true }, events: { paymentFailedAt: '2026-11-01T09:00:00.000Z' } } });
+  const asked = await runStep(failing, { settings, now: Date.parse('2026-12-20T09:00:00.000Z'), sales: salesStub([failing]) });
+  assert.equal(asked.result.decision, 'requested', JSON.stringify(asked.result.reasons));
+  resetData();
+  const paused = readyClient('pilot-one', { delivery: { gate: { devComplete: true }, events: { pausedAt: '2026-12-01T09:00:00.000Z', pauseReason: 'owner request' } } });
+  const stopped = await runStep(paused, { settings, sales: salesStub([paused]) });
+  assert.equal(stopped.result.decision, 'skip');
+  assert.ok(stopped.result.reasons.includes('overlay:paused'), JSON.stringify(stopped.result.reasons));
+  assert.equal(continueJobs().length, 0);
 });
 
 // ── release pass and settings ────────────────────────────────────────────────
@@ -529,4 +544,95 @@ test('auto without a handler writes one audit row per change, not nothing', asyn
   const rows = shadowRecords().filter((row) => row.decision === 'no-handler');
   assert.equal(rows.length, 1);
   assert.equal(continueJobs().length, 0);
+});
+
+// ── a continue job somebody else asked for, long after the job store pruned it ──
+
+const salesLib = await import('../data/sales.js');
+const approvalLib = await import('../lib/delivery-approval.js');
+
+const iso = (ms) => new Date(ms).toISOString();
+
+/** The real client store holds one pilot that is ready for its production build. */
+function seedRealStore() {
+  resetData();
+  const client = readyClient('pilot-one', { createdAt: iso(T0 - 90 * DAY), updatedAt: iso(T0 - 90 * DAY), delivery: { gate: { devComplete: true, evaluatedAt: iso(T0 - 45 * DAY) } } });
+  client.workshop.heldAt = iso(T0 - 46 * DAY);
+  writeFileSync(join(dataDir, 'sales-clients.json'), JSON.stringify([client]));
+  salesLib.getSalesClients();
+}
+
+const realClient = () => {
+  clearJsonCacheForTests();
+  return salesLib.getSalesClientById('pilot-one');
+};
+
+const WORKER = { ...HOST, capabilities: { handlers: ['continue', 'materials_sync'] } };
+
+/** One job through request, claim, heartbeat and complete, as the routes and the Maker do it. */
+function runRealJob(kind, input, createdBy, start, end) {
+  const settings = settingsObject();
+  const out = jobsLib.requestJob({ kind, input, createdBy }, { dataDir, now: start, client: realClient(), hosts: [WORKER], settings, sales: salesLib });
+  assert.equal(out.ok, true, `${kind}: ${out.code}`);
+  const options = (now) => ({ dataDir, now, sales: salesLib, settings, getClient: (id) => salesLib.getSalesClientById(id) });
+  jobsLib.claimJob(out.job.id, WORKER, options(start + 1000));
+  jobsLib.heartbeatJob(out.job.id, WORKER, options(start + 2000));
+  const done = jobsLib.completeJob(out.job.id, WORKER, { ...options(end), result: { runId: 'run-pilot-one' } });
+  assert.equal(done.status, 200, `${kind} complete`);
+  return out.job.id;
+}
+
+function stageTick(now) {
+  return loopLib.stageStep.run({ dataDir, now, clients: [{ client: realClient(), mode: 'auto' }], sales: salesLib, shadow: () => true, settings: settingsObject() });
+}
+
+async function autoStepReal(now) {
+  const ctx = { now, settings: settingsObject(), dataDir, mode: 'auto', deps: { listMakerHosts: () => [HOST] }, sales: salesLib, shadow: () => true };
+  return stepLib.runAutoContinueStep(ctx, realClient());
+}
+
+for (const scenario of ['preview-announced', 'later-job', 'none']) {
+  test(`a manual continue that ran 33 days ago, then the job store pruned it (${scenario}): the step asks for nothing`, async () => {
+    seedRealStore();
+    const manualId = runRealJob('continue', {}, 'developer:dev-one', T0 - 33 * DAY, T0 - 32 * DAY);
+    await stageTick(T0 - 32 * DAY + 1000);
+    const stored = realClient().delivery;
+    assert.equal(stored.autoContinue.jobId, manualId, 'the manual request left the durable record');
+    assert.equal(stored.autoContinue.by, 'developer:dev-one');
+    if (scenario === 'preview-announced') {
+      salesLib.setSalesMakerRunOwned('pilot-one', { previewPush: { at: iso(T0 - 31 * DAY), sha256: 'a'.repeat(64) } });
+      const announced = approvalLib.markPreviewReady(realClient(), { sales: salesLib, by: 'dev-one', now: T0 - 31 * DAY + 1000, jobs: jobsLib.listJobs({ dataDir, clientId: 'pilot-one', fresh: true }) });
+      assert.equal(announced.ok, true);
+      await stageTick(T0 - 31 * DAY + 2000);
+      assert.equal(realClient().delivery.events.previewReady.jobId, manualId);
+    } else if (scenario === 'later-job') {
+      runRealJob('materials_sync', { reason: 'plan-change' }, 'superadmin', T0 - 31 * DAY, T0 - 31 * DAY + 5000);
+      await stageTick(T0 - 31 * DAY + 6000);
+    }
+    jobsLib.enqueueJob({ salesClientId: 'other-one', kind: 'materials_sync', input: {}, createdBy: 'other' }, { dataDir, now: T0 });
+    clearJsonCacheForTests();
+    assert.equal(jobsLib.listJobs({ dataDir, clientId: 'pilot-one', fresh: true }).length, 0, 'the finished jobs are pruned');
+    for (const [tick, now] of [[1, T0 + 1000], [2, T0 + 60_000]]) {
+      const result = await autoStepReal(now);
+      assert.equal(result.decision, 'skip', `${scenario} tick ${tick}: ${JSON.stringify(result.reasons)}`);
+      assert.ok(result.reasons.includes('already-requested'), `${scenario} tick ${tick}`);
+      if (tick === 1) await stageTick(T0 + 2000);
+    }
+    assert.equal(continueJobs().length, 0, 'no second build was asked for');
+  });
+}
+
+test('a client record that names an announced preview for a build or a stage past the gate in its history stops the step without a record of the job', async () => {
+  resetData();
+  const settings = settingsObject();
+  const announced = readyClient('pilot-one', { delivery: { gate: { devComplete: true }, events: { previewReady: { at: '2026-11-01T15:00:00.000Z', previewHash: 'ab12', jobId: 'job_gone00002' } } } });
+  const one = await runStep(announced, { settings, sales: salesStub([announced]) });
+  assert.ok(one.result.reasons.includes('preview-announced-for-job'), JSON.stringify(one.result.reasons));
+  const history = readyClient('pilot-one', { delivery: { gate: { devComplete: true }, history: [{ from: 'gate', to: 'developing', at: '2026-11-01T15:00:00.000Z' }, { from: 'developing', to: 'gate', at: '2026-11-02T15:00:00.000Z' }] } });
+  const two = await runStep(history, { settings, sales: salesStub([history]) });
+  assert.ok(two.result.reasons.includes('history:developing'), JSON.stringify(two.result.reasons));
+  const preview = readyClient('pilot-one', { delivery: { gate: { devComplete: true }, events: { previewReady: { at: '2026-11-01T15:00:00.000Z', previewHash: 'ab12', jobId: '' } }, history: [{ from: 'gate', to: 'client_preview', at: '2026-11-01T15:00:00.000Z' }] } });
+  const three = await runStep(preview, { settings, sales: salesStub([preview]) });
+  assert.equal(three.result.decision, 'requested', JSON.stringify(three.result.reasons));
+  assert.equal(continueJobs().length, 1);
 });
