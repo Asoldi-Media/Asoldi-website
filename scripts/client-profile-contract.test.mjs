@@ -7,6 +7,7 @@ import { assembleBrief } from '../lib/delivery-brief/assemble.js';
 import { PURPOSE_RANK } from '../lib/delivery-brief/reduce.js';
 import { validateDeliveryBrief } from '../lib/delivery-brief/facts-contract.js';
 import { buildRedactor, phoneDigitsKey } from '../lib/delivery-brief/redact.js';
+import { createQuoteVerifier } from '../lib/delivery-brief/verify-quotes.js';
 import { backstopBrief, createBackstop } from '../lib/delivery-brief/backstop.js';
 import { renderBriefMarkdown } from '../lib/delivery-brief/render-md.js';
 
@@ -1034,4 +1035,77 @@ test('out-of-scope rows from meeting facts and the project document together are
   const kind = brief.profile.factSources['website.outOfScope']?.kind;
   assert.ok(kind !== 'client' && kind !== 'admin', `out-of-scope kind ${kind} must be meeting text`);
   assert.equal(validateDeliveryBrief(brief).valid, true);
+});
+
+test('a quote cut inside a blocked phone number written in groups keeps none of its digits', async () => {
+  const opts = { phoneBlockKeys: ['40000123'] };
+  const redactor = buildRedactor(opts);
+  const stop = createBackstop(opts);
+  const cases = [
+    ['Du kan nå meg på +47 40 00 01', 'Du kan nå meg på [nummer]'],
+    ['Du kan nå meg på 0047 4000 01', 'Du kan nå meg på [nummer]'],
+    ['Ring 400 00', 'Ring [nummer]'],
+    ['Ring 4000.', 'Ring [nummer].'],
+    ['00 01 23 om kvelden', '[nummer] om kvelden'],
+    ['01 23 om kvelden', '[nummer] om kvelden'],
+    ['0123 om kvelden', '[nummer] om kvelden'],
+    // The whole number and unrelated numbers behave as before.
+    ['Vi har 3 ansatte, 2 deltid og 12 timer', 'Vi har 3 ansatte, 2 deltid og 12 timer'],
+    ['Åpent 10 - 16 alle hverdager', 'Åpent 10 - 16 alle hverdager'],
+    ['Budsjettet er 20 000', 'Budsjettet er 20 000'],
+    ['Vi startet i 2023 med 12 ansatte', 'Vi startet i 2023 med 12 ansatte'],
+  ];
+  for (const [text, want] of cases) {
+    assert.equal(redactor.text(text), want, `redactor: ${text}`);
+    assert.equal(stop.clean(text), want, `backstop: ${text}`);
+  }
+  assert.equal(redactor.text('Du kan nå meg på +47 40 00 01 23 om kvelden'), 'Du kan nå meg på [nummer] om kvelden');
+  assert.equal(stop.clean('Du kan nå meg på +47 40 00 01 23 om kvelden'), 'Du kan nå meg på +47 [nummer] om kvelden');
+  // A piece in the middle of a sentence, with words on both sides, is not an edge piece.
+  assert.equal(redactor.text('Se 0123 sider i boka'), 'Se 0123 sider i boka');
+  const brief = { directives: [{ quote: 'Du kan nå meg på +47 40 00 01' }] };
+  assert.equal(backstopBrief(brief, opts), 1);
+  assert.equal(brief.directives[0].quote, 'Du kan nå meg på [nummer]');
+});
+
+test('a number split by a separator the run pattern does not join is left to the backstop; short pieces and number values stay', async () => {
+  const opts = { phoneBlockKeys: ['45454545'] };
+  const redactor = buildRedactor(opts);
+  const stop = createBackstop(opts);
+  for (const text of ['Ring 4545−4545', 'Ring 4545\n4545', 'Ring 4545​4545', 'Ring 4545·4545', 'Ring 4545:4545', 'Ring 45 45\n45 45 i kveld']) {
+    const out = stop.clean(redactor.text(text));
+    assert.equal(/\d/.test(out), false, `${JSON.stringify(text)} -> ${JSON.stringify(out)}`);
+  }
+  const edge = { phoneBlockKeys: ['40000123'] };
+  // Fewer than 4 digits is no edge piece; 4 digits at the end of a text is.
+  assert.equal(buildRedactor(edge).text('Ring 400'), 'Ring 400');
+  assert.equal(createBackstop(edge).clean('Ring 400'), 'Ring 400');
+  assert.equal(buildRedactor(edge).text('Ring 4000'), 'Ring [nummer]');
+  // A number value (a stat) is a whole number: only the key itself drops it.
+  const brief = { facts: { claims: { stats: [{ value: 4000, label: 'kunder' }, { value: 123, label: 'ansatte' }, { value: 40000123, label: 'x' }] } } };
+  assert.equal(backstopBrief(brief, edge), 1);
+  assert.deepEqual(brief.facts.claims.stats.map((row) => row.value), [4000, 123]);
+});
+
+test('the backstop replaces a piece of a blocked key at the start or end of a string, whatever the separators, and a cut at a turn border', async () => {
+  const opts = { phoneBlockKeys: ['40000123'] };
+  const stop = createBackstop(opts);
+  const redactor = buildRedactor(opts);
+  const clean = (text) => stop.clean(redactor.text(text));
+  assert.equal(clean('Ring etter kl. 16: 40 00 01'), 'Ring etter kl. 16: [nummer]');
+  assert.equal(clean('01 23: 3 ganger om dagen'), '[nummer]: 3 ganger om dagen');
+  assert.equal(clean('Ring 2​40 00 01'), 'Ring 2​[nummer]');
+  assert.equal(clean('Ring +47 40 00 01'), 'Ring [nummer]');
+  assert.equal(stop.clean('Ring 400: 00'), 'Ring [nummer]');
+  assert.equal(stop.clean('Ring 40. 00. 0'), 'Ring [nummer]');
+  // A cut at a turn border: the quote ends or starts inside the number.
+  const verifier = createQuoteVerifier('Kunde: Ring etter kl. 16: 40 00 01\nKunde: 23 er resten.');
+  const first = verifier.verify('Ring etter kl. 16: 40 00 01');
+  assert.equal(first.ok, true);
+  assert.equal(/\d{3}/.test(clean(first.quote).replace('16', '')), false);
+  // Not on a piece in the middle of a string, not on zeros, not on a piece of fewer than 4 digits.
+  assert.equal(clean('Ring 40 00 01 i morgen'), 'Ring 40 00 01 i morgen');
+  assert.equal(createBackstop({ phoneBlockKeys: ['00000123'] }).clean('Ring 22 00 00 00'), 'Ring 22 00 00 00');
+  assert.equal(createBackstop({ phoneBlockKeys: ['00000123'] }).clean('Ring 00 00 00'), 'Ring 00 00 00');
+  assert.equal(stop.clean('Ring 40: 0'), 'Ring 40: 0');
 });
