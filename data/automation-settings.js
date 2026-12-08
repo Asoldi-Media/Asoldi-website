@@ -37,7 +37,7 @@ export const INBOX_MAILBOX_ALLOWLIST = Object.freeze(['alexander@asoldi.com', 'd
 // and the pre-release suite has recorded a pass for the switch (lib/spine-mode.js).
 export const SPINE_SWITCHES = Object.freeze(['signing', 'delivery.loop', 'brief', 'gate', 'privacy.purge']);
 // Spine switches whose 'auto' needs at least one client in pilotClientIds.
-export const PILOT_ONLY_SWITCHES = Object.freeze(['signing', 'delivery.loop', 'brief', 'privacy.purge']);
+export const PILOT_ONLY_SWITCHES = Object.freeze(['signing', 'delivery.loop', 'brief', 'privacy.purge', 'delivery.autoContinue']);
 // end release suite
 
 // Switch paths a runtime guard (or a person) can pause.
@@ -48,6 +48,7 @@ export const PAUSABLE_SWITCHES = Object.freeze([
   // release suite
   ...SPINE_SWITCHES,
   // end release suite
+  'delivery.autoContinue',
 ]);
 
 // Env values that still override a setting. GET reports them as overriddenBy:'env'.

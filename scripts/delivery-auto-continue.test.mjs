@@ -30,7 +30,8 @@ const quiet = { warn() {}, error() {}, log() {} };
 const T0 = Date.parse('2026-11-02T09:00:00.000Z');
 const MONTH = '2026-11';
 const PLAN = { status: 'active', tierId: 'tier-1-standard', services: ['site', 'changes', 'blog'], languages: ['nb'], billing: 'month', source: 'backfill' };
-const HOST = { hostId: 'host-one', scopes: ['jobs'], runIds: ['run-pilot-one', 'run-other-one'], capabilities: { handlers: ['continue'] }, lastSeenAt: '2026-11-02T08:59:00.000Z' };
+const DAY = 24 * 60 * 60 * 1000;
+const HOST = { hostId: 'host-one', scopes: ['jobs'], runIds: ['run-pilot-one', 'run-pilot-two', 'run-other-one'], capabilities: { handlers: ['continue'] }, lastSeenAt: '2026-11-02T08:59:00.000Z' };
 
 function resetData() {
   for (const name of readdirSync(dataDir)) rmSync(join(dataDir, name), { recursive: true, force: true });
@@ -70,9 +71,24 @@ function readyClient(id = 'pilot-one', patch = {}) {
   };
 }
 
+/** A small in-memory client store with the two writers the step and the job queue use. */
+function salesStub(clients) {
+  const find = (id) => clients.find((client) => client.id === id) || null;
+  return {
+    getSalesClients: () => clients,
+    getSalesClientById: find,
+    setSalesDelivery: (id, patch) => {
+      const client = find(id);
+      if (!client) return null;
+      client.delivery = { ...(client.delivery || {}), ...patch };
+      return client;
+    },
+  };
+}
+
 function makeLoop(clients, { hosts = [HOST] } = {}) {
   return loopLib.createDeliveryLoop({
-    sales: { getSalesClients: () => clients },
+    sales: salesStub(clients),
     dataDir,
     log: quiet,
     steps: [...stepLib.tickSteps],
@@ -86,15 +102,15 @@ const AUTO = { pilotClientIds: ['pilot-one'], delivery: { loop: { enabled: true,
 const SHADOW = { pilotClientIds: ['pilot-one'], delivery: { loop: { enabled: true, mode: 'auto' }, autoContinue: { enabled: true, mode: 'shadow' } } };
 
 /** One client through the step with the given settings (a plain object), loop mode and a recording shadow. */
-async function runStep(client, { settings, mode = 'auto', hosts = [HOST] } = {}) {
+async function runStep(client, { settings, mode = 'auto', hosts = [HOST], now = T0, sales = null } = {}) {
   const records = [];
   const ctx = {
-    now: T0,
+    now,
     settings,
     dataDir,
     mode,
     deps: { listMakerHosts: () => hosts },
-    sales: null,
+    sales,
     shadow: (key, record) => {
       records.push({ key, ...record });
       return true;
@@ -303,4 +319,214 @@ test('the step is registered with the loop modules and runs per client', async (
   assert.ok(loaded.includes('./delivery-auto-continue.js'));
   const step = steps.find((row) => row.name === 'auto-continue');
   assert.equal(step?.scope, 'client');
+});
+
+// ── a durable one-shot marker ────────────────────────────────────────────────
+
+/** Sets the status of every job in the store, as the Maker's report would, with an old finish time. */
+function setJobStatuses(status, at) {
+  updateHotJson(jobsLib.jobsPath({ dataDir }), (raw) => ({
+    ...raw,
+    jobs: raw.jobs.map((job) => ({ ...job, status, doneAt: new Date(at).toISOString(), updatedAt: new Date(at).toISOString() })),
+  }));
+  clearJsonCacheForTests();
+}
+
+/** The step asks 31 days ago, the job ends, and any later job write elsewhere prunes it from the store. */
+async function askThenPrune(client, status, stub) {
+  const old = T0 - 31 * DAY;
+  const first = await runStep(client, { settings: settingsObject(), now: old, sales: stub });
+  assert.equal(first.result.decision, 'requested');
+  assert.equal(first.result.marked, true, 'the marker was stored');
+  setJobStatuses(status, old);
+  // The mirror follows the job, as the loop's own writes do.
+  stub.setSalesDelivery(client.id, { job: { id: first.result.jobId, kind: 'continue', status, at: new Date(old).toISOString(), attempts: 4, maxAttempts: 4 } });
+  jobsLib.enqueueJob({ salesClientId: 'other-one', kind: 'materials_sync', input: {}, createdBy: 'other' }, { dataDir, now: T0 });
+  clearJsonCacheForTests();
+  assert.equal(continueJobs().length, 0, `the ${status} job was pruned from the store`);
+  return first.result;
+}
+
+test('the request stores the marker { runId, jobId, at } on the client', async () => {
+  resetData();
+  const client = readyClient();
+  const stub = salesStub([client]);
+  const { result } = await runStep(client, { settings: settingsObject(), sales: stub });
+  assert.equal(result.decision, 'requested');
+  assert.deepEqual(client.delivery.autoContinue, { runId: 'run-pilot-one', jobId: result.jobId, at: new Date(T0).toISOString() });
+  assert.equal(stepLib.autoContinueMarker(client).runId, 'run-pilot-one');
+});
+
+test('a marker write that fails is logged; the request stands and the job dedupe still holds', async () => {
+  resetData();
+  const client = readyClient();
+  const warnings = [];
+  const inner = salesStub([client]);
+  const stub = { ...inner, setSalesDelivery: (id, patch) => {
+    if (patch.autoContinue) throw new Error('store busy');
+    return inner.setSalesDelivery(id, patch);
+  } };
+  const ctx = { now: T0, settings: settingsObject(), dataDir, mode: 'auto', deps: { listMakerHosts: () => [HOST] }, sales: stub, log: { warn: (line) => warnings.push(line) }, shadow: () => true };
+  const result = await stepLib.runAutoContinueStep(ctx, client);
+  assert.equal(result.decision, 'requested');
+  assert.equal(result.marked, false);
+  assert.equal(warnings.length, 1);
+  assert.equal(continueJobs().length, 1);
+  const again = await stepLib.runAutoContinueStep(ctx, client);
+  assert.equal(again.decision, 'skip');
+  assert.equal(continueJobs().length, 1);
+});
+
+test('a done, failed or cancelled continue job pruned after 31 days still means no new job', async () => {
+  for (const status of ['done', 'failed', 'cancelled']) {
+    resetData();
+    const client = readyClient();
+    const stub = salesStub([client]);
+    await askThenPrune(client, status, stub);
+    const { result } = await runStep(client, { settings: settingsObject(), sales: stub });
+    assert.equal(result.wrote, false, status);
+    assert.ok(result.reasons.includes('already-requested'), `${status}: ${JSON.stringify(result.reasons)}`);
+    assert.equal(continueJobs().length, 0, `${status}: no new job`);
+  }
+});
+
+test('a new makerRun.runId is a new decision and allows one more request', async () => {
+  resetData();
+  const client = readyClient();
+  const stub = salesStub([client]);
+  await askThenPrune(client, 'cancelled', stub);
+  client.makerRun = { runId: 'run-pilot-two' };
+  const { result } = await runStep(client, { settings: settingsObject(), sales: stub });
+  assert.equal(result.decision, 'requested');
+  assert.equal(continueJobs().length, 1);
+  assert.equal(continueJobs()[0].runId, 'run-pilot-two');
+  assert.equal(client.delivery.autoContinue.runId, 'run-pilot-two');
+  const again = await runStep(client, { settings: settingsObject(), sales: stub });
+  assert.equal(again.result.decision, 'skip');
+  assert.equal(continueJobs().length, 1);
+});
+
+test('a person clears the marker (admin action, one audit row) and the step may ask once more', async () => {
+  resetData();
+  const client = readyClient();
+  const stub = salesStub([client]);
+  const asked = await askThenPrune(client, 'failed', stub);
+  const blocked = await runStep(client, { settings: settingsObject(), sales: stub });
+  assert.ok(blocked.result.reasons.includes('already-requested'));
+  assert.deepEqual(stepLib.clearAutoContinueMarker('missing-one', { by: 'admin:test', sales: stub, dataDir }), { ok: false, status: 404, code: 'unknown-client', cleared: false });
+  const cleared = stepLib.clearAutoContinueMarker(client.id, { by: 'admin:test', sales: stub, dataDir });
+  assert.deepEqual(cleared, { ok: true, status: 200, cleared: true });
+  const rows = readDeliveryAudit({ dataDir, month: new Date().toISOString().slice(0, 7) }).filter((row) => row.kind === 'auto-continue-clear');
+  assert.equal(rows.length, 1);
+  assert.deepEqual([rows[0].clientId, rows[0].by, rows[0].jobId], [client.id, 'admin:test', asked.jobId]);
+  assert.equal(stepLib.clearAutoContinueMarker(client.id, { by: 'admin:test', sales: stub, dataDir }).cleared, false, 'a second clear changes nothing');
+  const again = await runStep(client, { settings: settingsObject(), sales: stub });
+  assert.equal(again.result.decision, 'requested');
+  assert.equal(continueJobs().length, 1);
+});
+
+// ── stage blind spots ────────────────────────────────────────────────────────
+
+test('work that already moved the stage on stops the step: a done iteration job, an active publish job, a dev session, a stored stage past the gate', async () => {
+  const settings = settingsObject();
+  const addJob = (kind, status, input = {}) => {
+    jobsLib.enqueueJob({ salesClientId: 'pilot-one', kind, runId: 'run-pilot-one', input, createdBy: 'test' }, { dataDir, now: T0 - DAY });
+    setJobStatuses(status, T0 - 3_600_000);
+  };
+  const cases = [
+    ['a done iteration job', () => addJob('iteration', 'done'), readyClient(), 'stage:'],
+    ['a done iteration job after the preview was announced', () => addJob('iteration', 'done'), readyClient('pilot-one', { delivery: { gate: { devComplete: true }, events: { previewReady: { at: '2026-11-01T15:00:00.000Z', previewHash: 'ab12' } } } }), 'job:iteration:done'],
+    ['an active publish job', () => addJob('publish', 'queued', { target: 'production' }), readyClient(), 'stage:'],
+    ['a dev session', () => {}, readyClient('pilot-one', { makerRun: { runId: 'run-pilot-one', dev: { sessionId: 'sess-one', status: 'review' } } }), 'dev-session'],
+    ['a stored stage past the gate', () => {}, readyClient('pilot-one', { delivery: { gate: { devComplete: true }, stage: 'dev_review' } }), 'stored-stage:dev_review'],
+    ['the stored job mirror of a done iteration job the store no longer holds', () => {}, readyClient('pilot-one', { delivery: { gate: { devComplete: true }, job: { id: 'job_gone00001', kind: 'iteration', status: 'done', at: '2026-11-05T10:00:00.000Z', doneAt: '2026-11-05T10:00:00.000Z' } } }), 'stage:'],
+  ];
+  for (const [name, setup, client, reason] of cases) {
+    resetData();
+    setup();
+    const { result } = await runStep(client, { settings, sales: salesStub([client]) });
+    assert.equal(result.wrote, false, name);
+    assert.equal(result.decision, 'skip', name);
+    assert.ok(result.reasons.some((code) => code.startsWith(reason)), `${name}: ${JSON.stringify(result.reasons)}`);
+    assert.equal(continueJobs().length, 0, `${name}: no continue job`);
+  }
+});
+
+test('a pilot with a pushed preview and nothing else still gets one continue job', async () => {
+  resetData();
+  const client = readyClient('pilot-one', {
+    makerRun: { runId: 'run-pilot-one', previewPush: { at: '2026-11-01T14:00:00.000Z', sha256: 'ab12', runId: 'run-pilot-one' } },
+    delivery: { gate: { devComplete: true }, events: { previewReady: { at: '2026-11-01T15:00:00.000Z', previewHash: 'ab12' } } },
+  });
+  const { result } = await runStep(client, { settings: settingsObject(), sales: salesStub([client]) });
+  assert.equal(result.decision, 'requested', JSON.stringify(result.reasons));
+  assert.equal(continueJobs().length, 1);
+});
+
+// ── a paused or failing contract ─────────────────────────────────────────────
+
+test('a failed payment or a pause stops the step whatever the cancellation switch does', async () => {
+  const settings = settingsObject();
+  assert.equal(settings.lifecycle.cancellation.enabled, false, 'the cancellation switch is not in auto');
+  const cases = [
+    ['payment failed, grace over', { events: { paymentFailedAt: '2026-11-01T09:00:00.000Z' } }, 'lifecycle:paused'],
+    ['payment failed, within grace', { events: { paymentFailedAt: '2026-12-19T09:00:00.000Z' } }, 'lifecycle:payment-failed'],
+    ['a stored pause', { events: { pausedAt: '2026-12-01T09:00:00.000Z', pauseReason: 'owner request' } }, 'lifecycle:paused'],
+    ['cancelled', { events: { cancelled: { at: '2026-12-01T09:00:00.000Z' }, serviceEndsAt: '2027-02-01T00:00:00.000Z' } }, 'lifecycle:cancelled'],
+  ];
+  for (const [name, delivery, reason] of cases) {
+    resetData();
+    const client = readyClient('pilot-one', { delivery: { gate: { devComplete: true }, ...delivery } });
+    const { result } = await runStep(client, { settings, now: Date.parse('2026-12-20T09:00:00.000Z'), sales: salesStub([client]) });
+    assert.equal(result.wrote, false, name);
+    assert.ok(result.reasons.includes(reason), `${name}: ${JSON.stringify(result.reasons)}`);
+    assert.equal(continueJobs().length, 0, name);
+  }
+});
+
+// ── release pass and settings ────────────────────────────────────────────────
+
+test('delivery.autoContinue in auto with pilots and a loop pass but no pass of its own: a shadow record and no job', async () => {
+  resetData();
+  const settings = settingsObject();
+  settings.releases = testReleases(vocab.RELEASE_GATED_SWITCHES.filter((id) => id !== 'delivery.autoContinue'));
+  assert.ok(settings.releases['delivery.loop'] && !settings.releases['delivery.autoContinue']);
+  const { result, records } = await runStep(readyClient(), { settings });
+  assert.equal(result.decision, 'would-request');
+  assert.equal(records.length, 1);
+  assert.equal(records[0].switchMode, 'shadow');
+  assert.equal(records[0].loopMode, 'auto');
+  assert.equal(continueJobs().length, 0);
+});
+
+test('the switch is pilot-only, pausable and shows no-pilots in the promotion view', async () => {
+  const { promotionBlockers } = await import('../lib/automation-promotion.js');
+  const { pausableSwitchPaths } = await import('../lib/delivery-alerts.js');
+  assert.ok(settingsStore.PILOT_ONLY_SWITCHES.includes('delivery.autoContinue'));
+  assert.ok(settingsStore.PAUSABLE_SWITCHES.includes('delivery.autoContinue'));
+  assert.ok(pausableSwitchPaths().includes('delivery.autoContinue'), 'the paused alert covers it');
+  const blockers = promotionBlockers({ ...settingsStore.defaultAutomationSettings(), delivery: { ...settingsStore.defaultAutomationSettings().delivery, autoContinue: { enabled: true, mode: 'auto', paused: null } }, pilotClientIds: [] }, 'delivery.autoContinue');
+  assert.ok(blockers.includes('no-pilots'), JSON.stringify(blockers));
+  resetData();
+  setSettings({ pilotClientIds: ['pilot-one'], delivery: { autoContinue: { enabled: true, mode: 'shadow' } } });
+  const paused = settingsStore.pauseAutomationSwitch('delivery.autoContinue', { reason: 'checking the guard', by: 'test', dataDir });
+  assert.equal(paused.ok, true, JSON.stringify(paused));
+  settingsStore.invalidateAutomationSettingsCache();
+  assert.equal(settingsStore.effectiveSwitchMode('delivery.autoContinue', { settings: settingsStore.getAutomationSettings({ dataDir }) }), 'paused');
+  const resumed = settingsStore.resumeAutomationSwitch('delivery.autoContinue', { by: 'test', dataDir });
+  assert.equal(resumed.ok, true);
+  settingsStore.invalidateAutomationSettingsCache();
+  assert.equal(settingsStore.effectiveSwitchMode('delivery.autoContinue', { settings: settingsStore.getAutomationSettings({ dataDir }) }), 'shadow');
+});
+
+test('auto without a handler writes one audit row per change, not nothing', async () => {
+  resetData();
+  setSettings(AUTO);
+  const clients = [readyClient()];
+  const loop = makeLoop(clients, { hosts: [] });
+  await loop.tick({ now: T0 });
+  await loop.tick({ now: T0 + 60_000 });
+  const rows = shadowRecords().filter((row) => row.decision === 'no-handler');
+  assert.equal(rows.length, 1);
+  assert.equal(continueJobs().length, 0);
 });
