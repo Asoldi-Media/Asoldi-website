@@ -323,7 +323,7 @@ A guard pause raises the delivery alert `switch-paused:emails.<kind>` at once, w
 
 **Delivery end-to-end with the Maker.** The same driver (`scripts/golden/delivery-e2e.mjs`), seeding (`scripts/golden/seed-delivery.mjs`) and checks drive the Maker's golden runner (`run.mjs --delivery` in the Maker repository): a safe-mode hub and a Maker in one container without network, the Maker's hub worker claiming the preview jobs and building each run up to `maps-embed-sync`. A run that existed before signing (the sales preview run, linked with `set-maker-run`) is continued, not replaced. The real-client data and its reports stay in the Maker repository and its run folders, never here.
 
-**Pilots and test clients.** With `pilotClientIds` empty, automation applies to every client. With pilots listed, only pilots run in `auto` and everyone else runs in `shadow` (legacy kinds keep running). Test clients take part only when listed as pilots.
+**Pilots and test clients.** With `pilotClientIds` empty, automation applies to every client. With pilots listed, only pilots run in `auto` and everyone else runs in `shadow` (legacy kinds keep running). Test clients take part only when listed as pilots. Pilot ids are sales card ids: a PUT that adds an id naming no sales client is refused with 422 (the message lists the unknown entries), an unrelated save keeps an already stored unknown id, and the settings view (`warnings`, code `pilot-unknown`) and the promotion dashboard (blocker `pilot-unknown`, `unknownPilots`) flag every stored one.
 
 **Env overrides.** `WORKSHOP_DESK_EMAIL_AUTOSEND=1` still turns on workshop reminders and shows as `overriddenBy: 'env'`.
 
