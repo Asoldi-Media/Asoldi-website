@@ -16,6 +16,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bootHub } from '../safe-mode/hub-boot.mjs';
 import { assertLocalDataDir, resolveFixtureValue, sentencesFromText } from './seed-hub.mjs';
+import { meetingPurposeFromId } from './seed-delivery.mjs';
 import { buildPreWorkshopEmail } from '../../lib/sales-email.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -138,4 +139,13 @@ test('a safe-mode hub on the seeded data: health, the developer board, and the p
     await hub.stop();
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('a seeded meeting id names its purpose, booker included', () => {
+  assert.equal(meetingPurposeFromId('syn-craftsman_booker'), 'booker');
+  assert.equal(meetingPurposeFromId('syn-craftsman_sales'), 'sales');
+  assert.equal(meetingPurposeFromId('syn-craftsman_workshop'), 'workshop');
+  assert.equal(meetingPurposeFromId('syn-craftsman_bookers'), '');
+  assert.equal(meetingPurposeFromId('booker'), '');
+  assert.equal(meetingPurposeFromId(undefined), '');
 });
