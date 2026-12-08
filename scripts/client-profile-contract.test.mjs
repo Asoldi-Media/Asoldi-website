@@ -1037,17 +1037,17 @@ test('out-of-scope rows from meeting facts and the project document together are
 });
 
 test('a quote cut inside a blocked phone number written in groups keeps none of its digits', async () => {
-  const opts = { phoneBlockKeys: ['90012345'] };
+  const opts = { phoneBlockKeys: ['40000123'] };
   const redactor = buildRedactor(opts);
   const stop = createBackstop(opts);
   const cases = [
-    ['Du kan nå meg på +47 90 01 23', 'Du kan nå meg på [nummer]'],
-    ['Du kan nå meg på 0047 9001 23', 'Du kan nå meg på [nummer]'],
-    ['Ring 900 12', 'Ring [nummer]'],
-    ['Ring 9001.', 'Ring [nummer].'],
-    ['01 23 45 om kvelden', '[nummer] om kvelden'],
-    ['23 45 om kvelden', '[nummer] om kvelden'],
-    ['2345 om kvelden', '[nummer] om kvelden'],
+    ['Du kan nå meg på +47 40 00 01', 'Du kan nå meg på [nummer]'],
+    ['Du kan nå meg på 0047 4000 01', 'Du kan nå meg på [nummer]'],
+    ['Ring 400 00', 'Ring [nummer]'],
+    ['Ring 4000.', 'Ring [nummer].'],
+    ['00 01 23 om kvelden', '[nummer] om kvelden'],
+    ['01 23 om kvelden', '[nummer] om kvelden'],
+    ['0123 om kvelden', '[nummer] om kvelden'],
     // The whole number and unrelated numbers behave as before.
     ['Vi har 3 ansatte, 2 deltid og 12 timer', 'Vi har 3 ansatte, 2 deltid og 12 timer'],
     ['Åpent 10 - 16 alle hverdager', 'Åpent 10 - 16 alle hverdager'],
@@ -1058,11 +1058,30 @@ test('a quote cut inside a blocked phone number written in groups keeps none of 
     assert.equal(redactor.text(text), want, `redactor: ${text}`);
     assert.equal(stop.clean(text), want, `backstop: ${text}`);
   }
-  assert.equal(redactor.text('Du kan nå meg på +47 90 01 23 45 om kvelden'), 'Du kan nå meg på [nummer] om kvelden');
-  assert.equal(stop.clean('Du kan nå meg på +47 90 01 23 45 om kvelden'), 'Du kan nå meg på +47 [nummer] om kvelden');
+  assert.equal(redactor.text('Du kan nå meg på +47 40 00 01 23 om kvelden'), 'Du kan nå meg på [nummer] om kvelden');
+  assert.equal(stop.clean('Du kan nå meg på +47 40 00 01 23 om kvelden'), 'Du kan nå meg på +47 [nummer] om kvelden');
   // A piece in the middle of a sentence, with words on both sides, is not an edge piece.
-  assert.equal(redactor.text('Se 2345 sider i boka'), 'Se 2345 sider i boka');
-  const brief = { directives: [{ quote: 'Du kan nå meg på +47 90 01 23' }] };
+  assert.equal(redactor.text('Se 0123 sider i boka'), 'Se 0123 sider i boka');
+  const brief = { directives: [{ quote: 'Du kan nå meg på +47 40 00 01' }] };
   assert.equal(backstopBrief(brief, opts), 1);
   assert.equal(brief.directives[0].quote, 'Du kan nå meg på [nummer]');
+});
+
+test('a number split by a separator the run pattern does not join is left to the backstop; short pieces and number values stay', async () => {
+  const opts = { phoneBlockKeys: ['45454545'] };
+  const redactor = buildRedactor(opts);
+  const stop = createBackstop(opts);
+  for (const text of ['Ring 4545−4545', 'Ring 4545\n4545', 'Ring 4545​4545', 'Ring 4545·4545', 'Ring 4545:4545', 'Ring 45 45\n45 45 i kveld']) {
+    const out = stop.clean(redactor.text(text));
+    assert.equal(/\d/.test(out), false, `${JSON.stringify(text)} -> ${JSON.stringify(out)}`);
+  }
+  const edge = { phoneBlockKeys: ['40000123'] };
+  // Fewer than 4 digits is no edge piece; 4 digits at the end of a text is.
+  assert.equal(buildRedactor(edge).text('Ring 400'), 'Ring 400');
+  assert.equal(createBackstop(edge).clean('Ring 400'), 'Ring 400');
+  assert.equal(buildRedactor(edge).text('Ring 4000'), 'Ring [nummer]');
+  // A number value (a stat) is a whole number: only the key itself drops it.
+  const brief = { facts: { claims: { stats: [{ value: 4000, label: 'kunder' }, { value: 123, label: 'ansatte' }, { value: 40000123, label: 'x' }] } } };
+  assert.equal(backstopBrief(brief, edge), 1);
+  assert.deepEqual(brief.facts.claims.stats.map((row) => row.value), [4000, 123]);
 });

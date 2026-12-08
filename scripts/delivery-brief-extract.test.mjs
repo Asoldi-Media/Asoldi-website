@@ -1004,28 +1004,66 @@ test('verifyRedacted is for the golden check only: no lib/ file calls it', async
 
 test('quotes: a quote that starts or ends inside a phone number written in groups is cut, ordinary numbers are not', () => {
   const verifier = createQuoteVerifier([
-    'Kunde: Du kan nå meg på +47 90 01 23 45 om kvelden.',
-    'Kunde: Ring 900 12 345 hvis det haster.',
-    'Kunde: Mobilen er 9001-2345 og jeg svarer alltid.',
+    'Kunde: Du kan nå meg på +47 40 00 01 23 om kvelden.',
+    'Kunde: Ring 400 00 123 hvis det haster.',
+    'Kunde: Mobilen er 4000-0123 og jeg svarer alltid.',
     'Kunde: Vi har 3 ansatte, 2 deltid og 12 timer i uka.',
     'Kunde: Åpent 10 - 16 alle hverdager i uka.',
   ].join('\n'));
   const cut = [
-    'Du kan nå meg på +47 90 01 23',
-    'Du kan nå meg på +47 90 01',
-    '23 45 om kvelden',
-    '01 23 45 om kvelden',
-    'Ring 900 12',
-    '12 345 hvis det haster',
-    'Mobilen er 9001',
-    '2345 og jeg svarer alltid',
+    'Du kan nå meg på +47 40 00 01',
+    'Du kan nå meg på +47 40 00',
+    '01 23 om kvelden',
+    '00 01 23 om kvelden',
+    'Ring 400 00',
+    '00 123 hvis det haster',
+    'Mobilen er 4000',
+    '0123 og jeg svarer alltid',
   ];
   for (const quote of cut) {
     const result = verifier.verify(quote);
     assert.equal(result.ok, false, quote);
     assert.equal(result.how, 'number-cut', quote);
   }
-  for (const quote of ['Du kan nå meg på +47 90 01 23 45', 'Ring 900 12 345 hvis det haster', 'Mobilen er 9001-2345 og jeg svarer alltid', 'Vi har 3 ansatte, 2 deltid og 12 timer', 'Åpent 10 - 16 alle hverdager i uka']) {
+  for (const quote of ['Du kan nå meg på +47 40 00 01 23', 'Ring 400 00 123 hvis det haster', 'Mobilen er 4000-0123 og jeg svarer alltid', 'Vi har 3 ansatte, 2 deltid og 12 timer', 'Åpent 10 - 16 alle hverdager i uka']) {
     assert.equal(verifier.verify(quote).ok, true, quote);
   }
+});
+
+test('quotes: the phone-number cut also covers commas, minus signs and wide dashes; a country code, a sentence end and short runs are no cut', () => {
+  const verifier = createQuoteVerifier([
+    'Kunde: Ring 400, 00, 123 hvis det haster.',
+    'Kunde: Vi åpnet i 2019, 2023 kom nettbutikken.',
+    'Kunde: Mobilen er 4000−0123 hele dagen.',
+    'Kunde: Mobilen er 4000－0123 hele dagen.',
+    'Kunde: Mobilen er 4000﹣0123 hele dagen.',
+    'Kunde: Mobilen er 4000​0123 hele dagen.',
+    'Kunde: Vi var 4000. 0123 kom senere i året.',
+    'Kunde: Ring +47 40 00 01 23 hvis det haster.',
+    'Kunde: Kontonummer 400 00 12 er satt opp.',
+  ].join('\n'));
+  for (const quote of ['123 hvis det haster', 'Vi åpnet i 2019', 'Mobilen er 4000', '0123 hele dagen']) {
+    const result = verifier.verify(quote);
+    assert.equal(result.ok, false, quote);
+    assert.equal(result.how, 'number-cut', quote);
+  }
+  // A dot and a space end a sentence; a cut after a leading country code leaves the whole number; a run of 7 digits is no phone number.
+  for (const quote of ['Vi var 4000.', '40 00 01 23 hvis det haster', 'Kontonummer 400 00']) assert.equal(verifier.verify(quote).ok, true, quote);
+});
+
+test('quotes: a transcript run longer than the limit ends at a word and is never cut inside a phone number', () => {
+  let tried = 0;
+  for (let pad = 300; pad <= 460; pad += 1) {
+    const words = [];
+    while (words.join(' ').length < pad) words.push(words.length % 10 === 0 ? 'eh' : 'side');
+    const body = `${words.join(' ')} ring 400 00 123 om kvelden`;
+    const verifier = createQuoteVerifier(`Kunde: ${body}`);
+    const quote = body.split(' ').filter((word) => word !== 'eh').join(' ');
+    if (quote.length > 400) continue;
+    const result = verifier.verify(quote);
+    if (!result.ok) continue;
+    tried += 1;
+    assert.equal(/\d$/.test(result.quote), false, `pad ${pad}: ${result.quote.slice(-20)}`);
+  }
+  assert.ok(tried > 0);
 });
