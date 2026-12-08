@@ -896,14 +896,18 @@ test('verifyRedacted: a number slot at the end of a quote takes the whole number
   assert.equal(verifier.verifyRedacted('Bestillingen har nummer [nummer] og står klar').ok, true, 'a slot inside the quote');
   const solid = createQuoteVerifier('Kunde: Du kan nå meg på +47 90012345.').verifyRedacted('Du kan nå meg på [nummer]');
   assert.equal(solid.ok, true, 'a number written as one word');
-  // The slot is capped at 8 digit groups, so the quote would end inside the number.
+  // The slot takes at most 8 digit groups, so a longer number is not taken whole.
   const long = createQuoteVerifier('Kunde: Kode 1 2 3 4 5 6 7 8 9 er klar.');
-  assert.equal(long.verifyRedacted('Kode [nummer]').ok, false, 'more groups than the slot takes ends inside the number');
+  assert.equal(long.verifyRedacted('Kode [nummer] er klar').ok, false, 'nine groups: the slot stops before the last');
+  // A longer number written with a leading 00 is taken whole.
+  assert.equal(createQuoteVerifier('Kunde: Du kan nå meg på 0047 900 12 345.').verifyRedacted('Du kan nå meg på [nummer]').ok, true);
+  // A quote with no literal word is refused.
+  assert.equal(createQuoteVerifier('Kunde: 900 12 345').verifyRedacted('[nummer]').ok, false);
   // A quote that ends inside a number is still cut: the slot cannot stop after "900 12" of "900 12 345 67".
   assert.equal(verifier.verifyRedacted('Bestillingen har nummer [nummer] 12').ok, false, 'ends inside a number');
-  // A quote that starts inside a number is still cut.
-  assert.equal(verifier.verifyRedacted('12 345 67 og står klar [nummer]').ok, false);
-  assert.equal(verifier.verifyRedacted('000 kroner totalt kunden').ok, false, 'starts inside "20 000"');
+  // A quote that starts inside a number or right after a negation is still cut.
+  assert.equal(createQuoteVerifier('Selger: Beløpet er 20 000 kroner til Kari totalt.').verifyRedacted('000 kroner til kunden totalt').ok, false, 'starts inside "20 000"');
+  assert.equal(createQuoteVerifier('Kunde: Vi skal ikke ringe Kari i dag.').verifyRedacted('ringe kunden i dag').ok, false, 'starts right after "ikke"');
 });
 
 test('verifyRedacted: a number slot needs 8 digits; a name slot takes Capitalised words and particles, and a role word matches itself', () => {
