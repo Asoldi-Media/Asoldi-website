@@ -741,10 +741,44 @@ function validatePilotSwitch(value, path, { fail, by, now }) {
 // --- end lifecycle
 
 /**
+ * A pilot lookup from a sales module, built from ONE read of the sales store: id => true when a card
+ * has that id. Null when the module has no index, or the store holds no client (a damaged store reads
+ * as empty, so every id would look unknown), or when the index call throws: no check runs then. Null
+ * without reading the store when `pilots` is given and empty (nothing to check). Build it once per
+ * request, not per id.
+ */
+export function salesClientLookup(sales, { pilots = null } = {}) {
+  if (Array.isArray(pilots) && pilots.length === 0) return null;
+  if (typeof sales?.getSalesClientsWithIndex !== 'function') return null;
+  try {
+    const { byId } = sales.getSalesClientsWithIndex();
+    if (!(byId instanceof Map) || byId.size === 0) return null;
+    return (id) => byId.has(String(id));
+  } catch {
+    return null;
+  }
+}
+
+/** Pilot entries that name no sales client. Empty without a lookup; a lookup that throws counts the id as known. */
+export function unknownPilotIds(pilots, knownClient) {
+  if (typeof knownClient !== 'function' || !Array.isArray(pilots)) return [];
+  return pilots.filter((id) => {
+    try {
+      return !knownClient(id);
+    } catch {
+      return false;
+    }
+  });
+}
+
+/**
  * Merges `patch` into `current` (or the defaults) and validates the whole result.
  * Returns { ok, errors: [{path, message}], value }.
+ *
+ * knownClient(id) is optional. With it, a pilotClientIds entry that is new in this write and names no
+ * sales client is refused (code 'pilot-unknown'); entries already stored stay allowed.
  */
-export function validateAutomationSettings(patch, { current = null, by = '', now = new Date() } = {}) {
+export function validateAutomationSettings(patch, { current = null, by = '', now = new Date(), knownClient = null } = {}) {
   const errors = [];
   const fail = (path, message) => errors.push({ path, message });
   const base = current ? deepMerge(defaultAutomationSettings(), current) : defaultAutomationSettings();
@@ -1024,6 +1058,17 @@ export function validateAutomationSettings(patch, { current = null, by = '', now
     || new Set(pilots).size !== pilots.length
   ) {
     fail('pilotClientIds', 'Must be up to 100 distinct client ids.');
+  } else if (typeof knownClient === 'function') {
+    const stored = new Set(Array.isArray(base.pilotClientIds) ? base.pilotClientIds : []);
+    const unknown = unknownPilotIds(pilots.filter((id) => !stored.has(id)), knownClient);
+    if (unknown.length) {
+      errors.push({
+        path: 'pilotClientIds',
+        code: 'pilot-unknown',
+        entries: unknown,
+        message: `Unknown pilot id${unknown.length === 1 ? '' : 's'}: ${unknown.join(', ')}. Pilot ids must be the sales card id.`,
+      });
+    }
   }
 
   // Inbox and senders.
@@ -1172,9 +1217,9 @@ function writeSettings({ dataDir, settings, audit }) {
  * Validates and stores a (partial) settings patch. Writes only when something changed and adds one
  * audit entry {at, by, source, reason, changes}. Returns { ok, errors?, settings, changes }.
  */
-export function saveAutomationSettings(patch, { dataDir, by = '', reason = '', source = 'superadmin', now = new Date() } = {}) {
+export function saveAutomationSettings(patch, { dataDir, by = '', reason = '', source = 'superadmin', now = new Date(), knownClient = null } = {}) {
   const { settings: current, audit } = readAutomationSettingsFile({ dataDir });
-  const result = validateAutomationSettings(patch, { current, by, now });
+  const result = validateAutomationSettings(patch, { current, by, now, knownClient });
   if (!result.ok) return { ok: false, errors: result.errors, settings: current, changes: [] };
   const changes = diffSettings(current, result.value);
   if (!changes.length) return { ok: true, settings: current, changes };
@@ -1308,18 +1353,33 @@ export function effectiveModeForClient(switchPath, client, options = {}) {
 // --- legal texts need visit statistics retention
 const LEGAL_RETENTION_WARNING = 'The legal texts are on and say that visit statistics are deleted after 26 months, but retention.analyticsTraffic is not running in auto. Switch the deletion back on, or switch legal.catalogTexts off.';
 
-/** Warnings for a saved settings object. Empty when the legal texts are off or visit-statistics deletion is running. */
-export function automationSettingsWarnings(settings) {
-  if (settings?.legal?.catalogTexts?.enabled !== true) return [];
-  const traffic = settings.retention?.analyticsTraffic;
-  const running = traffic?.enabled === true && traffic?.mode === 'auto' && !traffic?.paused;
-  if (running) return [];
-  return [{ path: 'legal.catalogTexts.enabled', message: LEGAL_RETENTION_WARNING }];
+/**
+ * Warnings for a saved settings object: the legal texts need visit-statistics deletion, and (with a
+ * knownClient lookup) stored pilot ids that name no sales client keep every pilot switch in shadow.
+ */
+export function automationSettingsWarnings(settings, { knownClient = null } = {}) {
+  const warnings = [];
+  if (settings?.legal?.catalogTexts?.enabled === true) {
+    const traffic = settings.retention?.analyticsTraffic;
+    const running = traffic?.enabled === true && traffic?.mode === 'auto' && !traffic?.paused;
+    if (!running) warnings.push({ path: 'legal.catalogTexts.enabled', message: LEGAL_RETENTION_WARNING });
+  }
+  const unknown = unknownPilotIds(settings?.pilotClientIds, knownClient);
+  if (unknown.length) {
+    warnings.push({
+      path: 'pilotClientIds',
+      code: 'pilot-unknown',
+      count: unknown.length,
+      entries: unknown,
+      message: `${unknown.length} pilot id${unknown.length === 1 ? ' names' : 's name'} no sales client (${unknown.join(', ')}), so no pilot switch runs in auto for ${unknown.length === 1 ? 'it' : 'them'}. Pilot ids must be the sales card id.`,
+    });
+  }
+  return warnings;
 }
 // --- end legal texts need visit statistics retention
 
 /** Superadmin view: settings, defaults, effective modes, env overrides and the audit list. */
-export function automationSettingsView({ dataDir, env = process.env } = {}) {
+export function automationSettingsView({ dataDir, env = process.env, knownClient = null } = {}) {
   const { settings, audit, stored } = readAutomationSettingsFile({ dataDir });
   const effective = { emails: {}, publish: {}, development: { autoQueue: settings.development.autoQueue === true } };
   for (const kind of EMAIL_KIND_IDS) {
@@ -1332,7 +1392,7 @@ export function automationSettingsView({ dataDir, env = process.env } = {}) {
   for (const target of ['staging', 'production']) {
     effective.publish[target] = { mode: effectiveSwitchMode(`publish.${target}`, { settings, env }) };
   }
-  const warnings = automationSettingsWarnings(settings);
+  const warnings = automationSettingsWarnings(settings, { knownClient });
   return {
     settings,
     stored,
