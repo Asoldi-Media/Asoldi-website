@@ -743,9 +743,12 @@ function validatePilotSwitch(value, path, { fail, by, now }) {
 /**
  * A pilot lookup from a sales module, built from ONE read of the sales store: id => true when a card
  * has that id. Null when the module has no index, or the store holds no client (a damaged store reads
- * as empty, so every id would look unknown). Build it once per request, not per id.
+ * as empty, so every id would look unknown), or when the index call throws: no check runs then. Null
+ * without reading the store when `pilots` is given and empty (nothing to check). Build it once per
+ * request, not per id.
  */
-export function salesClientLookup(sales) {
+export function salesClientLookup(sales, { pilots = null } = {}) {
+  if (Array.isArray(pilots) && pilots.length === 0) return null;
   if (typeof sales?.getSalesClientsWithIndex !== 'function') return null;
   try {
     const { byId } = sales.getSalesClientsWithIndex();

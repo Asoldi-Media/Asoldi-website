@@ -222,3 +222,12 @@ test('a damaged sales store reads as empty, so the lookup is unavailable and val
   }
   assert.equal(typeof store.salesClientLookup(sales), 'function');
 });
+
+test('with no pilot to check the lookup reads nothing from the sales store', () => {
+  let reads = 0;
+  const counting = { getSalesClientsWithIndex: () => { reads += 1; return { byId: new Map([['card-1', {}]]) }; } };
+  assert.equal(store.salesClientLookup(counting, { pilots: [] }), null);
+  assert.equal(reads, 0);
+  assert.equal(typeof store.salesClientLookup(counting, { pilots: ['card-1'] }), 'function');
+  assert.equal(reads, 1);
+});
