@@ -2,7 +2,9 @@
 // Fixtures are invented (Nordlys Testverksted, nordlys.example.invalid).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import {
   buildSeoBlock,
   renderReportText,
@@ -426,6 +428,183 @@ test('a record caps the text, keeps a stable id and sentAt null', () => {
   assert.equal(packet.sentAt, NOW);
   assert.equal(capped.sentAt, null);
   assert.equal(reportRecord({ block, text: 'z'.repeat(6000), now: NOW }).text.length, 6000);
+});
+
+test('an unknown cadence name is not due', () => {
+  for (const name of ['constructor', 'toString', '__proto__', 'valueOf', 'hasOwnProperty', 'tier-9-extra']) {
+    assert.deepEqual(reportDue({ plan: name, lastReportAt: NOW, now: NOW }), { due: false, nextAt: null });
+    assert.deepEqual(reportDue({ plan: name, now: NOW }), { due: false, nextAt: null });
+  }
+});
+
+test('null arguments do not throw', () => {
+  assert.deepEqual(reportDue(null), { due: false, nextAt: null });
+  const block = buildSeoBlock(null);
+  assert.equal(block.empty, true);
+  assert.equal(block.reason, 'Ingen måling er lagret.');
+  assert.deepEqual(block.period, { from: null, to: null });
+  assert.deepEqual(block.keywords, []);
+  const rendered = renderReportText(null);
+  assert.equal(rendered.subject, 'Måling for nettstedet');
+  assert.match(rendered.text, /Dette er en måling/);
+  assert.deepEqual(renderReportText(null, null), rendered);
+  const record = reportRecord(null);
+  assert.equal(record.sentAt, null);
+  assert.equal(record.generatedAt, null);
+  assert.equal(record.text, '');
+  assert.equal(record.subject, '');
+});
+
+test('out of range numbers do not throw', () => {
+  assert.deepEqual(
+    reportDue({ plan: 'tier-2-seo', now: 9e15, lastReportAt: NOW }),
+    { due: false, nextAt: null },
+  );
+  assert.deepEqual(reportDue({ plan: 'tier-2-seo', now: -9e15 }), { due: false, nextAt: null });
+  assert.deepEqual(
+    reportDue({ plan: 'tier-2-seo', now: NOW, lastReportAt: 8.64e15 }),
+    { due: false, nextAt: null },
+  );
+  const edgeNow = reportDue({
+    plan: 'tier-2-seo',
+    lastReportAt: 8.64e15 - 14 * DAY,
+    now: 8.64e15,
+  });
+  assert.equal(edgeNow.due, true);
+  assert.equal(edgeNow.nextAt, new Date(8.64e15).toISOString());
+  assert.equal(reportRecord({ now: 9e15 }).generatedAt, null);
+
+  const wide = buildSeoBlock({
+    siteDoc: siteDoc([{ ranAt: NOW, keywords: [kw('taktekker testby', { organic: 4, maps: 2 })] }]),
+    now: NOW,
+    windowDays: 1e12,
+  });
+  assert.equal(wide.empty, false);
+  assert.equal(Date.parse(wide.period.to) - Date.parse(wide.period.from), 3650 * DAY);
+
+  const outside = buildSeoBlock({
+    siteDoc: siteDoc([{ ranAt: iso(NOW_MS - 3651 * DAY), keywords: [kw('taktekker testby', { organic: 4, maps: 2 })] }]),
+    now: NOW,
+    windowDays: 1e12,
+  });
+  assert.equal(outside.empty, true);
+  assert.equal(outside.reason, 'Ingen måling i perioden.');
+
+  const oneDay = buildSeoBlock({
+    siteDoc: siteDoc([{ ranAt: NOW, keywords: [kw('taktekker testby', { organic: 4, maps: 2 })] }]),
+    now: NOW,
+    windowDays: 0,
+  });
+  assert.equal(oneDay.empty, false);
+  assert.equal(Date.parse(oneDay.period.to) - Date.parse(oneDay.period.from), DAY);
+
+  assert.equal(buildSeoBlock({
+    siteDoc: siteDoc([{ ranAt: NOW, keywords: [kw('taktekker testby', { organic: 4, maps: 2 })] }]),
+    now: 9e15,
+    windowDays: 1e12,
+  }).empty, true);
+});
+
+// A zone on the child proves a missing zone is UTC when the machine zone is not.
+test('a date without a zone is read as UTC', () => {
+  const code = [
+    "import { reportDue, buildSeoBlock } from './lib/seo-ops/report-builder.js';",
+    "const due = reportDue({ plan: 'tier-2-seo', lastReportAt: '2026-11-25T08:00:00', now: '2026-12-09T08:00:00Z' });",
+    "if (!due.due || due.nextAt !== '2026-12-09T08:00:00.000Z') process.exit(1);",
+    "const ahead = buildSeoBlock({",
+    "  siteDoc: { ranks: { snapshots: [{ ranAt: '2026-12-09T09:00:00', keywords: [{ keyword: 'taktekker testby', organic: { position: 3 }, maps: { position: 2 } }] }] } },",
+    "  now: '2026-12-09T08:00:00Z',",
+    "  windowDays: 14,",
+    "});",
+    "if (!ahead.empty) process.exit(2);",
+    "const zoned = reportDue({ plan: 'tier-2-seo', lastReportAt: '2026-11-25T10:00:00+02:00', now: '2026-12-09T08:00:00Z' });",
+    "if (!zoned.due || zoned.nextAt !== '2026-12-09T08:00:00.000Z') process.exit(3);",
+    "const day = reportDue({ plan: 'tier-2-seo', lastReportAt: '2026-11-25', now: '2026-12-09T08:00:00Z' });",
+    "if (!day.due || day.nextAt !== '2026-12-09T00:00:00.000Z') process.exit(4);",
+    "const spaced = reportDue({ plan: 'tier-2-seo', lastReportAt: '2026-11-25 08:00:00', now: '2026-12-09T08:00:00Z' });",
+    "if (!spaced.due || spaced.nextAt !== '2026-12-09T08:00:00.000Z') process.exit(5);",
+  ].join('\n');
+  const run = spawnSync(process.execPath, ['--input-type=module', '-e', code], {
+    cwd: fileURLToPath(new URL('..', import.meta.url)),
+    env: { TZ: 'Pacific/Auckland' },
+    encoding: 'utf8',
+  });
+  assert.equal(run.status, 0, `status ${run.status}\n${run.stdout}\n${run.stderr}`);
+});
+
+test('a keyword missing from the earlier snapshot uses that keyword monthly average', () => {
+  const doc = siteDoc(
+    [
+      {
+        ranAt: '2026-12-01T08:00:00.000Z',
+        keywords: [
+          kw('taktekker testby', { organic: 8, maps: 5 }),
+          kw('maler testby', { organicMissing: true, mapsMissing: true }),
+        ],
+      },
+      {
+        ranAt: NOW,
+        keywords: [
+          kw('taktekker testby', { organic: 3, maps: 2 }),
+          kw('rorlegger testby', { organic: 4, maps: 6 }),
+          kw('maler testby', { organic: 9, maps: 9 }),
+        ],
+      },
+    ],
+    [{
+      month: '2026-11',
+      keywords: [
+        { keyword: 'taktekker testby', avgOrganic: 99, avgMaps: 99 },
+        { keyword: 'rorlegger testby', avgOrganic: 10, avgMaps: 7 },
+        { keyword: 'maler testby', avgOrganic: 1, avgMaps: 1 },
+      ],
+    }],
+  );
+  const block = buildSeoBlock({ siteDoc: doc, now: NOW, windowDays: 14 });
+  assert.deepEqual(block.keywords, [
+    {
+      keyword: 'maler testby',
+      organic: { now: 9, before: 'not ranked', change: null },
+      maps: { now: 9, before: 'not ranked', change: null },
+      aiOverviewCited: false,
+    },
+    {
+      keyword: 'rorlegger testby',
+      organic: { now: 4, before: 10, change: -6 },
+      maps: { now: 6, before: 7, change: -1 },
+      aiOverviewCited: false,
+    },
+    {
+      keyword: 'taktekker testby',
+      organic: { now: 3, before: 8, change: -5 },
+      maps: { now: 2, before: 5, change: -3 },
+      aiOverviewCited: false,
+    },
+  ]);
+});
+
+test('the notice uses the same rounded places as the change', () => {
+  const doc = siteDoc([
+    {
+      ranAt: '2026-12-01T08:00:00.000Z',
+      keywords: [kw('taktekker testby', { organic: 2.549, maps: 2.46 })],
+    },
+    {
+      ranAt: NOW,
+      keywords: [kw('taktekker testby', { organic: 2.55, maps: 2.54 })],
+    },
+  ]);
+  const block = buildSeoBlock({ siteDoc: doc, now: NOW, windowDays: 14 });
+  assert.equal(block.keywords[0].organic.now, 2.55);
+  assert.equal(block.keywords[0].organic.before, 2.549);
+  assert.equal(block.keywords[0].organic.change, 0.1);
+  assert.equal(block.keywords[0].maps.now, 2.54);
+  assert.equal(block.keywords[0].maps.before, 2.46);
+  assert.equal(block.keywords[0].maps.change, 0);
+  assert.deepEqual(block.summary, { improved: 0, worsened: 1, unchanged: 0, topThree: 1, firstPage: 1 });
+  const rendered = renderReportText(block, { siteName: SITE });
+  assert.match(rendered.text, /taktekker testby: søk 2\.6 \(før 2\.5, svakere\), kart 2\.5 \(før 2\.5, uendret\)/);
+  assertNotice(rendered);
 });
 
 test('the builder does not read the clock or write a promise', () => {
