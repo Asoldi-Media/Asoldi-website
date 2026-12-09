@@ -1,7 +1,7 @@
 // Outbox rows for the admin list, and the split of drafts a person still has to read.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -94,8 +94,8 @@ test('sixty outbox rows are newest first and bad ids or dates are dropped', () =
   assert.equal(page3.rows[9].subject, 'Uke 0 fra Fjordlys Handel');
   assert.equal(page3.rows[4].attachmentCount, 1);
   const past = outboxPanel({ entries, query: { page: 4 } });
-  assert.equal(past.page, 4);
-  assert.equal(past.rows.length, 0);
+  assert.equal(past.page, 3);
+  assert.deepEqual(past.rows, page3.rows);
 
   assert.equal(panel.byDay[0].day, '2026-06-03');
   assert.equal(panel.byDay[0].count, 20);
@@ -345,4 +345,182 @@ test('the Norwegian summary is one line per state and empty when both are empty'
     },
   });
   assert.equal(queueSummaryNb(queue), '1 utkast venter på gjennomgang.\n1 utkast kunne ikke sjekkes.');
+});
+
+test('an async check is blocked and its rejection stays inside the call', async () => {
+  const leaked = [];
+  const onRejection = (error) => leaked.push(error);
+  process.on('unhandledRejection', onRejection);
+  try {
+    let silenced = false;
+    const queue = reviewQueue({
+      drafts: [draft({ id: 'draft_sen' }), draft({ id: 'draft_vel', kind: 'welcome' })],
+      lint(item) {
+        if (item.id === 'draft_vel') return { then() {}, catch() { silenced = true; } };
+        return Promise.reject(new Error('async-secret-marker'));
+      },
+    });
+    assert.equal(silenced, true);
+    assert.deepEqual(queue.blocked.map((item) => [item.id, item.reason]), [
+      ['draft_sen', 'lint_async'],
+      ['draft_vel', 'lint_async'],
+    ]);
+    assert.equal(queue.passed.length, 0);
+    assert.equal(queue.waiting.length, 0);
+    assert.equal(JSON.stringify(queue).includes('async-secret-marker'), false);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(leaked, []);
+  } finally {
+    process.off('unhandledRejection', onRejection);
+  }
+});
+
+test('a numeric date outside range is dropped and every row date is ISO', () => {
+  const ms = Date.UTC(2026, 8, 4, 12, 0, 0);
+  const entries = [
+    entry(1, { id: entryId(ms, 1), at: 9e15 }),
+    entry(2, { id: entryId(ms, 2), at: -9e15 }),
+    entry(3, { id: entryId(ms, 3), at: 8.64e15 }),
+    entry(4, { id: entryId(ms, 4), at: -8.64e15 }),
+    entry(5, { id: entryId(ms, 5), at: '2026-09-04T12:00:00Z' }),
+  ];
+  const panel = outboxPanel({ entries });
+  assert.equal(panel.total, 3);
+  assert.deepEqual(panel.rows.map((row) => row.at).sort(), [
+    '2026-09-04T12:00:00.000Z',
+    new Date(-8.64e15).toISOString(),
+    new Date(8.64e15).toISOString(),
+  ].sort());
+});
+
+test('copied text drops control characters and stays within its cap', () => {
+  const ms = Date.UTC(2026, 8, 5, 9, 0, 0);
+  const domain = `${'d'.repeat(90)}.example.invalid`;
+  const panel = outboxPanel({
+    entries: [entry(1, {
+      id: entryId(ms, 1),
+      at: new Date(ms).toISOString(),
+      channel: `email\n${'x'.repeat(90)}`,
+      transport: `hold\u007f${'t'.repeat(90)}`,
+      subject: `\u0000${'S'.repeat(120)}`,
+      to: [`\u0000ada@${domain}`],
+      bcc: [],
+    })],
+  });
+  const row = panel.rows[0];
+  assert.equal(row.subject, 'S'.repeat(120));
+  assert.equal(row.channel, `email${'x'.repeat(75)}`);
+  assert.equal(row.channel.length, 80);
+  assert.equal(row.transport.length, 80);
+  assert.equal(row.transport.includes('\u007f'), false);
+  assert.equal(row.recipient.startsWith('a***@'), true);
+  assert.equal(row.recipient.length, 80);
+  assert.equal(/[\u0000-\u001f\u007f]/.test(JSON.stringify(row)), false);
+
+  const queue = reviewQueue({
+    drafts: [draft({ id: 'draft_ctrl', subject: `Emne\u0001${'E'.repeat(200)}` })],
+    lint() {
+      return {
+        ok: false,
+        checked: true,
+        terms: [{ term: `kreft\n${'k'.repeat(100)}`, kind: `disease\u0000${'d'.repeat(100)}` }],
+      };
+    },
+  });
+  assert.equal(queue.waiting[0].subject, `Emne${'E'.repeat(116)}`);
+  assert.equal(queue.waiting[0].subject.length, 120);
+  assert.equal(queue.waiting[0].terms[0].term, `kreft${'k'.repeat(75)}`);
+  assert.equal(queue.waiting[0].terms[0].kind, `disease${'d'.repeat(73)}`);
+  assert.equal(queue.waiting[0].terms[0].term.length, 80);
+  assert.equal(queue.waiting[0].terms[0].kind.length, 80);
+});
+
+test('a quoted comma stays one address and an object recipient uses its address', () => {
+  const ms = Date.UTC(2026, 8, 6, 9, 0, 0);
+  const at = new Date(ms).toISOString();
+  const quoted = outboxPanel({
+    entries: [entry(1, {
+      id: entryId(ms, 1),
+      at,
+      to: '"Ada, Owner" <ada@example.invalid>, bo@example.invalid',
+      bcc: '"Bo; Chef" <chef@example.invalid>',
+    })],
+  });
+  assert.equal(quoted.rows[0].recipient, 'a***@example.invalid');
+  assert.equal(quoted.rows[0].recipientCount, 3);
+
+  const asObject = outboxPanel({
+    entries: [entry(2, {
+      id: entryId(ms, 2),
+      at,
+      to: { address: 'Ada <ada@example.invalid>' },
+      bcc: { name: 'Bo' },
+    })],
+  });
+  assert.equal(asObject.rows[0].recipient, 'a***@example.invalid');
+  assert.equal(asObject.rows[0].recipientCount, 1);
+
+  const empty = outboxPanel({
+    entries: [entry(3, { id: entryId(ms, 3), at, to: { address: '' }, bcc: {} })],
+  });
+  assert.equal(empty.rows[0].recipient, '');
+  assert.equal(empty.rows[0].recipientCount, 0);
+});
+
+test('day buckets follow the UTC date and a bound without a zone is UTC', () => {
+  const late = Date.UTC(2026, 5, 2, 23, 30, 0);
+  const early = Date.UTC(2026, 5, 2, 21, 0, 0);
+  const entries = [
+    entry(1, { id: entryId(late, 1), at: new Date(late).toISOString(), day: '2026-01-01' }),
+    entry(2, { id: entryId(early, 2), at: new Date(early).toISOString(), day: '2026-06-02' }),
+  ];
+  const sameDay = outboxPanel({ entries, query: { from: '2026-06-02', to: '2026-06-02' } });
+  assert.equal(sameDay.total, 2);
+  assert.deepEqual(sameDay.byDay, [{ day: '2026-06-02', count: 2 }]);
+
+  const after = outboxPanel({ entries, query: { from: '2026-06-02T22:00:00' } });
+  assert.deepEqual(after.rows.map((row) => row.id), [entryId(late, 1)]);
+  assert.deepEqual(after.byDay, [{ day: '2026-06-02', count: 1 }]);
+
+  const zoned = outboxPanel({ entries, query: { to: '2026-06-02T22:00:00+00:00' } });
+  assert.deepEqual(zoned.rows.map((row) => row.id), [entryId(early, 2)]);
+});
+
+test('null inputs are empty and a page past the end is the last page', () => {
+  const empty = { rows: [], total: 0, page: 1, pages: 0, byDay: [] };
+  assert.deepEqual(outboxPanel(null), empty);
+  assert.deepEqual(outboxPanel(0), empty);
+  assert.deepEqual(reviewQueue(null), { waiting: [], passed: [], blocked: [] });
+  assert.equal(queueSummaryNb(null), '');
+  assert.equal(queueSummaryNb('x'), '');
+  assert.equal(outboxPanel({ entries: [entry(1, { id: Symbol('row') })] }).total, 0);
+  assert.deepEqual(reviewQueue({
+    drafts: [{ id: Symbol('draft'), kind: 'campaign', subject: Symbol('emne') }],
+    lint() { return { ok: true, checked: true, terms: [] }; },
+  }).passed, [{ id: '', siteId: '', kind: 'campaign', subject: '', createdAt: '' }]);
+
+  const entries = Array.from({ length: 30 }, (_, n) => entry(n));
+  const last = outboxPanel({ entries, query: { page: 2, pageSize: 25 } });
+  const past = outboxPanel({ entries, query: { page: 8, pageSize: 25 } });
+  assert.equal(past.page, 2);
+  assert.deepEqual(past.rows, last.rows);
+  assert.equal(past.rows.length, 5);
+});
+
+test('welcome, double-opt-in and test are decided in this file', () => {
+  const source = readFileSync(new URL('../lib/email-outbox-panel.js', import.meta.url), 'utf8');
+  assert.equal(source.includes('email-relay'), false);
+  const queue = reviewQueue({
+    drafts: [
+      draft({ id: 'draft_welcome', kind: ' welcome ' }),
+      draft({ id: 'draft_opt', kind: 'double-opt-in' }),
+      draft({ id: 'draft_test', kind: 'test' }),
+      draft({ id: 'draft_lang', kind: `welcome${'x'.repeat(40)}` }),
+    ],
+    lint() {
+      return { ok: false, checked: true, terms: [{ term: 'kreft', kind: 'disease' }] };
+    },
+  });
+  assert.deepEqual(queue.passed.map((item) => item.id), ['draft_welcome', 'draft_opt', 'draft_test']);
+  assert.deepEqual(queue.waiting.map((item) => item.id), ['draft_lang']);
 });
