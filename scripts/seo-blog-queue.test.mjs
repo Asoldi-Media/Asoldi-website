@@ -263,6 +263,56 @@ test('a queued post with no draft is failed after 15 minutes', () => {
   assert.equal(queue.blogCadenceAllows(items.filter((item) => item.id === 'stuck'), now, 1), false);
 });
 
+test('a row with no usable status ages out, frees its keyword and slot, and a young one still holds them', () => {
+  const now = Date.parse('2026-12-09T10:00:00.000Z');
+  const young = new Date(now - 2 * DAY).toISOString();
+  const old = '2026-01-01T00:00:00.000Z';
+  const cases = [
+    { keyword: 'kafé', createdAt: old },
+    { keyword: 'kafé', status: 'weird', createdAt: old },
+    { keyword: 'kafé', status: 7, createdAt: old },
+    { keyword: 'kafé', status: null, createdAt: '', updatedAt: old },
+    { keyword: 'kafé' },
+    null,
+    'garbage',
+    42,
+  ];
+  for (const entry of cases) {
+    const [next] = queue.expireUndelivered([entry], now, 14);
+    assert.equal(queue.keywordBlock('kafé', [next], now), '', JSON.stringify(entry));
+    assert.equal(queue.blogCadenceAllows([next], now, 1), true, JSON.stringify(entry));
+    if (entry && typeof entry === 'object') {
+      assert.equal(next.status, 'expired');
+      assert.equal(next.statuses.at(-1).reason, 'unknown-status');
+    }
+  }
+  for (const entry of [{ keyword: 'kafé', createdAt: young }, { keyword: 'kafé', status: 'weird', createdAt: young }]) {
+    const [next] = queue.expireUndelivered([entry], now, 14);
+    assert.equal(next, entry);
+    assert.equal(queue.keywordBlock('kafé', [next], now), 'cooldown-30d');
+    assert.equal(queue.blogCadenceAllows([next], now, 1), false);
+  }
+});
+
+test('a fresh delivered or pending-client post keeps its text when its history time is unreadable', () => {
+  const now = Date.parse('2026-12-09T10:00:00.000Z');
+  const fresh = new Date(now - 60 * 1000).toISOString();
+  const delivered = {
+    id: 'garbled-ack', status: 'delivered', keyword: 'kafé', html: '<p>hold</p>',
+    createdAt: '2026-01-01T00:00:00.000Z', updatedAt: fresh, statuses: [{ status: 'delivered', at: 'garbage' }],
+  };
+  const waiting = {
+    id: 'garbled-wait', status: 'pending-client', keyword: 'lunsj', html: '<p>hold</p>',
+    createdAt: '2026-01-01T00:00:00.000Z', updatedAt: fresh, statuses: [{ status: 'pending-client', at: 'garbage' }],
+  };
+  const [stillDelivered] = queue.expireUnacked([delivered], now);
+  assert.equal(stillDelivered.status, 'delivered');
+  assert.equal(stillDelivered.html, '<p>hold</p>');
+  const [stillWaiting] = queue.expirePendingClient([waiting], now);
+  assert.equal(stillWaiting.status, 'pending-client');
+  assert.equal(stillWaiting.html, '<p>hold</p>');
+});
+
 test.after(() => {
   rmSync(dataDir, { recursive: true, force: true });
 });
