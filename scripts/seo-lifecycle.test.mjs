@@ -6,6 +6,11 @@ import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
+// The hub site file for the token revoke test lives in its own data dir.
+const hubDir = mkdtempSync(join(tmpdir(), 'asoldi-seo-life-hub-'));
+process.env.APP_DATA_DIR = hubDir;
+test.after(() => rmSync(hubDir, { recursive: true, force: true }));
+
 const { createSeoOpsStore } = await import('../lib/seo-ops/store.js');
 const { newQueuedPost } = await import('../lib/seo-ops/blog-queue.js');
 const lifecycle = await import('../lib/seo-ops/lifecycle.js');
@@ -565,4 +570,88 @@ test('a site write drops reports older than 26 months', async (t) => {
     doc.reports.push({ summary: 'new', generatedAt: '2026-05-01T00:00:00.000Z' });
   });
   assert.deepEqual(store.readSite('site-fjord').reports.map((row) => row.summary), ['new']);
+});
+
+test('a refused token revoke stays partial with the tokens code and the next run retries it', async (t) => {
+  const { store } = tempStore(t);
+  const siteKey = 'site-fjord';
+  await store.updateSite(siteKey, (doc) => {
+    doc.blogQueue = [newQueuedPost({ id: 'queued-1', siteKey, keyword: 'takrenne', at: NOW })];
+  });
+  const input = { siteKey, event: 'cancelled', now: NOW, store, safeMode: false };
+  const first = await lifecycle.applySeoLifecycle({
+    ...input, revokeLocalBlogToken() { return { ok: false, error: 'Site not found' }; },
+  });
+  assert.equal(first.errors.includes('tokens'), true);
+  assert.equal(store.readSite(siteKey).seoLifecycle.status, 'partial');
+  let revoked = 0;
+  const second = await lifecycle.applySeoLifecycle({
+    ...input, revokeLocalBlogToken() { revoked += 1; return { ok: true, revoked: true }; },
+  });
+  assert.equal(revoked, 1);
+  assert.deepEqual(second.errors, []);
+  assert.equal(store.readSite(siteKey).seoLifecycle.status, 'done');
+});
+
+test('a token revoke that throws stays partial too', async (t) => {
+  const { store } = tempStore(t);
+  const siteKey = 'site-fjord';
+  await store.updateSite(siteKey, (doc) => { doc.note = 'there'; });
+  const result = await lifecycle.applySeoLifecycle({
+    siteKey, event: 'cancelled', now: NOW, store, safeMode: false,
+    revokeLocalBlogToken() { throw new Error('hub offline'); },
+  });
+  assert.equal(result.errors.includes('tokens'), true);
+  assert.equal(store.readSite(siteKey).seoLifecycle.status, 'partial');
+});
+
+test('revokeLocalBlogToken: a missing site is refused and a real site loses its token hash', async () => {
+  writeFileSync(join(hubDir, 'sites.json'), JSON.stringify([
+    { id: 'hub-id-1', site_key: 'site-fjord', name: 'Eksempel Verksted', domain: 'fjordverksted.example' },
+  ]));
+  const hub = await import('../data/hub.js');
+  assert.deepEqual(hub.revokeLocalBlogToken('site-nowhere'), { ok: false, error: 'Site not found' });
+  assert.deepEqual(hub.revokeLocalBlogToken(''), { ok: false, error: 'Site not found' });
+  const issued = hub.issueLocalBlogToken('hub-id-1');
+  assert.equal(issued.ok, true);
+  assert.ok(hub.findSiteByLocalBlogToken(issued.token));
+  assert.deepEqual(hub.revokeLocalBlogToken('site-fjord'), { ok: true, revoked: true });
+  assert.equal(hub.findSiteByLocalBlogToken(issued.token), null);
+  assert.equal(hub.getSiteById('hub-id-1').localBlog.tokenHash, '');
+  assert.deepEqual(hub.revokeLocalBlogToken('hub-id-1'), { ok: true, revoked: false });
+});
+
+test('deletion keeps the client file until its sites are gone, so a retry removes everything', async (t) => {
+  const { dir, store } = tempStore(t);
+  const id = 'sc-fjord';
+  const siteKey = 'site-listed';
+  // Only the client file names this site: the site document carries no client id.
+  await store.updateClient(id, (doc) => { doc.siteKeys = [siteKey]; });
+  await store.updateSite(siteKey, (doc) => { doc.note = 'named by the client only'; });
+  let fail = true;
+  const flaky = {
+    ...store,
+    async deleteSite(key) {
+      if (fail) throw new Error('disk busy');
+      return store.deleteSite(key);
+    },
+  };
+  const first = await lifecycle.deleteClientSeoData(id, { store: flaky, dataDir: dir });
+  assert.equal(first.status, 'incomplete');
+  assert.equal(existsSync(store.sitePath(siteKey)), true);
+  assert.equal(existsSync(store.clientPath(id)), true, 'the client file still names the site');
+  assert.ok(first.kept.includes(`seo-ops/clients/${id}.json`));
+  fail = false;
+  const second = await lifecycle.deleteClientSeoData(id, { store: flaky, dataDir: dir });
+  assert.equal(second.status, 'complete');
+  assert.equal(existsSync(store.sitePath(siteKey)), false);
+  assert.equal(existsSync(store.clientPath(id)), false);
+  assert.deepEqual(backups(dir, `seo-ops__clients__${id}.json`), []);
+  assert.deepEqual(backups(dir, `seo-ops__sites__${siteKey}.json`), []);
+});
+
+test('the shared month helper keeps the last day of a short month', async () => {
+  const { monthsBefore } = await import('../lib/seo-ops/store.js');
+  assert.equal(new Date(monthsBefore(Date.parse('2026-03-31T00:00:00.000Z'), 1)).toISOString(), '2026-02-28T00:00:00.000Z');
+  assert.equal(Object.prototype.hasOwnProperty.call(lifecycle, 'monthsBefore'), false);
 });

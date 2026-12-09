@@ -5,9 +5,9 @@
 // A fetch spy answers every request inside the process. Every business is made up.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 const dataDir = mkdtempSync(join(tmpdir(), 'asoldi-seo-maps-gate-'));
 process.env.APP_DATA_DIR = dataDir;
@@ -51,6 +51,7 @@ const { buildAnalyticsDashboard, ensureMapsRanking, mapsRankingGate } = await im
 const scheduler = await import('../lib/maps-ranking-scheduler.js');
 const { getSiteByKey } = await import('../data/hub.js');
 const clientPortal = await import('../data/client-portal.js');
+const { createSeoOpsStore } = await import('../lib/seo-ops/store.js');
 
 function setGating(patch) {
   if (patch?.mode === 'auto' && patch?.enabled !== false) {
@@ -112,4 +113,36 @@ test('a paused switch counts as off: the overridden site calls out again', async
   assert.ok((await callsFor(() => forced('maps-off'))) > 0);
   setGating({ enabled: false, mode: 'shadow', paused: null });
   assert.ok((await callsFor(() => forced('maps-off'))) > 0);
+});
+
+// A lifecycle stop in the site's seo-ops file refuses the paid fetch in every mode, forced or not.
+const seoStore = createSeoOpsStore();
+const stopFile = seoStore.sitePath('maps-open');
+const clearStopFile = () => rmSync(stopFile, { force: true });
+
+test('a stopped site makes no paid request with the switch off, even forced', async (t) => {
+  t.after(clearStopFile);
+  setGating({ enabled: false, mode: 'shadow', paused: null });
+  mkdirSync(dirname(stopFile), { recursive: true });
+  writeFileSync(stopFile, JSON.stringify({ siteKey: 'maps-open', stopped: { 'seo.tracking': true } }));
+  const { profile: p, site } = subjectOf('maps-open');
+  assert.equal(mapsRankingGate(p, site).allowed, false);
+  assert.equal(mapsRankingGate(p, site).reason, 'lifecycle-stopped');
+  assert.equal(await callsFor(() => forced('maps-open')), 0, 'forced refresh');
+  assert.equal(await callsFor(() => refresh('maps-open')), 0, 'dashboard refresh');
+  clearStopFile();
+  assert.ok((await callsFor(() => forced('maps-open'))) > 0, 'without the stop it calls out again');
+});
+
+test('a site file that exists but cannot be parsed blocks the paid request; a missing one does not', async (t) => {
+  t.after(clearStopFile);
+  setGating({ enabled: false, mode: 'shadow', paused: null });
+  mkdirSync(dirname(stopFile), { recursive: true });
+  writeFileSync(stopFile, '{"stopped": {"seo.tracking": tr');
+  const { profile: p, site } = subjectOf('maps-open');
+  assert.equal(mapsRankingGate(p, site).reason, 'lifecycle-unreadable');
+  assert.equal(await callsFor(() => forced('maps-open')), 0);
+  assert.equal(await callsFor(() => refresh('maps-open')), 0);
+  clearStopFile();
+  assert.ok((await callsFor(() => forced('maps-open'))) > 0);
 });
