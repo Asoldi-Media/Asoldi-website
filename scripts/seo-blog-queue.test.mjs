@@ -180,6 +180,55 @@ test('the store keeps a status history that a later write tried to replace', asy
   assert.ok(saved.statuses.length >= 2);
 });
 
+test('an unreadable or future time, or an unknown status, blocks the keyword and takes a cadence slot', () => {
+  const now = Date.parse('2026-06-01T10:00:00.000Z');
+  const future = new Date(now + DAY).toISOString();
+  const old = new Date(now - 40 * DAY).toISOString();
+  const row = (extra) => ({ keyword: 'kafé', ...extra });
+  assert.equal(queue.keywordBlock('kafé', [row({ status: 'published', createdAt: 'not-a-date' })], now), 'cooldown-30d');
+  assert.equal(queue.keywordBlock('kafé', [row({ status: 'published', createdAt: future })], now), 'cooldown-30d');
+  assert.equal(queue.keywordBlock('kafé', [row({ status: 'mystery', createdAt: old })], now), 'cooldown-30d');
+  assert.equal(queue.keywordBlock('kafé', [row({ status: 'stopped', createdAt: 'not-a-date' })], now), 'cooldown-30d');
+  assert.equal(queue.blogCadenceAllows([row({ status: 'published', createdAt: 'not-a-date' })], now, 1), false);
+  assert.equal(queue.blogCadenceAllows([row({ status: 'ready', createdAt: future })], now, 1), false);
+  assert.equal(queue.blogCadenceAllows([row({ status: 'mystery', createdAt: old })], now, 1), false);
+  assert.equal(queue.blogCadenceAllows([row({ status: 'ready', createdAt: old })], now, 1), true);
+});
+
+test('a ready post with an unreadable createdAt expires', () => {
+  const now = Date.parse('2026-06-01T10:00:00.000Z');
+  const fresh = new Date(now - DAY).toISOString();
+  const items = queue.expireUndelivered([
+    { id: 'bad', status: 'ready', keyword: 'kafé', createdAt: 'not-a-date', statuses: [{ status: 'ready', at: 'not-a-date' }] },
+    { id: 'queued-bad', status: 'queued', keyword: 'lunsj', createdAt: '', statuses: [{ status: 'queued', at: '' }] },
+    { id: 'fresh', status: 'ready', keyword: 'brød', createdAt: fresh, statuses: [{ status: 'ready', at: fresh }] },
+    { id: 'future', status: 'ready', keyword: 'kake', createdAt: new Date(now + DAY).toISOString(), statuses: [{ status: 'ready', at: fresh }] },
+  ], now, 14);
+  assert.equal(items.find((item) => item.id === 'bad').status, 'expired');
+  assert.equal(items.find((item) => item.id === 'queued-bad').status, 'expired');
+  assert.equal(items.find((item) => item.id === 'fresh').status, 'ready');
+  assert.equal(items.find((item) => item.id === 'future').status, 'ready');
+});
+
+test('a queued post with no draft is failed after 15 minutes', () => {
+  const now = Date.parse('2026-06-01T10:00:00.000Z');
+  const old = new Date(now - 16 * 60 * 1000).toISOString();
+  const recent = new Date(now - 10 * 60 * 1000).toISOString();
+  const drafted = new Date(now - 60 * 60 * 1000).toISOString();
+  const items = queue.failOrphanedQueued([
+    { id: 'stuck', status: 'queued', keyword: 'kafé', title: '', html: '', createdAt: old, statuses: [{ status: 'queued', at: old }] },
+    { id: 'young', status: 'queued', keyword: 'lunsj', title: '', html: '', createdAt: recent, statuses: [{ status: 'queued', at: recent }] },
+    { id: 'has-draft', status: 'queued', keyword: 'brød', title: 'Utkast', html: '', createdAt: drafted, statuses: [{ status: 'queued', at: drafted }] },
+  ], now, new Date(now).toISOString());
+  const stuck = items.find((item) => item.id === 'stuck');
+  assert.equal(stuck.status, 'failed');
+  assert.equal(stuck.statuses.at(-1).reason, 'orphan-queued');
+  assert.equal(items.find((item) => item.id === 'young').status, 'queued');
+  assert.equal(items.find((item) => item.id === 'has-draft').status, 'queued');
+  assert.equal(queue.keywordBlock('kafé', items, now), '');
+  assert.equal(queue.blogCadenceAllows(items.filter((item) => item.id === 'stuck'), now, 1), false);
+});
+
 test.after(() => {
   rmSync(dataDir, { recursive: true, force: true });
 });

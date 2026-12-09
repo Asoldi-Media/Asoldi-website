@@ -179,10 +179,11 @@ test('1 per Oslo week, 3 per rolling 7 days with at most one per tick, and 0 giv
   const monday = Date.parse('2026-03-02T08:00:00.000Z');
   const sunday = Date.parse('2026-03-08T20:00:00.000Z');
   const nextMonday = Date.parse('2026-03-08T23:30:00.000Z');
-  await tick({ site: weekly, now: new Date(monday).toISOString() });
-  await tick({ site: weekly, now: new Date(sunday).toISOString() });
+  const draft = () => ({ ok: true, title: 'T', html: '<p>x</p>' });
+  await tick({ site: weekly, now: new Date(monday).toISOString(), generate: draft });
+  await tick({ site: weekly, now: new Date(sunday).toISOString(), generate: draft });
   assert.equal(queueOf('site-week').length, 1);
-  await tick({ site: weekly, now: new Date(monday + minBlogGapMs(1)).toISOString() });
+  await tick({ site: weekly, now: new Date(monday + minBlogGapMs(1)).toISOString(), generate: draft });
   const weekPosts = queueOf('site-week');
   assert.equal(weekPosts.length, 2);
   assert.equal(weekPosts[0].keyword, 'kafé');
@@ -191,16 +192,17 @@ test('1 per Oslo week, 3 per rolling 7 days with at most one per tick, and 0 giv
   const rolling = site('site-roll', { postsPerWeek: 3, keywords: ['lunsj', 'kafé', 'blåbær', 'brød'] });
   const start = Date.parse('2026-03-02T10:00:00.000Z');
   const gap = minBlogGapMs(3);
-  await tick({ site: rolling, now: new Date(start).toISOString() });
-  await tick({ site: rolling, now: new Date(start + gap - 60_000).toISOString() });
+  const rollingDraft = () => ({ ok: true, title: 'T', html: '<p>x</p>' });
+  await tick({ site: rolling, now: new Date(start).toISOString(), generate: rollingDraft });
+  await tick({ site: rolling, now: new Date(start + gap - 60_000).toISOString(), generate: rollingDraft });
   assert.equal(queueOf('site-roll').length, 1, 'inside the minimum gap: nothing');
-  await tick({ site: rolling, now: new Date(start + gap).toISOString() });
+  await tick({ site: rolling, now: new Date(start + gap).toISOString(), generate: rollingDraft });
   assert.equal(queueOf('site-roll').length, 2);
-  await tick({ site: rolling, now: new Date(start + gap * 2).toISOString() });
+  await tick({ site: rolling, now: new Date(start + gap * 2).toISOString(), generate: rollingDraft });
   assert.equal(queueOf('site-roll').length, 3);
-  await tick({ site: rolling, now: new Date(start + gap * 3).toISOString() });
+  await tick({ site: rolling, now: new Date(start + gap * 3).toISOString(), generate: rollingDraft });
   assert.equal(queueOf('site-roll').length, 3, 'the rolling week still caps at 3');
-  await tick({ site: rolling, now: new Date(start + 7 * DAY).toISOString() });
+  await tick({ site: rolling, now: new Date(start + 7 * DAY).toISOString(), generate: rollingDraft });
   assert.equal(queueOf('site-roll').length, 4);
 
   let generated = 0;
@@ -1118,6 +1120,169 @@ test('erasure counts each post once when the live file and a backup share it', a
   const plan = await personal.getStore('seo-blog-posts').erase('client-erase-count', ctx);
   assert.equal(plan.records, 2);
   assert.ok(plan.files.length >= 2);
+});
+
+test('a site that is not entitled stops a ready post and a ready-client post', async () => {
+  const key = 'site-not-entitled';
+  const at = '2026-05-04T10:00:00.000Z';
+  await store.updateSite(key, (doc) => {
+    doc.blogQueue.push(
+      { id: 'ready-1', siteKey: key, status: 'ready', keyword: 'kafé', title: 'A', html: '<p>a</p>', createdAt: at, updatedAt: at, statuses: [{ status: 'ready', at }] },
+      { id: 'client-1', siteKey: key, status: 'ready-client', keyword: 'lunsj', title: 'B', html: '<p>b</p>', createdAt: at, updatedAt: at, statuses: [{ status: 'ready-client', at }] },
+    );
+  });
+  const result = await runBlogQueueTick({
+    store,
+    settings: settingsFor('auto'),
+    seoSettings: allow([key]),
+    sites: [site(key, { websitePlan: 'tier-1-standard' })],
+    clientForSite: () => null,
+    now: at,
+  });
+  assert.equal(result.results[0].action, 'not-entitled');
+  assert.equal(result.results[0].wrote, true);
+  const saved = queueOf(key);
+  assert.deepEqual(saved.map((item) => item.status), ['stopped', 'stopped']);
+  assert.deepEqual(saved.map((item) => item.statuses.at(-1).reason), ['not-entitled', 'not-entitled']);
+});
+
+test('a given slug is folded, and two identical titles do not share a slug', async () => {
+  const cases = [
+    ['site-slug-dot', '../x', 'x'],
+    ['site-slug-slash', 'A/B', 'a-b'],
+    ['site-slug-space', 'Foo Bar', 'foo-bar'],
+    ['site-slug-upper', 'HELLO', 'hello'],
+  ];
+  for (const [key, slug, expect] of cases) {
+    await tick({
+      site: site(key, { keywords: ['kafé'] }),
+      now: '2026-05-04T10:00:00.000Z',
+      generate: () => ({ ok: true, title: 'Tittel', html: '<p>x</p>', slug }),
+    });
+    assert.equal(queueOf(key)[0].slug, expect, slug);
+  }
+  await tick({
+    site: site('site-slug-fold', { keywords: ['kafé'] }),
+    now: '2026-05-04T10:00:00.000Z',
+    generate: () => ({ ok: true, title: 'Straße i Łódź', html: '<p>x</p>' }),
+  });
+  assert.equal(queueOf('site-slug-fold')[0].slug, 'strasse-i-lodz');
+  await tick({
+    site: site('site-slug-fallback', { keywords: ['lunsj'] }),
+    now: '2026-05-04T10:00:00.000Z',
+    generate: () => ({ ok: true, title: '日本語', html: '<p>x</p>' }),
+  });
+  assert.equal(queueOf('site-slug-fallback')[0].slug, 'post');
+
+  const start = Date.parse('2026-05-04T10:00:00.000Z');
+  const gap = minBlogGapMs(3);
+  const same = site('site-slug-same', { postsPerWeek: 3, keywords: ['kafé', 'lunsj', 'brød'] });
+  const draft = () => ({ ok: true, title: 'Same Title', html: '<p>a</p>' });
+  await tick({ site: same, now: new Date(start).toISOString(), generate: draft });
+  await tick({ site: same, now: new Date(start + gap).toISOString(), generate: draft });
+  const slugs = queueOf('site-slug-same').map((item) => item.slug);
+  assert.equal(slugs.length, 2);
+  assert.ok(slugs.includes('same-title'), slugs.join(','));
+  assert.ok(slugs.includes('same-title-2'), slugs.join(','));
+});
+
+test('a queued post with no draft is failed on a later tick', async () => {
+  const key = 'site-orphan';
+  const start = Date.parse('2026-05-04T10:00:00.000Z');
+  const one = site(key, { postsPerWeek: 1, keywords: ['kafé'] });
+  await tick({ site: one, now: new Date(start).toISOString() });
+  assert.equal(queueOf(key)[0].status, 'queued');
+  await tick({ site: one, now: new Date(start + 10 * 60 * 1000).toISOString() });
+  assert.equal(queueOf(key)[0].status, 'queued');
+  await tick({ site: one, now: new Date(start + 16 * 60 * 1000).toISOString() });
+  const row = queueOf(key)[0];
+  assert.equal(row.status, 'failed');
+  assert.equal(row.statuses.at(-1).reason, 'orphan-queued');
+  assert.equal(blogQueue.keywordBlock('kafé', queueOf(key), start + 16 * 60 * 1000), '');
+});
+
+test('keywords close the no-topics task, and a closed developer task stays closed for 7 days', async () => {
+  const key = 'site-close-topics';
+  const at = '2026-05-04T10:00:00.000Z';
+  await store.updateSite(key, (doc) => {
+    doc.blogTasks = [{ id: 'blog-no-topics', kind: 'blog_no_topics', status: 'open', at, siteKey: key, hint: 'Ingen emner' }];
+  });
+  await tick({
+    site: site(key),
+    now: at,
+    clientForSite: () => ({ id: 'client-close-topics' }),
+    generate: () => ({ ok: true, title: 'T', html: '<p>x</p>' }),
+  });
+  const closed = store.readSite(key).blogTasks.find((task) => task.id === 'blog-no-topics');
+  assert.equal(closed.status, 'closed');
+  assert.equal(closed.closedAt, at);
+
+  const sales = await import('../data/sales.js');
+  sales.createSalesClient({ id: 'client-dev-task', product: 'asoldi', businessName: 'Eksempel Bakeri', contactEmail: 'devtask@example.com' });
+  const doneAt = '2026-05-04T10:00:00.000Z';
+  sales.setSalesDelivery('client-dev-task', {
+    tasks: [{ id: 'blog-no-topics', kind: 'blog_no_topics', status: 'done', doneAt, at: '2026-05-01T10:00:00.000Z' }],
+  }, { by: 'developer', reason: 'closed' });
+  const quiet = site('site-dev-task', { keywords: undefined });
+  const again = {
+    site: quiet,
+    clientForSite: () => ({ id: 'client-dev-task' }),
+    clientRecordForSite: () => ({ agreedKeywords: [] }),
+  };
+  await tick({ ...again, now: '2026-05-10T10:00:00.000Z' });
+  const held = sales.getSalesClientById('client-dev-task').delivery.tasks.find((task) => task.id === 'blog-no-topics');
+  assert.equal(held.status, 'done');
+  assert.equal(held.doneAt, doneAt);
+  await tick({ ...again, now: '2026-05-11T10:00:00.000Z' });
+  assert.equal(sales.getSalesClientById('client-dev-task').delivery.tasks.find((task) => task.id === 'blog-no-topics').status, 'open');
+});
+
+test('an unreadable site file or backup is reported and left unchanged', async () => {
+  const personal = await import('../lib/personal-data.js');
+  await personal.loadStoreModules();
+  const siteKey = 'site-unreadable';
+  const backupKey = 'site-unreadable-bak';
+  const sitePath = store.sitePath(siteKey);
+  const truncated = '{"siteKey":"site-unreadable","blogQueue":[{"id":"secret"';
+  mkdirSync(dirname(sitePath), { recursive: true });
+  writeFileSync(sitePath, truncated, 'utf8');
+  const ctx = {
+    clientId: 'client-unreadable',
+    client: { id: 'client-unreadable', hubSite: { siteKey } },
+    site: { site_key: siteKey },
+    dataDir,
+    dryRun: false,
+  };
+  const exported = await personal.getStore('seo-blog-posts').export('client-unreadable', ctx);
+  assert.equal(exported.error, 'unreadable');
+  assert.ok(exported.files.some((file) => file.path === `seo-ops/sites/${siteKey}.json` && file.error === 'unreadable'));
+  const erased = await personal.getStore('seo-blog-posts').erase('client-unreadable', ctx);
+  assert.equal(erased.action, 'hold');
+  assert.equal(erased.error, 'unreadable');
+  assert.ok(erased.files.includes(`seo-ops/sites/${siteKey}.json`));
+  assert.equal(readFileSync(sitePath, 'utf8'), truncated);
+
+  const backupDir = join(dataDir, 'backups');
+  mkdirSync(backupDir, { recursive: true });
+  await store.updateSite(backupKey, (doc) => { doc.blogQueue = []; });
+  const backupName = `seo-ops__sites__${backupKey}.json.2026-05-04T10-00-00-000Z.json`;
+  const backupBody = '{"blogQueue":[{"id":"secret"';
+  writeFileSync(join(backupDir, backupName), backupBody, 'utf8');
+  const backupCtx = {
+    clientId: 'client-unreadable-bak',
+    client: { id: 'client-unreadable-bak', hubSite: { siteKey: backupKey } },
+    site: { site_key: backupKey },
+    dataDir,
+    dryRun: false,
+  };
+  const backupExport = await personal.getStore('seo-blog-posts').export('client-unreadable-bak', backupCtx);
+  assert.equal(backupExport.error, 'unreadable');
+  assert.ok(backupExport.files.some((file) => file.path.includes('backups/') && file.error === 'unreadable'));
+  const backupErase = await personal.getStore('seo-blog-posts').erase('client-unreadable-bak', backupCtx);
+  assert.equal(backupErase.action, 'hold');
+  assert.equal(backupErase.error, 'unreadable');
+  assert.ok(backupErase.files.some((file) => file.includes(backupName)));
+  assert.equal(readFileSync(join(backupDir, backupName), 'utf8'), backupBody);
 });
 
 test.after(() => {
