@@ -87,7 +87,7 @@ export const ASOLDI_LLM_TASKS = {
       note: 'the email section; a value counts only when its quote is found in a brief directive',
     }),
     // Health and benefit statements in a draft or keyword plan, each with its span; any error rejects (fail closed).
-    'seo.claims-extract': t('json', false, 'business', 8000, { family: 'compliance', effort: 'medium', repo: M, owner: 'SEO' }),
+    'seo.claims-extract': t('json', false, 'business', 8000, { family: 'compliance', effort: 'medium', repo: ['maker', 'hub'], owner: 'SEO' }),
     // Keyword research: the scope of a business (a closed choice), the nouns of its facts, and the page map
     // (which page targets which keyword). They read client facts, so production is Claude only; DeepSeek runs
     // them only in the test profile, on synthetic data.
@@ -149,6 +149,9 @@ export const ASOLDI_LLM_TASKS = {
     // Hub: SEO keyword proposals from meetings, a focused second pass on transcript chunks with keyword talk
     // but no clean phrase. Proposals are never approved automatically.
     'seo.agreed-extract': t('json', false, 'transcript', 4000, { family: 'brief', effort: 'medium', repo: H, owner: 'SEO' }),
+    // One blog draft from a site brief. Business data, so production stays on Claude (the copy family
+    // has no DeepSeek fallback). The writer passes ctx.step "blog", which the ledger stores as purpose.
+    'seo.blog-generate': t('json', false, 'business', 8192, { family: 'copy', effort: 'medium', repo: H, owner: 'SEO' }),
   },
 };
 

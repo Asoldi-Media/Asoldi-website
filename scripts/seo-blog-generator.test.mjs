@@ -1,0 +1,581 @@
+// Blog drafts (lib/seo-ops/blog-generator.js): at most two regenerations, ledger purpose blog,
+// Claude in production, and the synthetic live run. No live model is called.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createLlmCore } from '../packages/suite/core/llm/index.js';
+import { ASOLDI_LLM_TASKS, asoldiLlmConfig } from '../packages/suite/harness/asoldi/llm.js';
+import { createRouter } from '../packages/suite/core/llm/route.js';
+import { BLOG_PURPOSE, BLOG_TASK, MAX_REGENERATIONS, buildBlogPrompt, generateBlogPost } from '../lib/seo-ops/blog-generator.js';
+import { countWords } from '../lib/seo-ops/blog-qa.js';
+import { featuredImage } from '../lib/seo-ops/blog-media.js';
+import { MINHASH_VALUES, MINHASH_VERSION, minhash, shingles, similarity, textOfPost } from '../lib/seo-ops/blog-similarity.js';
+import { SYNTHETIC_BRIEFS, livePlan, runBlogLive, summarizeBlogRun } from './seo-blog-live.mjs';
+
+const legacyRoute = (task, ctx, spec) => (spec.kind === 'tools' || spec.vision ? 'claude:claude-haiku-5-5' : 'deepseek:deepseek-chat');
+const NOW = new Date('2026-10-24T00:00:00Z');
+const cleanExtract = async () => ({ claims: [] });
+
+function goodHtml(keyword = 'sykkelverksted') {
+  const lead = `${keyword} er arbeidet dette innlegget handler om.`;
+  let html = `<p>${lead}</p>`;
+  const filler = Array.from({ length: 680 }, () => 'ord').join(' ');
+  html += `<h2>Del 1</h2><p>Avsnitt ${filler}</p><h2>Del 2</h2><p>Avsnitt</p><h2>Del 3</h2><p>Avsnitt</p>`;
+  return html;
+}
+
+function goodDraft(keyword = 'sykkelverksted') {
+  return { title: `${keyword} for hverdagen`, html: goodHtml(keyword) };
+}
+
+const baseBrief = {
+  keyword: 'sykkelverksted',
+  h2Count: 3,
+  places: ['Solvik'],
+  allowLinks: ['/kontakt'],
+  networkLinks: [],
+  contactPath: '/kontakt',
+  industry: 'verksted',
+  language: 'Norsk (Norge)',
+  businessName: 'Solvik Sykkel',
+  synthetic: true,
+  profile: 'prod',
+  salesClientId: 'sc-solvik-sykkel',
+  media: [{ url: '/media/verksted.jpg', alt: 'Arbeidsbenk med et sykkelhjul' }],
+};
+
+function stubLlm(handler) {
+  const calls = [];
+  const ledger = { rows: [], append(row) { this.rows.push(row); } };
+  const llm = {
+    async json(request) {
+      calls.push(request);
+      return handler(request, calls);
+    },
+  };
+  return { llm, calls, ledger };
+}
+
+test('the production route for seo.blog-generate never resolves to DeepSeek', () => {
+  const spec = ASOLDI_LLM_TASKS.tasks[BLOG_TASK];
+  assert.equal(spec.kind, 'json');
+  assert.equal(spec.dataClass, 'business');
+  assert.equal(spec.family, 'copy');
+  assert.equal(spec.effort, 'medium');
+  assert.deepEqual(spec.repo, ['hub']);
+  assert.equal(MAX_REGENERATIONS, 2);
+  const router = createRouter({ ...asoldiLlmConfig(), legacyRoute, now: NOW });
+  for (const ctx of [{}, { synthetic: true }, { redacted: true }, { tier: 2 }]) {
+    const route = router.resolveRoute(BLOG_TASK, { profile: 'prod', ...ctx });
+    assert.equal(route.route, 'claude:claude-haiku-5-5:medium', JSON.stringify(ctx));
+    assert.equal(route.chain.some((entry) => entry.provider === 'deepseek'), false);
+  }
+  const legacy = router.resolveRoute(BLOG_TASK, { profile: 'legacy' });
+  assert.equal(legacy.chain.some((entry) => entry.provider === 'deepseek'), false);
+  assert.equal(legacy.primary.provider, 'claude');
+});
+
+test('a kept draft is signed, carries a library image with alt text, and is booked with purpose blog', async () => {
+  const built = goodDraft();
+  assert.ok(countWords(built.html) >= 600 && countWords(built.html) <= 1300);
+  const { llm, calls, ledger } = stubLlm(() => ({ data: built, provider: 'claude', model: 'claude-haiku-5-5', usd: 0.01 }));
+  const result = await generateBlogPost({ brief: baseBrief, llm, ledger, extract: cleanExtract });
+  assert.equal(result.ok, true);
+  assert.equal(result.attempts, 1);
+  assert.equal(result.regenerations, 0);
+  assert.equal(calls[0].task, BLOG_TASK);
+  assert.equal(calls[0].ctx.step, BLOG_PURPOSE);
+  assert.equal(calls[0].ctx.dataClass, 'business');
+  assert.equal(calls[0].ctx.synthetic, undefined);
+  assert.equal(calls[0].ctx.profile, undefined);
+  assert.equal(result.post.minhashVersion, 2);
+  assert.deepEqual(result.post.featuredImage, { url: '/media/verksted.jpg', alt: 'Arbeidsbenk med et sykkelhjul' });
+  assert.equal(result.post.minhash.length, MINHASH_VALUES);
+  assert.deepEqual(result.post.minhash, minhash(textOfPost(result.post)));
+  assert.equal(ledger.rows.length, 1);
+  assert.equal(ledger.rows[0].task, BLOG_TASK);
+  assert.equal(ledger.rows[0].purpose, 'blog');
+  assert.equal(ledger.rows[0].salesClientId, 'sc-solvik-sykkel');
+});
+
+test('a library file without alt text does not become the featured image', async () => {
+  const { llm, ledger } = stubLlm(() => ({ data: goodDraft(), provider: 'claude', model: 'claude-haiku-5-5', usd: 0 }));
+  const media = [
+    { url: '/media/a.jpg', alt: '   ' },
+    { url: 'javascript:alert(1)', alt: 'ikke en adresse' },
+    { url: '/media/dok.pdf', alt: 'Et dokument', kind: 'file' },
+    { url: '/media/benk.jpg', alt: 'En benk' },
+  ];
+  const result = await generateBlogPost({ brief: { ...baseBrief, media }, llm, ledger, extract: cleanExtract, media });
+  assert.deepEqual(result.post.featuredImage, { url: '/media/benk.jpg', alt: 'En benk' });
+  const none = await generateBlogPost({
+    brief: { ...baseBrief, media: [{ url: '/media/a.jpg' }] },
+    llm,
+    ledger,
+    extract: cleanExtract,
+  });
+  assert.equal(none.post.featuredImage, null);
+});
+
+test('a rejected draft is regenerated at most twice and the next prompt carries the reason', async () => {
+  const { llm, calls, ledger } = stubLlm((request, seen) => {
+    if (seen.length < 3) return { data: { title: 'Uten', html: '<p>Kort.</p>' }, provider: 'claude', model: 'claude-haiku-5-5', usd: 0.01 };
+    return { data: goodDraft(), provider: 'claude', model: 'claude-haiku-5-5', usd: 0.02 };
+  });
+  const result = await generateBlogPost({ brief: baseBrief, llm, ledger, extract: cleanExtract });
+  assert.equal(calls.length, 3);
+  assert.equal(result.ok, true);
+  assert.equal(result.attempts, 3);
+  assert.equal(result.regenerations, 2);
+  const second = JSON.parse(calls[1].user);
+  const third = JSON.parse(calls[2].user);
+  assert.ok(second.rejected.includes('keyword-title'));
+  assert.ok(third.rejected.includes('keyword-title'));
+  assert.equal(ledger.rows.length, 3);
+  assert.ok(ledger.rows.every((row) => row.purpose === 'blog' && row.task === BLOG_TASK));
+});
+
+test('a model error is a reason and still stops after two regenerations', async () => {
+  const { llm, calls, ledger } = stubLlm(() => {
+    const error = new Error('overloaded');
+    error.code = 'overloaded';
+    throw error;
+  });
+  const result = await generateBlogPost({ brief: baseBrief, llm, ledger, extract: cleanExtract });
+  assert.equal(calls.length, 3);
+  assert.equal(result.ok, false);
+  assert.equal(result.regenerations, 2);
+  assert.deepEqual(result.reasons, ['overloaded', 'overloaded', 'overloaded']);
+  assert.equal(ledger.rows.length, 3);
+  assert.ok(ledger.rows.every((row) => row.purpose === 'blog' && row.status === 'error'));
+});
+
+test('the claims extractor is called with purpose blog, and its failure rejects the draft', async () => {
+  const { llm, calls, ledger } = stubLlm((request) => {
+    if (request.task === 'seo.claims-extract') {
+      return { data: { claims: [] }, text: '{"claims":[]}', provider: 'claude', model: 'claude-haiku-5-5', usd: 0.001 };
+    }
+    return { data: goodDraft(), provider: 'claude', model: 'claude-haiku-5-5', usd: 0.01 };
+  });
+  const kept = await generateBlogPost({ brief: baseBrief, llm, ledger });
+  assert.equal(kept.ok, true);
+  assert.ok(calls.some((call) => call.task === 'seo.claims-extract' && call.ctx.step === 'blog'));
+  assert.ok(ledger.rows.some((row) => row.task === 'seo.claims-extract' && row.purpose === 'blog'));
+  const failing = stubLlm(() => {
+    const error = new Error('no provider');
+    error.code = 'llm_unavailable';
+    throw error;
+  });
+  const rejected = await generateBlogPost({ brief: baseBrief, llm: failing.llm, ledger: failing.ledger });
+  assert.equal(rejected.ok, false);
+  assert.ok(rejected.reasons.every((reason) => reason === 'llm_unavailable' || reason === 'extractor-error'));
+});
+
+test('the spend cap stops a later call without going over when the estimate holds', async () => {
+  let calls = 0;
+  const llm = {
+    async json() {
+      calls += 1;
+      return { data: goodDraft(), provider: 'claude', model: 'claude-haiku-5-5', usd: 0.4 };
+    },
+  };
+  let spent = 0;
+  const result = await generateBlogPost({
+    brief: baseBrief,
+    llm,
+    extract: cleanExtract,
+    canSpend: () => spent + 0.4 <= 0.5,
+    noteSpend: (usd) => { spent += usd; },
+  });
+  assert.equal(calls, 1);
+  assert.equal(result.ok, true);
+  const second = await generateBlogPost({
+    brief: baseBrief,
+    llm,
+    extract: cleanExtract,
+    canSpend: () => spent + 0.4 <= 0.5,
+    noteSpend: (usd) => { spent += usd; },
+  });
+  assert.equal(second.reason, 'spend-cap');
+  assert.equal(calls, 1);
+  assert.ok(spent <= 0.5);
+});
+
+test('the core ledger records a blog call with purpose blog on Claude', async () => {
+  const rows = [];
+  const core = createLlmCore({
+    ...asoldiLlmConfig(),
+    providers: {
+      claude: async () => ({
+        servedModel: 'claude-haiku-5-5',
+        text: JSON.stringify(goodDraft()),
+        stopReason: 'end_turn',
+        usage: { inputTokens: 20, outputTokens: 20 },
+      }),
+    },
+    ledger: { append: (row) => rows.push(row) },
+    legacyRoute,
+    repo: 'hub',
+    unknownTasks: 'warn',
+    now: NOW,
+  });
+  const out = await core.json({
+    task: BLOG_TASK,
+    system: 'Write.',
+    user: 'Synthetic brief.',
+    ctx: { step: 'blog', profile: 'prod', synthetic: true, salesClientId: 'sc-solvik-sykkel' },
+  });
+  assert.equal(out.provider, 'claude');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].purpose, 'blog');
+  assert.equal(rows[0].task, BLOG_TASK);
+  assert.equal(rows[0].provider, 'claude');
+});
+
+test('two drafts at once keep their own ledger rows', async () => {
+  const make = () => stubLlm(() => ({ data: goodDraft(), provider: 'claude', model: 'claude-haiku-5-5', usd: 0.01 }));
+  const a = make();
+  const b = make();
+  const [left, right] = await Promise.all([
+    generateBlogPost({ brief: baseBrief, llm: a.llm, ledger: a.ledger, extract: cleanExtract }),
+    generateBlogPost({ brief: { ...baseBrief, salesClientId: 'sc-other' }, llm: b.llm, ledger: b.ledger, extract: cleanExtract }),
+  ]);
+  assert.equal(left.ok && right.ok, true);
+  assert.equal(a.ledger.rows[0].salesClientId, 'sc-solvik-sykkel');
+  assert.equal(b.ledger.rows[0].salesClientId, 'sc-other');
+});
+
+test('the synthetic live plan is four invented briefs, one regulated, and stays inside the cap', async () => {
+  assert.equal(SYNTHETIC_BRIEFS.length, 4);
+  assert.equal(SYNTHETIC_BRIEFS.filter((brief) => brief.regulated).length, 1);
+  assert.equal(livePlan(SYNTHETIC_BRIEFS, 20).length, 20);
+  for (const brief of SYNTHETIC_BRIEFS) {
+    assert.equal(brief.synthetic, undefined);
+    assert.equal(brief.profile, undefined);
+    assert.equal(JSON.stringify(brief).includes('@'), false);
+    assert.equal(JSON.stringify(brief).includes('example.invalid') || brief.networkLinks.length === 0, true);
+  }
+  const llm = {
+    async json(request) {
+      const keyword = JSON.parse(request.user).keyword;
+      return { data: goodDraft(keyword), provider: 'claude', model: 'claude-haiku-5-5', usd: 0.01 };
+    },
+  };
+  const report = await runBlogLive({ llm, extract: cleanExtract, runs: 20, capUsd: 5, estimateUsd: 0.25 });
+  assert.equal(report.ok, true);
+  assert.equal(report.acceptedWithinTwo, 20);
+  assert.equal(report.blockedAccepted, 0);
+  assert.equal(report.outsideLinks, 0);
+  assert.ok(report.costUsd <= 5);
+  assert.equal(report.rows.find((row) => row.brief.id === 'nordhamn-bakeri').post.featuredImage, null);
+  assert.ok(report.rows.find((row) => row.brief.id === 'solvik-sykkel').post.featuredImage.alt);
+  const planted = summarizeBlogRun([
+    { ok: true, attempts: 1, post: { title: 'Årskontroll', html: '<p>Dette kurerer demens.</p>' }, brief: SYNTHETIC_BRIEFS[3] },
+  ], { runs: 1, capUsd: 5, costUsd: 0.01 });
+  assert.equal(planted.blockedAccepted, 1);
+  assert.equal(planted.ok, false);
+  const outside = summarizeBlogRun([
+    { ok: true, attempts: 1, post: { title: 'T', html: '<p><a href="https://other.example.invalid/x">x</a></p>' }, brief: SYNTHETIC_BRIEFS[0] },
+  ], { runs: 1, capUsd: 5, costUsd: 0.01 });
+  assert.equal(outside.outsideLinks, 1);
+  let calls = 0;
+  const costly = {
+    async json() {
+      calls += 1;
+      return { data: goodDraft(), provider: 'claude', model: 'claude-haiku-5-5', usd: 0.4 };
+    },
+  };
+  const capped = await runBlogLive({ llm: costly, extract: cleanExtract, runs: 6, capUsd: 1, estimateUsd: 0.4 });
+  assert.equal(calls, 2);
+  assert.ok(capped.costUsd <= 1);
+  assert.equal(capped.overCap, false);
+});
+
+test('a non-string alt is ignored, and a cut-off max_tokens draft is not kept', async () => {
+  assert.equal(featuredImage([{ url: '/media/a.jpg', alt: {} }]), null);
+  assert.equal(featuredImage([{ url: '/media/a.jpg', alt: null }]), null);
+  const { llm, calls } = stubLlm(() => ({ data: goodDraft(), stopReason: 'max_tokens', provider: 'claude', model: 'claude-haiku-5-5', usd: 0 }));
+  const out = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract });
+  assert.equal(out.ok, false);
+  assert.equal(out.reason, 'max_tokens');
+  assert.ok(calls.length <= 3);
+});
+
+test('an empty keyword makes no call, and a failed call still counts ledger usd', async () => {
+  const { llm, calls } = stubLlm(() => ({ data: goodDraft(), provider: 'claude', model: 'claude-haiku-5-5', usd: 0.01 }));
+  const invalid = await generateBlogPost({ brief: { ...baseBrief, keyword: '  ' }, llm, extract: cleanExtract });
+  assert.equal(invalid.reason, 'brief-invalid');
+  assert.equal(calls.length, 0);
+  const error = Object.assign(new Error('cut off'), { code: 'max_tokens', allRows: [{ usd: 0.02 }, { usd: 0.03 }] });
+  const failing = stubLlm(() => { throw error; });
+  let noted = 0;
+  const spent = await generateBlogPost({
+    brief: baseBrief,
+    llm: failing.llm,
+    extract: cleanExtract,
+    noteSpend: (usd) => { noted += usd; },
+  });
+  assert.equal(spent.ok, false);
+  assert.ok(Math.abs(noted - 0.15) < 1e-9, String(noted));
+  assert.equal(buildBlogPrompt({ ...baseBrief, h2Count: 0 }).user.includes('"h2":"exactly 2"'), true);
+});
+
+test('the claims extract is not called once the cap is already spent', async () => {
+  let spent = 0;
+  const calls = [];
+  const llm = {
+    async json(request) {
+      calls.push(request.task);
+      const data = request.task === 'seo.claims-extract' ? { claims: [] } : goodDraft();
+      return { data, text: JSON.stringify(data), provider: 'claude', model: 'claude-haiku-5-5', usd: 0.4, stopReason: 'end_turn' };
+    },
+  };
+  const out = await generateBlogPost({
+    brief: baseBrief,
+    llm,
+    canSpend: () => spent + 0.4 <= 0.5,
+    noteSpend: (usd) => { spent += usd; },
+  });
+  assert.equal(out.ok, false);
+  assert.equal(calls.includes('seo.claims-extract'), false);
+});
+
+test('a near-duplicate of an earlier site or network post is rejected', async () => {
+  const prev = { title: 'Service på sykkelen før våren', html: goodHtml() };
+  const same = goodDraft();
+  const site = stubLlm(() => ({ data: same, provider: 'claude', model: 'claude-haiku-5-5', usd: 0 }));
+  const rejected = await generateBlogPost({
+    brief: baseBrief,
+    llm: site.llm,
+    extract: cleanExtract,
+    sitePosts: [{ ...prev, minhash: minhash(textOfPost(prev)) }],
+  });
+  assert.equal(rejected.reason, 'similar-site');
+  const network = stubLlm(() => ({ data: same, provider: 'claude', model: 'claude-haiku-5-5', usd: 0 }));
+  const across = await generateBlogPost({
+    brief: baseBrief,
+    llm: network.llm,
+    extract: cleanExtract,
+    networkPosts: [{ title: prev.title, html: prev.html, minhash: minhash(textOfPost(prev)) }],
+  });
+  assert.equal(across.reason, 'similar-network');
+  const otherWords = Array.from({ length: 700 }, (_, i) => `bakeri${i}`).join(' ');
+  const other = {
+    title: 'Surdeig om morgenen',
+    html: `<p>surdeig er arbeidet dette innlegget handler om.</p><h2>A</h2><p>${otherWords}</p><h2>B</h2><p>Avsnitt</p><h2>C</h2><p>Avsnitt</p>`,
+  };
+  assert.ok(similarity(minhash(textOfPost(same)), minhash(textOfPost(other))) < 0.5);
+  const kept = stubLlm(() => ({ data: same, provider: 'claude', model: 'claude-haiku-5-5', usd: 0 }));
+  const fine = await generateBlogPost({
+    brief: baseBrief,
+    llm: kept.llm,
+    extract: cleanExtract,
+    sitePosts: [other],
+  });
+  assert.equal(fine.ok, true, fine.reason);
+});
+
+test('the live link count uses the same href reading as the draft check', () => {
+  const disguised = summarizeBlogRun([
+    { ok: true, attempts: 1, post: { title: 'T', html: '<p><a data-href="/kontakt" href="https://evil.example/">x</a></p>' }, brief: SYNTHETIC_BRIEFS[0] },
+  ], { runs: 1, capUsd: 5, costUsd: 0.01 });
+  // data-href is not an allowed attribute, and the href itself is outside the list.
+  assert.equal(disguised.outsideLinks, 2);
+  const image = summarizeBlogRun([
+    { ok: true, attempts: 1, post: { title: 'T', html: '<p><img src="https://evil.example/a.png" alt="x"></p>' }, brief: SYNTHETIC_BRIEFS[0] },
+  ], { runs: 1, capUsd: 5, costUsd: 0.01 });
+  assert.equal(image.outsideLinks, 1);
+});
+
+test('importing the live script does not require a data dir', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'asoldi-blog-live-'));
+  rmSync(dir, { recursive: true, force: true });
+  assert.equal(typeof runBlogLive, 'function');
+});
+
+function jaccard(a, b) {
+  const left = new Set(shingles(a));
+  const right = new Set(shingles(b));
+  let both = 0;
+  for (const gram of left) if (right.has(gram)) both += 1;
+  return both / (left.size + right.size - both);
+}
+
+test('a title-only earlier row does not reject a post that shares a phrase', async () => {
+  const earlier = [{ title: 'Slik tar du vare på sykkelen om vinteren', html: '' }];
+  const data = { title: 'sykkelverksted for hverdagen', html: `${goodHtml()}<p>Slik tar du vare på sykkelen gjennom hele sesongen.</p>` };
+  const { llm } = stubLlm(() => ({ data, provider: 'claude', model: 'claude-haiku-5-5', usd: 0 }));
+  const out = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract, sitePosts: earlier });
+  assert.equal(out.ok, true, out.reason);
+  assert.equal(out.post.minhash.length, MINHASH_VALUES);
+});
+
+test('a short earlier post quoted in a long post is kept when Jaccard is under 0.1', async () => {
+  const quote = 'Verkstedet holder stengt mellom jul og nyttår, og åpner igjen andre januar klokken ni.';
+  const shortPrev = { title: 'Nyhet', html: `<p>${quote}</p>` };
+  const filler = Array.from({ length: 650 }, (_, i) => `ord${i % 37}`).join(' ');
+  const html = `<p>sykkelverksted er arbeidet dette innlegget handler om.</p><h2>Del 1</h2><p>${filler}</p><h2>Del 2</h2><p>Avsnitt</p><h2>Del 3</h2><p>Avsnitt</p><p>${quote}</p>`;
+  const data = { title: 'sykkelverksted for hverdagen', html };
+  const score = jaccard(textOfPost(shortPrev), textOfPost(data));
+  assert.ok(score > 0 && score < 0.1, String(score));
+  const { llm } = stubLlm(() => ({ data, provider: 'claude', model: 'claude-haiku-5-5', usd: 0 }));
+  const out = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract, sitePosts: [shortPrev] });
+  assert.equal(out.ok, true, `${out.reason} at Jaccard ${score.toFixed(3)}`);
+});
+
+test('a brief that is not an object returns brief-invalid and makes no call', async () => {
+  const { llm, calls } = stubLlm(() => ({ data: goodDraft(), provider: 'claude', model: 'claude-haiku-5-5', usd: 0 }));
+  for (const brief of [null, 'sykkelverksted', 7]) {
+    const out = await generateBlogPost({ brief, llm, extract: cleanExtract });
+    assert.equal(out.reason, 'brief-invalid', String(brief));
+  }
+  assert.equal(calls.length, 0);
+});
+
+test('blog.similarityMax uses a number in (0, 1] and otherwise the default', async () => {
+  const prev = { title: 'Service på sykkelen før våren', html: goodHtml() };
+  const same = goodDraft();
+  const unrelated = { title: 'Qwertyuiop', html: '<p>asdfghjkl zxcvbnm qwerty uiop asdf</p>' };
+  for (const bad of [null, '', 0, 50]) {
+    const { llm } = stubLlm(() => ({ data: same, provider: 'claude', model: 'claude-haiku-5-5', usd: 0 }));
+    const copy = await generateBlogPost({
+      brief: baseBrief,
+      llm,
+      extract: cleanExtract,
+      sitePosts: [prev],
+      settings: { blog: { similarityMax: { site: bad, network: bad } } },
+    });
+    assert.equal(copy.reason, 'similar-site', JSON.stringify(bad));
+    const { llm: openLlm } = stubLlm(() => ({ data: same, provider: 'claude', model: 'claude-haiku-5-5', usd: 0 }));
+    const open = await generateBlogPost({
+      brief: baseBrief,
+      llm: openLlm,
+      extract: cleanExtract,
+      sitePosts: [unrelated],
+      settings: { blog: { similarityMax: { site: bad, network: bad } } },
+    });
+    assert.equal(open.ok, true, `${JSON.stringify(bad)} ${open.reason}`);
+  }
+  const quote = 'Verkstedet holder stengt mellom jul og nyttår, og åpner igjen andre januar klokken ni.';
+  const shortPrev = { title: 'Nyhet', html: `<p>${quote}</p>` };
+  const filler = Array.from({ length: 650 }, (_, i) => `ord${i % 37}`).join(' ');
+  const html = `<p>sykkelverksted er arbeidet dette innlegget handler om.</p><h2>Del 1</h2><p>${filler}</p><h2>Del 2</h2><p>Avsnitt</p><h2>Del 3</h2><p>Avsnitt</p><p>${quote}</p>`;
+  const data = { title: 'sykkelverksted for hverdagen', html };
+  const score = jaccard(textOfPost(shortPrev), textOfPost(data));
+  assert.ok(score > 0 && score < 0.5, String(score));
+  const { llm: customLlm } = stubLlm(() => ({ data, provider: 'claude', model: 'claude-haiku-5-5', usd: 0 }));
+  const custom = await generateBlogPost({
+    brief: baseBrief,
+    llm: customLlm,
+    extract: cleanExtract,
+    sitePosts: [shortPrev],
+    settings: { blog: { similarityMax: { site: score / 2 } } },
+  });
+  assert.equal(custom.reason, 'similar-site', String(score));
+});
+
+test('a brief cannot set the profile or the synthetic flag', async () => {
+  const { llm, calls, ledger } = stubLlm(() => ({ data: goodDraft(), provider: 'claude', model: 'claude-haiku-5-5', usd: 0 }));
+  const out = await generateBlogPost({
+    brief: { ...baseBrief, profile: 'test', synthetic: true },
+    llm,
+    ledger,
+    extract: cleanExtract,
+  });
+  assert.equal(out.ok, true, out.reason);
+  assert.equal(calls[0].ctx.dataClass, 'business');
+  assert.notEqual(calls[0].ctx.profile, 'test');
+  assert.notEqual(calls[0].ctx.synthetic, true);
+  assert.notEqual(ledger.rows[0].profile, 'test');
+  const router = createRouter({ ...asoldiLlmConfig(), legacyRoute, now: NOW });
+  const route = router.resolveRoute(BLOG_TASK, { profile: 'prod', ...calls[0].ctx });
+  assert.equal(route.profile, 'prod');
+  assert.equal(route.dataClass.effective, 'business');
+  assert.equal(route.dataClass.synthetic, false);
+  assert.equal(route.chain.some((entry) => entry.provider === 'deepseek'), false);
+  const seen = [];
+  await runBlogLive({
+    llm: {
+      async json(request) {
+        seen.push(request.ctx);
+        const keyword = JSON.parse(request.user).keyword;
+        return { data: goodDraft(keyword), provider: 'claude', model: 'claude-haiku-5-5', usd: 0 };
+      },
+    },
+    extract: cleanExtract,
+    runs: 1,
+    capUsd: 5,
+    estimateUsd: 0.25,
+  });
+  assert.equal(seen[0].dataClass, 'business');
+  assert.equal(seen[0].synthetic, true);
+  assert.equal(seen[0].profile, 'prod');
+  const foreign = [];
+  await runBlogLive({
+    briefs: [{ ...SYNTHETIC_BRIEFS[0] }],
+    runs: 1,
+    capUsd: 5,
+    estimateUsd: 0.25,
+    extract: cleanExtract,
+    llm: {
+      async json(request) {
+        foreign.push(request.ctx.synthetic);
+        return { data: goodDraft(), provider: 'claude', model: 'claude-haiku-5-5', usd: 0 };
+      },
+    },
+  });
+  assert.equal(foreign[0], undefined);
+});
+
+test('a stored signature with a different or missing minhash version is not comparable', async () => {
+  const data = goodDraft();
+  const sig = minhash(textOfPost(data));
+  const run = (earlier, key) => {
+    const { llm } = stubLlm(() => ({ data, provider: 'claude', model: 'claude-haiku-5-5', usd: 0 }));
+    return generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract, [key]: earlier });
+  };
+  const missing = await run([{ minhash: sig }], 'sitePosts');
+  assert.equal(missing.reason, 'similar-site');
+  const old = await run([{ minhash: sig, minhashVersion: MINHASH_VERSION - 1 }], 'sitePosts');
+  assert.equal(old.ok, true, old.reason);
+  const bare = await run([sig], 'networkPosts');
+  assert.equal(bare.reason, 'similar-network');
+  const current = await run([{ minhash: sig, minhashVersion: MINHASH_VERSION }], 'networkPosts');
+  assert.equal(current.reason, 'similar-network');
+  const withText = await run([{ title: data.title, html: data.html, minhash: sig, minhashVersion: MINHASH_VERSION - 1 }], 'sitePosts');
+  assert.equal(withText.reason, 'similar-site');
+});
+
+test('an unknown entity is retried with the matched text and a hint to write the character', async () => {
+  const bad = { title: 'sykkelverksted for hverdagen', html: `${goodHtml()}<p>Noen spør om mel&it;atonin.</p>` };
+  const { llm, calls } = stubLlm((request, seen) => {
+    if (seen.length === 1) return { data: bad, provider: 'claude', model: 'claude-haiku-5-5', usd: 0 };
+    return { data: goodDraft(), provider: 'claude', model: 'claude-haiku-5-5', usd: 0 };
+  });
+  const result = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract });
+  assert.equal(result.ok, true, result.reason);
+  const rejected = JSON.parse(calls[1].user).rejected.join(' ');
+  assert.match(rejected, /entity/);
+  assert.match(rejected, /&it;/);
+  assert.match(rejected, /do not write raw HTML entities; write the character itself/);
+});
+
+test('a regulated brief tells the model to make no health or benefit statement', () => {
+  const regulated = buildBlogPrompt({ ...baseBrief, industry: 'helsekost' });
+  assert.equal(regulated.system.includes('No health or benefit statements of any kind.'), true);
+  const approved = buildBlogPrompt({ ...baseBrief, approval: 'asoldi+client' });
+  assert.equal(approved.system.includes('No health or benefit statements of any kind.'), true);
+  const policy = buildBlogPrompt({ ...baseBrief, claimsPolicy: { failClosed: true } });
+  assert.equal(policy.system.includes('No health or benefit statements of any kind.'), true);
+  const ordinary = buildBlogPrompt(baseBrief);
+  assert.equal(ordinary.system.includes('health or benefit'), false);
+});
+
+test('the live summary decodes entities before the blocked-wording check', () => {
+  const report = summarizeBlogRun([
+    { ok: true, attempts: 1, post: { title: 'T', html: '<p>Noen spør om mel&#97;tonin.</p>' }, brief: SYNTHETIC_BRIEFS[0] },
+  ], { runs: 1, capUsd: 5, costUsd: 0.01 });
+  assert.equal(report.blockedAccepted, 1);
+});

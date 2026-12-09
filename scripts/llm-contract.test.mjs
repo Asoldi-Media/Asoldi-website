@@ -3,6 +3,9 @@
 // LLM_CONTRACT.version and update this pin, CONTRACT.md and the Maker test in one change.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import * as core from '../packages/suite/core/llm/index.js';
 
 const PINNED_VERSION = '1.3.0';
@@ -17,6 +20,12 @@ const ROUTES = { version: 1, profiles: { legacy: { default: 'claude:claude-haiku
 const POLICY = { version: 1, providers: { claude: { allow: ['public', 'business', 'personal', 'transcript'] }, deepseek: { allow: ['public', 'business'] } } };
 
 const PINNED_FINGERPRINT = 'sha256:e458135a6b53aea205dc86b7d0cb85995efa5463d21e1bcb9f6fcd6aa99c8cf2';
+
+test('the ledger contract documents purpose copied from ctx.step', () => {
+  const doc = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../packages/suite/core/llm/CONTRACT.md'), 'utf8');
+  assert.match(doc, /ctx\.step/);
+  assert.match(doc, /a blog draft passes\s+`blog`/);
+});
 
 test('contract version and fingerprint are pinned', () => {
   assert.equal(core.LLM_CONTRACT.version, PINNED_VERSION);
