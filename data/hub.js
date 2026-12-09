@@ -230,6 +230,20 @@ export function issueLocalBlogToken(id) {
   return { ok: true, token, site: publicSite(sites[i]) };
 }
 
+/** Clears the blog token hash on a hub site. Matches the site id or the site key. */
+export function revokeLocalBlogToken(id) {
+  const key = String(id || '').trim();
+  if (!key) return { ok: false, error: 'Site not found' };
+  const sites = readSites();
+  const i = sites.findIndex((site) => site.id === key || site.site_key === key);
+  if (i === -1) return { ok: false, error: 'Site not found' };
+  if (!sites[i].localBlog?.tokenHash) return { ok: true, revoked: false };
+  sites[i].localBlog = { tokenHash: '', issuedAt: '' };
+  sites[i] = normalizeSite(sites[i]);
+  writeSites(sites);
+  return { ok: true, revoked: true };
+}
+
 // `siteFilter(site)` limits the reconcile to some sites (the delivery loop takes the sites of
 // its own clients, the development GET the rest); without it every site is reconciled, as before.
 export function reconcileDeliveryPhases(salesClients = [], { siteFilter } = {}) {
