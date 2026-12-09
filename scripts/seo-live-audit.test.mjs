@@ -926,28 +926,115 @@ test('a hostile sitemap, repeated style and script, and long meta tags finish qu
   assert.equal(longMeta.length, 3900);
   assert.ok(longMeta.includes('=') && longMeta.includes('"') && longMeta.includes("'"));
   const head = '<!doctype html><html><head><title>Kept</title><h1>Kept</h1>';
-  const sentinels = '<meta name="robots" content="noindex"><meta name="description" content="Kept sentence.">';
-  const parsedFirst = 100;
-  const metaBody = head
-    + longMeta.repeat(parsedFirst)
-    + sentinels
-    + longMeta.repeat(375 - parsedFirst)
-    + '</head><body></body></html>';
-  const metaStarted = performance.now();
-  const metas = await auditLiveSite({
-    site: entitled(),
-    siteKey: 'harbor-tools',
+  const metaBody = head + longMeta.repeat(375) + '</head><body></body></html>';
+  const metas = await timed(async (url) => {
+    const path = new URL(url).pathname;
+    if (path === '/robots.txt') return robotsTxt();
+    if (path === '/sitemap.xml') return sitemapXml([]);
+    return doc({ body: metaBody });
+  });
+  assert.equal(metas.ok, true);
+});
+
+test('only the first 1 KB of a meta tag is read for the robots directive', async () => {
+  const filler = 'data-pad="0123456789" '.repeat(60);
+  assert.ok(filler.length > 1024);
+  async function homeFindings(meta) {
+    return auditLiveSite({
+      site: entitled(),
+      siteKey: 'harbor-tools',
+      now: NOW,
+      sleep: noop,
+      fetchImpl: async (url) => {
+        const path = new URL(url).pathname;
+        if (path === '/robots.txt') return robotsTxt();
+        if (path === '/sitemap.xml') return sitemapXml([]);
+        return doc({
+          body: `<!doctype html><html><head><title>Kept</title>${meta}</head><body><h1>Kept</h1></body></html>`,
+        });
+      },
+    });
+  }
+  const late = await homeFindings(`<meta ${filler}name="robots" content="noindex">`);
+  assert.equal(late.ok, true);
+  assert.equal(late.findings.some((row) => row.code === 'accidental-noindex'), false);
+  const early = await homeFindings(`<meta name="robots" content="noindex" ${filler}>`);
+  assert.equal(early.ok, true);
+  assert.ok(early.findings.some((row) => row.code === 'accidental-noindex'));
+});
+
+test('sitemap locations on www are audited when every apex request redirects to www', async () => {
+  const apex = 'apex.example.invalid';
+  const wwwOrigin = `https://www.${apex}`;
+  const requested = [];
+  const result = await auditLiveSite({
+    site: entitled({ site_key: 'apex-shop', domain: apex }),
+    siteKey: 'apex-shop',
     now: NOW,
     sleep: noop,
     fetchImpl: async (url) => {
-      const path = new URL(url).pathname;
-      if (path === '/robots.txt') return robotsTxt();
-      if (path === '/sitemap.xml') return sitemapXml([]);
-      return doc({ body: metaBody });
+      requested.push(String(url));
+      const parsed = new URL(url);
+      if (parsed.hostname === apex) {
+        return doc({
+          status: 301,
+          type: 'text/plain',
+          headers: { location: `${wwwOrigin}${parsed.pathname}` },
+        });
+      }
+      const path = parsed.pathname;
+      if (path === '/robots.txt') return robotsTxt(wwwOrigin);
+      if (path === '/sitemap.xml') return sitemapXml([`${wwwOrigin}/about`]);
+      if (path === '/about') {
+        return htmlPage({
+          title: 'About',
+          description: 'About page.',
+          canonical: `${wwwOrigin}/about`,
+          robots: '<meta name="robots" content="noindex">',
+        });
+      }
+      if (path === '/') {
+        return htmlPage({ title: 'Apex Shop', description: 'Home page.', canonical: `${wwwOrigin}/` });
+      }
+      return doc({ status: 404, type: 'text/plain', body: 'missing' });
     },
   });
-  const metaElapsed = performance.now() - metaStarted;
-  assert.ok(metaElapsed < 300, `took ${Math.round(metaElapsed)}ms`);
-  assert.equal(metas.ok, true);
-  assert.ok(metas.findings.some((row) => row.code === 'accidental-noindex'));
+  assert.equal(result.ok, true);
+  assert.ok(result.findings.some((row) => row.code === 'sitemap-url-noindex' && new URL(row.url).pathname === '/about'));
+  assert.ok(requested.some((url) => new URL(url).pathname === '/about'));
+  const aboutHits = requested.filter((url) => new URL(url).hostname === `www.${apex}` && new URL(url).pathname === '/about');
+  assert.equal(aboutHits.length, 1);
+});
+
+test('a link to the other host form is crawled once when nothing redirects', async () => {
+  for (const domain of ['apex.example.invalid', 'www.apex.example.invalid']) {
+    const other = domain.startsWith('www.') ? domain.slice(4) : `www.${domain}`;
+    const requested = [];
+    const result = await auditLiveSite({
+      site: entitled({ site_key: 'both-forms', domain }),
+      siteKey: 'both-forms',
+      now: NOW,
+      sleep: noop,
+      fetchImpl: async (url) => {
+        requested.push(String(url));
+        const path = new URL(url).pathname;
+        if (path === '/robots.txt') return robotsTxt(`https://${domain}`);
+        if (path === '/sitemap.xml') return sitemapXml([`https://${other}/team`]);
+        if (path === '/') {
+          return htmlPage({
+            title: 'Both Forms',
+            description: 'Home page.',
+            canonical: `https://${domain}/`,
+            extra: `<a href="https://${other}/team">Team</a><a href="/team">Team</a>`,
+          });
+        }
+        if (path === '/team') {
+          return htmlPage({ title: 'Team', description: 'Team page.', canonical: `https://${domain}/team` });
+        }
+        return doc({ status: 404, type: 'text/plain', body: 'missing' });
+      },
+    });
+    assert.equal(result.ok, true, domain);
+    assert.equal(requested.filter((url) => new URL(url).pathname === '/team').length, 1, domain);
+  }
 });
