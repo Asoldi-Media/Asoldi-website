@@ -68,7 +68,7 @@ test('a clean 14 day span is ready for automatic', () => {
     { event: 'payment-failed', at: iso(NOW - 14 * DAY), serviceEndsAt: '' },
     { event: 'payment-recovered', at: iso(NOW), serviceEndsAt: '' },
   ]);
-  assert.deepEqual(item.counts, { 'payment-failed': 1, 'payment-recovered': 1 });
+  assert.deepEqual(Object.fromEntries(Object.entries(item.counts)), { 'payment-failed': 1, 'payment-recovered': 1 });
   const ready = readyForAuto(summary);
   assert.equal(ready.ok, true);
   assert.deepEqual(ready.reasons, []);
@@ -312,4 +312,303 @@ test('the same rows always produce the same summary and the inputs stay unchange
   shadowReportNb(first);
   readyForAuto(first);
   assert.equal(JSON.stringify({ rows, clients }), before);
+});
+
+test('the report title and the Ikke klar line name the reasons', () => {
+  const summary = summarizeShadow({
+    now: NOW,
+    clients: [client('cli-a')],
+    rows: [
+      row('cli-a', 'payment-failed', NOW - DAY),
+      row('cli-a', 'payment-recovered', NOW),
+    ],
+  });
+  const lines = shadowReportNb(summary).split('\n');
+  assert.equal(lines[0].startsWith('Livssyklus i skyggemodus'), true);
+  assert.equal(lines.at(-1), 'Ikke klar: tidsrommet er kortere enn 14 dager.');
+});
+
+test('a row dated after now is future-dated and stays out of the span', () => {
+  const summary = summarizeShadow({
+    now: NOW,
+    clients: [client('cli-a')],
+    rows: [
+      row('cli-a', 'payment-failed', NOW - 20 * DAY),
+      row('cli-a', 'payment-recovered', NOW),
+      row('cli-a', 'subscription-resumed', NOW + 5 * DAY),
+    ],
+  });
+  assert.deepEqual(codes(summary, 'cli-a'), ['future-dated']);
+  const item = summary.clients[0];
+  assert.equal(item.firstAt, iso(NOW - 20 * DAY));
+  assert.equal(item.lastAt, iso(NOW));
+  assert.equal(item.events.at(-1).at, iso(NOW + 5 * DAY));
+  const ready = readyForAuto(summary);
+  assert.equal(ready.ok, false);
+  assert.equal(ready.reasons.includes('1 uventet funn'), true);
+  assert.match(shadowReportNb(summary), /Tidsrom: 20 dager\./);
+});
+
+test('a numeric at is kept and an out-of-range at or service end is not thrown', () => {
+  const nasty = {};
+  Object.defineProperty(nasty, 'kind', { get() { throw new Error('bad row'); } });
+  const summary = summarizeShadow({
+    now: NOW,
+    clients: [client('cli-a')],
+    rows: [
+      { kind: 'lifecycle-shadow', clientId: 'cli-a', event: 'payment-failed', at: NOW - 14 * DAY },
+      { kind: 'lifecycle-shadow', clientId: 'cli-a', event: 'payment-recovered', at: NOW },
+      { kind: 'lifecycle-shadow', clientId: 'cli-a', event: 'payment-failed', at: 9e15 },
+      { kind: 'lifecycle-shadow', clientId: 'cli-a', event: 'subscription-ended', at: NOW - DAY, serviceEndsAt: 9e15 },
+      nasty,
+    ],
+  });
+  assert.equal(summary.skipped, 2);
+  assert.equal(summary.clients[0].events[0].at, iso(NOW - 14 * DAY));
+  const ended = summary.clients[0].events.find((event) => event.event === 'subscription-ended');
+  assert.equal(ended.serviceEndsAt, '');
+  assert.equal(summary.clients[0].events.length, 3);
+});
+
+test('null, blank or zero days use the default, and a huge sinceDays is clamped', () => {
+  const short = summarizeShadow({
+    now: NOW,
+    clients: [client('cli-a')],
+    rows: [
+      row('cli-a', 'payment-failed', NOW - DAY),
+      row('cli-a', 'payment-recovered', NOW),
+    ],
+  });
+  for (const minDays of [null, '', 0]) {
+    const ready = readyForAuto(short, { minDays });
+    assert.equal(ready.ok, false);
+    assert.equal(ready.reasons[0], 'tidsrommet er kortere enn 14 dager');
+  }
+  const wide = summarizeShadow({
+    now: NOW,
+    clients: [client('cli-a')],
+    rows: [
+      row('cli-a', 'payment-failed', NOW - 14 * DAY),
+      row('cli-a', 'payment-recovered', NOW),
+    ],
+  });
+  assert.equal(readyForAuto(wide, { minDays: null }).ok, true);
+  assert.equal(readyForAuto(wide, { minDays: '' }).ok, true);
+
+  for (const sinceDays of [null, '', 0]) {
+    assert.equal(summarizeShadow({ now: NOW, sinceDays, rows: [], clients: [] }).sinceDays, 30);
+  }
+  const fraction = summarizeShadow({ now: NOW, sinceDays: 0.2, rows: [], clients: [] });
+  assert.equal(fraction.sinceDays, 1);
+  const huge = summarizeShadow({
+    now: NOW,
+    sinceDays: 1e12,
+    clients: [client('cli-a')],
+    rows: [
+      row('cli-a', 'payment-failed', NOW - 4000 * DAY),
+      row('cli-a', 'payment-recovered', NOW - 10 * DAY),
+    ],
+  });
+  assert.equal(huge.sinceDays, 3650);
+  assert.equal(huge.since, iso(NOW - 3650 * DAY));
+  assert.deepEqual(huge.clients[0].events.map((event) => event.event), ['payment-recovered']);
+});
+
+test('no usable now returns an empty summary and does not read the clock', () => {
+  const summary = summarizeShadow({
+    clients: [client('cli-a')],
+    rows: [
+      row('cli-a', 'payment-failed', NOW - DAY),
+      null,
+      { kind: 'note', clientId: 'cli-a', event: 'payment-failed', at: iso(NOW) },
+    ],
+  });
+  assert.equal(summary.now, '');
+  assert.equal(summary.since, '');
+  assert.equal(summary.sinceDays, 30);
+  assert.equal(summary.skipped, 2);
+  assert.deepEqual(summary.clients, []);
+  assert.deepEqual(summary.testClients, []);
+
+  const far = summarizeShadow({
+    now: 9e15,
+    sinceDays: 1e12,
+    clients: [client('cli-a')],
+    rows: [row('cli-a', 'payment-failed', NOW - DAY)],
+  });
+  assert.equal(far.now, '');
+  assert.equal(far.since, '');
+  assert.equal(far.sinceDays, 3650);
+  assert.deepEqual(far.clients, []);
+  assert.equal(far.skipped, 1);
+});
+
+test('skipped rows keep automatic off and the Ikke klar line says so', () => {
+  const summary = summarizeShadow({
+    now: NOW,
+    clients: [client('cli-a')],
+    rows: [
+      null,
+      null,
+      row('cli-a', 'payment-failed', NOW - 20 * DAY),
+      row('cli-a', 'payment-recovered', NOW),
+    ],
+  });
+  const ready = readyForAuto(summary);
+  assert.equal(ready.ok, false);
+  assert.equal(ready.reasons.includes('2 rader kunne ikke leses'), true);
+  const last = shadowReportNb(summary).split('\n').at(-1);
+  assert.equal(last.startsWith('Ikke klar:'), true);
+  assert.equal(last.includes('2 rader kunne ikke leses'), true);
+
+  const one = summarizeShadow({
+    now: NOW,
+    clients: [client('cli-a')],
+    rows: [null, row('cli-a', 'payment-failed', NOW - 20 * DAY), row('cli-a', 'payment-recovered', NOW)],
+  });
+  assert.equal(readyForAuto(one).reasons.includes('1 rad kunne ikke leses'), true);
+});
+
+test('equal timestamps sort by event name so input order does not matter', () => {
+  const at = NOW - 4 * DAY;
+  const forward = [
+    row('cli-a', 'payment-recovered', at),
+    row('cli-a', 'payment-failed', at),
+    row('cli-a', 'subscription-resumed', at + DAY),
+    row('cli-a', 'subscription-ended', at + DAY, { serviceEndsAt: iso(NOW + DAY) }),
+  ];
+  const clients = [client('cli-a')];
+  const first = summarizeShadow({ rows: forward, clients, now: NOW });
+  const second = summarizeShadow({ rows: forward.slice().reverse(), clients, now: NOW });
+  assert.deepEqual(first, second);
+  assert.deepEqual(first.clients[0].events.map((event) => event.event), [
+    'payment-failed',
+    'payment-recovered',
+    'subscription-ended',
+    'subscription-resumed',
+  ]);
+});
+
+test('a subscription end followed by a resume is not an active-client end', () => {
+  const past = iso(NOW - 2 * DAY);
+  const summary = summarizeShadow({
+    now: NOW,
+    clients: [client('cli-back'), client('cli-still')],
+    rows: [
+      row('cli-back', 'subscription-ended', NOW - 5 * DAY, { serviceEndsAt: past }),
+      row('cli-back', 'subscription-resumed', NOW - DAY),
+      row('cli-still', 'subscription-resumed', NOW - 6 * DAY),
+      row('cli-still', 'subscription-ended', NOW - 4 * DAY, { serviceEndsAt: past }),
+    ],
+  });
+  assert.equal(codes(summary, 'cli-back').includes('end-before-now-but-active'), false);
+  assert.equal(codes(summary, 'cli-still').includes('end-before-now-but-active'), true);
+});
+
+test('a client record that cannot be read is unexpected', () => {
+  const nasty = client('cli-throw');
+  Object.defineProperty(nasty, 'delivery', { get() { throw new Error('bad record'); } });
+  const summary = summarizeShadow({
+    now: NOW,
+    clients: [nasty],
+    rows: [
+      row('cli-throw', 'payment-failed', NOW - 14 * DAY),
+      row('cli-throw', 'payment-recovered', NOW),
+    ],
+  });
+  assert.equal(codes(summary, 'cli-throw').includes('state-unreadable'), true);
+  assert.equal(summary.clients[0].expected, false);
+});
+
+test('an event named __proto__ keeps its own count', () => {
+  const summary = summarizeShadow({
+    now: NOW,
+    clients: [client('cli-a')],
+    rows: [
+      row('cli-a', '__proto__', NOW - 16 * DAY),
+      row('cli-a', '__proto__', NOW),
+      row('cli-a', 'payment-failed', NOW - 16 * DAY),
+      row('cli-a', 'payment-recovered', NOW),
+    ],
+  });
+  const counts = summary.clients[0].counts;
+  assert.equal(Object.getPrototypeOf(counts), null);
+  assert.equal(counts['__proto__'], 2);
+  assert.equal(counts['payment-failed'], 1);
+  assert.equal(counts['payment-recovered'], 1);
+});
+
+test('the report caps each line and the total, lists five ids, and hides addresses', () => {
+  const mark = '\u4e00'.repeat(180);
+  const clients = Array.from({ length: 30 }, (_, index) => ({
+    clientId: `${mark}${String(index).padStart(2, '0')}`,
+    firstAt: iso(NOW - 20 * DAY),
+    lastAt: iso(NOW),
+    events: [],
+    counts: { 'payment-failed': 1 },
+    expected: true,
+    unexpected: [],
+  }));
+  clients.push({
+    clientId: 'owner@example.invalid',
+    firstAt: iso(NOW - 20 * DAY),
+    lastAt: iso(NOW),
+    events: [],
+    counts: { 'user@example.invalid': 1 },
+    expected: false,
+    unexpected: [{ code: 'unknown-event', detail: 'user@example.invalid 2026-06-01' }],
+  });
+  const testClients = [
+    ...Array.from({ length: 7 }, (_, index) => ({
+      clientId: `test-${index}`,
+      firstAt: iso(NOW),
+      lastAt: iso(NOW),
+      events: [],
+      counts: {},
+      expected: true,
+      unexpected: [],
+    })),
+    {
+      clientId: 'hidden@example.invalid',
+      firstAt: iso(NOW),
+      lastAt: iso(NOW),
+      events: [],
+      counts: {},
+      expected: true,
+      unexpected: [],
+    },
+  ];
+  const open = Array.from({ length: 7 }, (_, index) => ({
+    clientId: `pay-${index}`,
+    firstAt: iso(NOW - 20 * DAY),
+    lastAt: iso(NOW),
+    events: [
+      { event: 'payment-failed', at: iso(NOW - 20 * DAY), serviceEndsAt: '' },
+      { event: 'payment-failed', at: iso(NOW), serviceEndsAt: '' },
+    ],
+    counts: { 'payment-failed': 2 },
+    expected: true,
+    unexpected: [],
+  }));
+  const text = shadowReportNb({
+    now: iso(NOW),
+    since: iso(NOW - 30 * DAY),
+    sinceDays: 30,
+    skipped: 0,
+    clients: [...open, ...clients],
+    testClients,
+  });
+  const lines = text.split('\n');
+  assert.ok(lines.every((line) => line.length <= 200));
+  assert.ok(Buffer.byteLength(text) <= 8192);
+  assert.equal(text.includes('@'), false);
+  assert.equal(text.includes('owner@example.invalid'), false);
+  assert.equal(text.includes('hidden@example.invalid'), false);
+  assert.equal(text.includes('user@example.invalid'), false);
+  assert.equal(text.includes('og 3 til'), true);
+  assert.equal(text.includes('test-6'), false);
+  const ready = readyForAuto({ clients: open, testClients: [], skipped: 0 });
+  assert.equal(ready.ok, false);
+  assert.match(ready.reasons.join(' '), /pay-0, pay-1, pay-2, pay-3, pay-4 og 2 til/);
+  assert.equal(ready.reasons.join(' ').includes('pay-6'), false);
 });
