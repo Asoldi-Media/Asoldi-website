@@ -2,6 +2,7 @@
 // Fixtures are invented hosts on example.invalid. The fetch and the clock are injected.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   buildIndexNowPayload,
   generateIndexNowKey,
@@ -205,22 +206,20 @@ test('a fetch that throws is network and is not rethrown', async () => {
 
 test('an http endpoint is refused and fetch is not called', async () => {
   let calls = 0;
-  await assert.rejects(
-    () => pingIndexNow({
-      host: HOST,
-      key: '00112233445566778899aabbccddeeff',
-      urls: ['https://www.example.invalid/a'],
-      endpoint: 'http://api.indexnow.org/indexnow',
-      now: 1,
-      state: new Map(),
-      fetchFn: async () => {
-        calls += 1;
-        return { status: 200 };
-      },
-    }),
-    (error) => error.code === 'bad_endpoint'
-  );
+  const result = await pingIndexNow({
+    host: HOST,
+    key: '00112233445566778899aabbccddeeff',
+    urls: ['https://www.example.invalid/a'],
+    endpoint: 'http://api.indexnow.org/indexnow',
+    now: 1,
+    state: new Map(),
+    fetchFn: async () => {
+      calls += 1;
+      return { status: 200 };
+    },
+  });
   assert.equal(calls, 0);
+  assert.deepEqual(result, { ok: false, status: null, sent: 0, dropped: 0, reason: 'bad_endpoint' });
 });
 
 test('10001 URLs are cut to 10000 and the extra one is dropped', async () => {
@@ -233,9 +232,9 @@ test('10001 URLs are cut to 10000 and the extra one is dropped', async () => {
     urls,
     now: 1,
     state: new Map(),
-    endpoint: 'https://example.invalid/indexnow',
+    endpoint: 'https://www.bing.com/indexnow',
     fetchFn: async (url, opts) => {
-      assert.equal(url, 'https://example.invalid/indexnow');
+      assert.equal(url, 'https://www.bing.com/indexnow');
       posted = JSON.parse(opts.body).urlList.length;
       return { status: 200 };
     },
@@ -244,6 +243,145 @@ test('10001 URLs are cut to 10000 and the extra one is dropped', async () => {
   assert.equal(result.sent, 10000);
   assert.equal(result.dropped, 1);
   assert.equal(result.ok, true);
+});
+
+test('a fetch that ignores the abort signal returns network, and that host still waits', { timeout: 800 }, async () => {
+  const state = new Map();
+  let calls = 0;
+  const input = {
+    host: HOST,
+    key: '00112233445566778899aabbccddeeff',
+    urls: ['https://www.example.invalid/a'],
+    state,
+    timeoutMs: 30,
+    fetchFn: () => {
+      calls += 1;
+      return new Promise(() => {});
+    },
+  };
+  const first = await pingIndexNow({ ...input, now: 20_000 });
+  assert.deepEqual(first, { ok: false, status: null, sent: 1, dropped: 0, reason: 'network' });
+  assert.equal(calls, 1);
+  const second = await pingIndexNow({ ...input, now: 21_000 });
+  assert.deepEqual(second, { ok: false, status: null, sent: 0, dropped: 0, reason: 'throttled' });
+  assert.equal(calls, 1);
+});
+
+test('only the four public https hosts are called, and an internal host is refused', async () => {
+  const key = '00112233445566778899aabbccddeeff';
+  const allowed = [
+    'https://api.indexnow.org/indexnow',
+    'https://www.bing.com/indexnow',
+    'https://yandex.com/indexnow',
+    'https://search.seznam.cz/indexnow',
+  ];
+  for (const endpoint of allowed) {
+    let called = '';
+    const result = await pingIndexNow({
+      host: HOST,
+      key,
+      urls: ['https://www.example.invalid/a'],
+      endpoint,
+      now: endpoint.length,
+      state: new Map(),
+      fetchFn: async (url) => {
+        called = url;
+        return { status: 200 };
+      },
+    });
+    assert.equal(result.ok, true, endpoint);
+    assert.equal(called, endpoint);
+  }
+  const refused = [
+    'https://127.0.0.1/indexnow',
+    'https://example.invalid/indexnow',
+    'https://api.indexnow.org.example.invalid/indexnow',
+    'https://bing.com/indexnow',
+    'https://api.indexnow.org:8443/indexnow',
+  ];
+  for (const endpoint of refused) {
+    let calls = 0;
+    const result = await pingIndexNow({
+      host: HOST,
+      key,
+      urls: ['https://www.example.invalid/a'],
+      endpoint,
+      now: 4,
+      state: new Map(),
+      fetchFn: async () => {
+        calls += 1;
+        return { status: 200 };
+      },
+    });
+    assert.equal(calls, 0, endpoint);
+    assert.equal(result.ok, false, endpoint);
+    assert.equal(result.reason, 'bad_endpoint', endpoint);
+  }
+});
+
+test('a URL with a non-empty port is not kept on this host', () => {
+  const key = '00112233445566778899aabbccddeeff';
+  const payload = buildIndexNowPayload({
+    host: HOST,
+    key,
+    urls: ['https://www.example.invalid:8443/a', 'https://www.example.invalid/b'],
+  });
+  assert.deepEqual(payload.urlList, ['https://www.example.invalid/b']);
+  assert.equal(thrown(() => buildIndexNowPayload({
+    host: HOST,
+    key,
+    urls: ['https://www.example.invalid:8443/a'],
+  })), 'no_urls');
+});
+
+test('a bad host, a bad key, no urls, or a null argument returns a reason and does not throw', async () => {
+  const key = '00112233445566778899aabbccddeeff';
+  let calls = 0;
+  const fetchFn = async () => {
+    calls += 1;
+    return { status: 200 };
+  };
+  const badHost = await pingIndexNow({
+    host: 'not a host',
+    key,
+    urls: ['https://www.example.invalid/a'],
+    now: 1,
+    state: new Map(),
+    fetchFn,
+  });
+  const badKey = await pingIndexNow({
+    host: HOST,
+    key: 'bad key',
+    urls: ['https://www.example.invalid/a'],
+    now: 1,
+    state: new Map(),
+    fetchFn,
+  });
+  const noUrls = await pingIndexNow({
+    host: HOST,
+    key,
+    urls: [],
+    now: 1,
+    state: new Map(),
+    fetchFn,
+  });
+  const empty = await pingIndexNow(null);
+  assert.deepEqual(badHost, { ok: false, status: null, sent: 0, dropped: 0, reason: 'bad_host' });
+  assert.deepEqual(badKey, { ok: false, status: null, sent: 0, dropped: 0, reason: 'bad_key' });
+  assert.deepEqual(noUrls, { ok: false, status: null, sent: 0, dropped: 0, reason: 'no_urls' });
+  assert.equal(empty.ok, false);
+  assert.equal(empty.reason, 'bad_host');
+  assert.equal(calls, 0);
+});
+
+test('the caller note requires a pinned guarded POST because safeFetch is GET-only', () => {
+  const source = readFileSync(new URL('../lib/seo-ops/indexnow.js', import.meta.url), 'utf8');
+  assert.match(source, /Hooks: the real caller must wrap a pinned, SSRF-guarded POST \(safeFetch is GET-only\)\./);
+});
+
+test('the throttle comment says the stamp is before the call and failures also wait', () => {
+  const source = readFileSync(new URL('../lib/seo-ops/indexnow.js', import.meta.url), 'utf8');
+  assert.match(source, /The throttle is stamped before the call, and failures also wait\./);
 });
 
 function thrown(fn) {
