@@ -103,7 +103,7 @@ test('one post per Oslo week, and the rolling week is a different rule', () => {
   const nextMonday = Date.parse('2026-03-08T23:30:00.000Z');
   assert.equal(queue.osloWeekKey(monday), queue.osloWeekKey(sundayNight));
   assert.notEqual(queue.osloWeekKey(sundayNight), queue.osloWeekKey(nextMonday));
-  const made = [{ createdAt: new Date(monday).toISOString() }];
+  const made = [{ createdAt: new Date(monday).toISOString(), status: 'published' }];
   assert.equal(queue.blogCadenceAllows(made, sundayNight, 1), false);
   assert.equal(queue.blogCadenceAllows(made, nextMonday, 1), false, 'a new Oslo week inside the 167h gap is still too soon');
   const weekGap = queue.minBlogGapMs(1);
@@ -208,6 +208,40 @@ test('a ready post with an unreadable createdAt expires', () => {
   assert.equal(items.find((item) => item.id === 'queued-bad').status, 'expired');
   assert.equal(items.find((item) => item.id === 'fresh').status, 'ready');
   assert.equal(items.find((item) => item.id === 'future').status, 'ready');
+});
+
+test('a post with no status blocks its keyword and takes a cadence slot', () => {
+  const now = Date.parse('2026-06-01T10:00:00.000Z');
+  const old = new Date(now - 40 * DAY).toISOString();
+  const missing = { keyword: 'kafé', createdAt: old };
+  assert.equal(queue.keywordBlock('kafé', [missing], now), 'cooldown-30d');
+  assert.equal(queue.blogCadenceAllows([missing], now, 1), false);
+  assert.equal(queue.keywordBlock('kafé', [{ ...missing, status: '' }], now), 'cooldown-30d');
+  assert.equal(queue.keywordBlock('kafé', [{ ...missing, status: null }], now), 'cooldown-30d');
+  assert.equal(queue.blogCadenceAllows([{ ...missing, status: 2 }], now, 1), false);
+});
+
+test('a delivered post with an unreadable time becomes ack-failed', () => {
+  const now = Date.parse('2026-06-01T10:00:00.000Z');
+  const item = {
+    id: 'bad-ack', status: 'delivered', keyword: 'kafé', html: '<p>hold</p>',
+    createdAt: 'not-a-date', updatedAt: '', statuses: [{ status: 'delivered', at: 'not-a-date' }],
+  };
+  const [next] = queue.expireUnacked([item], now);
+  assert.equal(next.status, 'ack-failed');
+  assert.equal(next.html, '');
+  assert.equal(next.statuses.at(-1).reason, 'ack-timeout');
+});
+
+test('a pending-client post with an unreadable time expires', () => {
+  const now = Date.parse('2026-06-01T10:00:00.000Z');
+  const item = {
+    id: 'bad-wait', status: 'pending-client', keyword: 'kafé',
+    createdAt: '', updatedAt: '', statuses: [{ status: 'pending-client', at: '' }],
+  };
+  const [next] = queue.expirePendingClient([item], now);
+  assert.equal(next.status, 'expired');
+  assert.equal(next.statuses.at(-1).reason, 'pending-client-60d');
 });
 
 test('a queued post with no draft is failed after 15 minutes', () => {

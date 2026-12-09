@@ -1285,6 +1285,91 @@ test('an unreadable site file or backup is reported and left unchanged', async (
   assert.equal(readFileSync(join(backupDir, backupName), 'utf8'), backupBody);
 });
 
+test('a throwing gate leaves a ready post ready', async () => {
+  const key = 'site-gate-throws';
+  const at = '2026-05-04T10:00:00.000Z';
+  await store.updateSite(key, (doc) => {
+    doc.blogQueue.push({
+      id: 'ready-throw', siteKey: key, status: 'ready', keyword: 'kafé',
+      title: 'A', html: '<p>a</p>', createdAt: at, updatedAt: at,
+      statuses: [{ status: 'ready', at }],
+    });
+  });
+  const one = site(key);
+  Object.defineProperty(one, 'features', { get() { throw new Error('gate-down'); } });
+  await tick({ site: one, now: at });
+  const saved = queueOf(key)[0];
+  assert.equal(saved.status, 'ready');
+  assert.equal(saved.statuses.some((entry) => entry.status === 'stopped'), false);
+});
+
+test('keywords flipping off reuse the same no-topics task id', async () => {
+  const key = 'site-flip-topics';
+  const quiet = {
+    site: site(key, { keywords: undefined }),
+    clientForSite: () => ({ id: 'client-flip-topics' }),
+    clientRecordForSite: () => ({ agreedKeywords: [], planSummary: { candidates: [] } }),
+  };
+  await tick({ ...quiet, now: '2026-05-04T10:00:00.000Z' });
+  assert.equal(store.readSite(key).blogTasks.filter((task) => task.id === 'blog-no-topics').length, 1);
+
+  await tick({
+    site: site(key, { keywords: ['kafé'] }),
+    now: '2026-05-05T10:00:00.000Z',
+    clientForSite: () => ({ id: 'client-flip-topics' }),
+    generate: () => ({ ok: true, title: 'T', html: '<p>x</p>' }),
+  });
+  const closed = store.readSite(key).blogTasks.filter((task) => task.id === 'blog-no-topics');
+  assert.equal(closed.length, 1);
+  assert.equal(closed[0].status, 'closed');
+
+  await tick({ ...quiet, now: '2026-05-06T10:00:00.000Z' });
+  const again = store.readSite(key).blogTasks.filter((task) => task.id === 'blog-no-topics');
+  assert.equal(again.length, 1);
+  assert.equal(again[0].status, 'open');
+  assert.equal(again[0].id, 'blog-no-topics');
+});
+
+test('a slug with no latin letters uses the title, and the numeric cap does not collide', async () => {
+  await tick({
+    site: site('site-slug-title', { keywords: ['kafé'] }),
+    now: '2026-05-04T10:00:00.000Z',
+    generate: () => ({ ok: true, title: 'Kafé i Oslo', html: '<p>x</p>', slug: '日本語' }),
+  });
+  assert.equal(queueOf('site-slug-title')[0].slug, 'kafe-i-oslo');
+
+  await tick({
+    site: site('site-slug-dots', { keywords: ['lunsj'] }),
+    now: '2026-05-04T10:00:00.000Z',
+    generate: () => ({ ok: true, title: 'Fersk brød', html: '<p>x</p>', slug: '..' }),
+  });
+  assert.equal(queueOf('site-slug-dots')[0].slug, 'fersk-brod');
+
+  const key = 'site-slug-cap';
+  const now = new Date('2026-05-04T10:00:00.000Z');
+  const taken = ['post'];
+  for (let n = 2; n < 1000; n += 1) taken.push(`post-${n}`);
+  store.setNow(() => now);
+  await store.updateSite(key, (doc) => {
+    taken.forEach((slug, index) => {
+      doc.blogQueue.push({
+        id: `old-${index}`, status: 'expired', slug, keyword: 'kake',
+        createdAt: now.toISOString(),
+      });
+    });
+  });
+  await tick({
+    site: site(key, { keywords: ['kafé'] }),
+    now: now.toISOString(),
+    createId: () => 'row-abc',
+    generate: () => ({ ok: true, title: '日本語', html: '<p>x</p>', slug: '..' }),
+  });
+  const fresh = queueOf(key).find((item) => item.id === 'row-abc');
+  assert.ok(fresh, 'the new post was saved');
+  assert.equal(fresh.slug, 'post-rowabc');
+  assert.equal(taken.includes(fresh.slug), false);
+});
+
 test.after(() => {
   rmSync(dataDir, { recursive: true, force: true });
 });
