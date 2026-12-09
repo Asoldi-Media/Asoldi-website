@@ -185,6 +185,20 @@ test('hreflang sets are reciprocal, carry x-default, and report a duplicate loca
     { group: 'only', code: 'single_member' },
     { group: 'dup', code: 'duplicate_locale' },
   ]);
+  // Every member of a set publishes the same links as every other member.
+  for (const set of built.sets) {
+    const members = set.links.filter((link) => link.hreflang !== 'x-default');
+    assert.ok(members.length >= 2);
+    const linkKeys = (links) => links.map((link) => `${link.hreflang} ${link.href}`).sort();
+    for (const member of members) {
+      const mine = linkKeys(set.links);
+      assert.ok(mine.includes(`${member.hreflang} ${member.href}`));
+      for (const other of members) {
+        assert.deepEqual(mine, linkKeys(set.links));
+        assert.ok(mine.includes(`${other.hreflang} ${other.href}`));
+      }
+    }
+  }
   const insecure = buildHreflangSets({ variants, defaultLocale: 'nb', origin: 'http://example.invalid' });
   assert.deepEqual(insecure.sets, []);
   assert.deepEqual(insecure.problems, built.problems);
@@ -207,4 +221,213 @@ test('copied phrases drop control characters and stay within 200 characters', ()
 test('the module does not read the network, the disk or the environment', () => {
   const source = readFileSync(new URL('../lib/seo-ops/locales.js', import.meta.url), 'utf8');
   assert.doesNotMatch(source, /from 'node:|from 'fs'|from 'path'|process\.env|fetch\(|top-level await/);
+  assert.doesNotMatch(source, /shortcut:/);
+});
+
+test('unknown language tags and unknown regions are rejected', () => {
+  assert.equal(normalizeLocaleTag('en-001'), 'en-001');
+  assert.equal(normalizeLocaleTag('es-419'), 'es-419');
+  assert.equal(normalizeLocaleTag('en_001'), 'en-001');
+  assert.equal(normalizeLocaleTag('zh-Hant-TW'), 'zh-Hant-TW');
+  assert.equal(normalizeLocaleTag('nn-NO'), 'nn-NO');
+  assert.equal(normalizeLocaleTag('lb'), 'lb');
+  for (const bad of ['xx', 'zz-ZZ', 'nb-XX', 'und', 'xx-001', 'en-GB-Latn']) {
+    assert.equal(normalizeLocaleTag(bad), null, `rejected ${bad}`);
+  }
+});
+
+test('an invalid variant withholds the whole hreflang group', () => {
+  const variants = [
+    { group: 'home', locale: 'nb', path: '/' },
+    { group: 'home', locale: 'en', path: '/en' },
+    { group: 'home', locale: 'xx', path: '/xx' },
+    { group: 'climb', locale: 'nb', path: '/a/../b' },
+    { group: 'climb', locale: 'en', path: '/en' },
+    { group: 'dots', locale: 'nb', path: '/foo..bar' },
+    { group: 'dots', locale: 'en', path: '/en' },
+    { group: 'ctrl', locale: 'nb', path: '/ba\u0001d' },
+    { group: 'ctrl', locale: 'en', path: '/en' },
+  ];
+  const built = buildHreflangSets({ variants, defaultLocale: 'nb', origin: ORIGIN });
+  assert.equal(built.sets.length, 0);
+  assert.deepEqual(built.problems, [
+    { group: 'home', code: 'bad_variant' },
+    { group: 'climb', code: 'bad_variant' },
+    { group: 'dots', code: 'bad_variant' },
+    { group: 'ctrl', code: 'bad_variant' },
+  ]);
+});
+
+test('a path over 200 characters withholds the group and is not truncated', () => {
+  const fitted = `/${'p'.repeat(199)}`;
+  const oversized = `/${'p'.repeat(200)}`;
+  assert.equal(fitted.length, 200);
+  assert.equal(oversized.length, 201);
+  const built = buildHreflangSets({
+    variants: [
+      { group: 'fit', locale: 'nb', path: fitted },
+      { group: 'fit', locale: 'en', path: '/en' },
+      { group: 'long', locale: 'nb', path: oversized },
+      { group: 'long', locale: 'en', path: '/en' },
+    ],
+    defaultLocale: 'nb',
+    origin: ORIGIN,
+  });
+  const fit = built.sets.find((set) => set.group === 'fit');
+  assert.ok(fit);
+  assert.equal(fit.links.find((link) => link.hreflang === 'nb').href, `${ORIGIN}${fitted}`);
+  assert.equal(built.sets.some((set) => set.group === 'long'), false);
+  assert.deepEqual(built.problems, [{ group: 'long', code: 'path_too_long' }]);
+  assert.equal(JSON.stringify(built).includes(oversized), false);
+});
+
+test('a default language matches a regional variant when there is no exact tag', () => {
+  const plans = buildLocalePlans({
+    defaultLocale: 'nb',
+    locales: ['en', 'nb-NO'],
+    candidatesByLocale: {
+      'nb-NO': ['rørlegger og bad'],
+      en: ['kitchen with us'],
+    },
+    pageMapByLocale: {},
+  });
+  assert.deepEqual(Object.keys(plans.locales), ['nb-NO', 'en']);
+  assert.equal(plans.locales['nb-NO'].isDefault, true);
+  assert.equal(plans.locales.en.isDefault, false);
+
+  const exact = buildLocalePlans({
+    defaultLocale: 'nb',
+    locales: ['nb-NO', 'nb', 'en'],
+    candidatesByLocale: {},
+    pageMapByLocale: {},
+  });
+  assert.deepEqual(Object.keys(exact.locales), ['nb', 'nb-NO', 'en']);
+  assert.equal(exact.locales.nb.isDefault, true);
+  assert.equal(exact.locales['nb-NO'].isDefault, false);
+
+  const links = buildHreflangSets({
+    variants: [
+      { group: 'home', locale: 'en', path: '/en' },
+      { group: 'home', locale: 'nb-NO', path: '/' },
+    ],
+    defaultLocale: 'nb',
+    origin: ORIGIN,
+  });
+  assert.equal(links.problems.some((problem) => problem.code === 'missing_default'), false);
+  const home = links.sets.find((set) => set.group === 'home');
+  assert.equal(home.links.find((link) => link.hreflang === 'x-default').href, `${ORIGIN}/`);
+  assert.equal(home.links.find((link) => link.hreflang === 'nb-NO').href, `${ORIGIN}/`);
+});
+
+test('null input does not throw', () => {
+  assert.deepEqual(buildLocalePlans(null), { locales: {}, dropped: [], problems: [] });
+  assert.deepEqual(buildHreflangSets(null), { sets: [], problems: [] });
+});
+
+test('the same path under two locales is duplicate_path', () => {
+  const built = buildHreflangSets({
+    variants: [
+      { group: 'home', locale: 'nb', path: '/same' },
+      { group: 'home', locale: 'en', path: 'same' },
+      { group: 'bath', locale: 'nb', path: '/bad' },
+      { group: 'bath', locale: 'en', path: '/en/bath' },
+    ],
+    defaultLocale: 'nb',
+    origin: ORIGIN,
+  });
+  assert.equal(built.sets.some((set) => set.group === 'home'), false);
+  assert.ok(built.sets.some((set) => set.group === 'bath'));
+  assert.deepEqual(built.problems, [{ group: 'home', code: 'duplicate_path' }]);
+});
+
+test('hrefs percent-encode each path segment', () => {
+  const built = buildHreflangSets({
+    variants: [
+      { group: 'home', locale: 'nb', path: '/bad rom' },
+      { group: 'home', locale: 'en', path: '/en/bath room' },
+    ],
+    defaultLocale: 'nb',
+    origin: ORIGIN,
+  });
+  const home = built.sets.find((set) => set.group === 'home');
+  assert.equal(home.links.find((link) => link.hreflang === 'nb').href, `${ORIGIN}/bad%20rom`);
+  assert.equal(home.links.find((link) => link.hreflang === 'en').href, `${ORIGIN}/en/bath%20room`);
+  assert.equal(home.links.find((link) => link.hreflang === 'x-default').href, `${ORIGIN}/bad%20rom`);
+});
+
+test('rows past 500 are ignored', () => {
+  const phrases = Array.from({ length: 501 }, (_, index) => `sak ${index} og bad`);
+  const plans = buildLocalePlans({
+    defaultLocale: 'nb',
+    locales: ['nb'],
+    candidatesByLocale: { nb: phrases },
+    pageMapByLocale: { nb: [] },
+  });
+  assert.equal(plans.locales.nb.candidates.length, 500);
+  assert.equal(plans.locales.nb.candidates[0], 'sak 0 og bad');
+  assert.equal(plans.locales.nb.candidates[499], 'sak 499 og bad');
+  assert.equal(plans.locales.nb.candidates.includes('sak 500 og bad'), false);
+  assert.equal(plans.problems.some((problem) => problem.code === 'too_many_rows'), true);
+
+  const pages = Array.from({ length: 501 }, (_, index) => ({ route: `/p-${index}`, primary: 'rørlegger og bad' }));
+  const mapped = buildLocalePlans({
+    defaultLocale: 'nb',
+    locales: ['nb'],
+    candidatesByLocale: { nb: ['rørlegger og bad'] },
+    pageMapByLocale: { nb: pages },
+  });
+  assert.equal(mapped.locales.nb.pageMap.length, 500);
+  assert.equal(mapped.locales.nb.pageMap.some((page) => page.route === '/p-500'), false);
+  assert.equal(mapped.problems.some((problem) => problem.code === 'too_many_rows'), true);
+
+  const variants = [];
+  for (let index = 0; index < 250; index += 1) {
+    variants.push({ group: `g${index}`, locale: 'nb', path: `/nb/${index}` });
+    variants.push({ group: `g${index}`, locale: 'en', path: `/en/${index}` });
+  }
+  variants.push({ group: 'g0', locale: 'de', path: '/de/extra' });
+  const links = buildHreflangSets({ variants, defaultLocale: 'nb', origin: ORIGIN });
+  assert.equal(links.sets.length, 250);
+  assert.equal(links.sets.find((set) => set.group === 'g0').links.some((link) => link.hreflang === 'de'), false);
+  assert.equal(links.problems.some((problem) => problem.code === 'too_many_rows'), true);
+});
+
+test('copied text is cut before whitespace is collapsed', () => {
+  const late = `${' '.repeat(1000)}rørlegger og bad`;
+  const built = buildLocalePlans({
+    defaultLocale: 'nb',
+    locales: ['nb'],
+    candidatesByLocale: { nb: [late, 'kjøkken hos oss'] },
+    pageMapByLocale: {},
+  });
+  assert.deepEqual(built.locales.nb.candidates, ['kjøkken hos oss']);
+});
+
+test('a list of 40000 rows finishes within 300 milliseconds', () => {
+  const phrase = `ord og sak ${'x'.repeat(5000)}`;
+  const candidates = Array.from({ length: 40000 }, () => phrase);
+  const pages = Array.from({ length: 40000 }, () => ({ route: '/', primary: phrase }));
+  const startedPlans = Date.now();
+  const plans = buildLocalePlans({
+    defaultLocale: 'nb',
+    locales: ['nb'],
+    candidatesByLocale: { nb: candidates },
+    pageMapByLocale: { nb: pages },
+  });
+  const plansMs = Date.now() - startedPlans;
+  assert.ok(plansMs < 300, `keyword rows took ${plansMs}ms`);
+  assert.equal(plans.problems.some((problem) => problem.code === 'too_many_rows'), true);
+  assert.ok(plans.locales.nb.candidates.length <= 500);
+  assert.ok(plans.locales.nb.pageMap.length <= 500);
+
+  const variants = Array.from({ length: 40000 }, (_, index) => ({
+    group: 'home',
+    locale: index % 2 ? 'en' : 'nb',
+    path: index % 2 ? '/en' : '/',
+  }));
+  const startedLinks = Date.now();
+  const links = buildHreflangSets({ variants, defaultLocale: 'nb', origin: ORIGIN });
+  const linksMs = Date.now() - startedLinks;
+  assert.ok(linksMs < 300, `hreflang rows took ${linksMs}ms`);
+  assert.equal(links.problems.some((problem) => problem.code === 'too_many_rows'), true);
 });
