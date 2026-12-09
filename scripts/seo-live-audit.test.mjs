@@ -590,7 +590,34 @@ test('a numeric now, a Date and an ISO string share one month, and a blank month
   assert.ok(calls > 0);
 });
 
-test('an off-host final URL is a finding-free skip', async () => {
+test('an unparsable now is the real clock, so the same month is not audited again', async () => {
+  const store = createSeoOpsStore();
+  const site = entitled({ site_key: 'bad-clock', domain: 'badclock.example.invalid' });
+  const origin = 'https://badclock.example.invalid';
+  let calls = 0;
+  const fetchImpl = async (url) => {
+    calls += 1;
+    const path = new URL(url).pathname;
+    if (path === '/robots.txt') return robotsTxt(origin);
+    if (path === '/sitemap.xml') return sitemapXml([]);
+    return htmlPage({ title: 'Clock', description: 'Clock page.', canonical: `${origin}/` });
+  };
+  const first = await runLiveAuditForSites({
+    sites: [site], store, fetchImpl, now: 'not-a-clock', safeMode: false, sleep: noop, settings: LIVE_ON,
+  });
+  assert.equal(first.results[0].ok, true);
+  const checkedAt = store.readSite(site.site_key).liveAudit.checkedAt;
+  assert.ok(Math.abs(Date.parse(checkedAt) - Date.now()) < 60_000, checkedAt);
+
+  calls = 0;
+  const second = await runLiveAuditForSites({
+    sites: [site], store, fetchImpl, now: 'still-not-a-clock', safeMode: false, sleep: noop, settings: LIVE_ON,
+  });
+  assert.equal(second.results[0].skipped, 'already-audited');
+  assert.equal(calls, 0);
+});
+
+test('an off-host final URL after the first request is a finding-free skip', async () => {
   const options = [];
   const result = await auditLiveSite({
     site: entitled(),
@@ -611,10 +638,95 @@ test('an off-host final URL is a finding-free skip', async () => {
       };
     },
   });
-  assert.equal(result.ok, false);
-  assert.equal(result.error, 'off-host');
+  assert.equal(result.ok, true);
+  assert.equal(result.error, undefined);
   assert.deepEqual(result.findings, []);
   assert.ok(options.every((opts) => opts.maxRedirects === 5));
+});
+
+test('an off-host redirect on a later url keeps the other findings', async () => {
+  const result = await auditLiveSite({
+    site: entitled(),
+    siteKey: 'harbor-tools',
+    now: NOW,
+    sleep: noop,
+    fetchImpl: async (url) => {
+      const path = new URL(url).pathname;
+      if (path === '/robots.txt') return robotsTxt();
+      if (path === '/sitemap.xml') return sitemapXml([`${ORIGIN}/about`]);
+      if (path === '/') {
+        return htmlPage({
+          title: 'Harbor Tools',
+          description: 'Home page.',
+          canonical: `${ORIGIN}/`,
+          h1: false,
+          extra: '<a href="/book">Book</a>',
+        });
+      }
+      if (path === '/about') {
+        return htmlPage({
+          title: 'About the shop',
+          description: 'About page.',
+          canonical: `${ORIGIN}/about`,
+          robots: '<meta name="robots" content="noindex">',
+        });
+      }
+      if (path === '/book') {
+        return {
+          ...doc({ status: 200, type: 'text/html', body: '<html><title>Book</title></html>' }),
+          url: 'https://bookings.example.invalid/book',
+        };
+      }
+      return doc({ status: 404, type: 'text/plain', body: 'missing' });
+    },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.error, undefined);
+  assert.ok(result.findings.some((row) => row.code === 'missing-h1'));
+  assert.ok(result.findings.some((row) => row.code === 'sitemap-url-noindex'));
+  assert.equal(result.findings.some((row) => String(row.url).includes('/book')), false);
+});
+
+test('an apex home that lands on www is still audited', async () => {
+  const apex = 'apex.example.invalid';
+  const wwwOrigin = `https://www.${apex}`;
+  const requested = [];
+  const result = await auditLiveSite({
+    site: entitled({ site_key: 'apex-shop', domain: apex }),
+    siteKey: 'apex-shop',
+    now: NOW,
+    sleep: noop,
+    fetchImpl: async (url) => {
+      requested.push(String(url));
+      const path = new URL(url).pathname;
+      if (path === '/robots.txt') return robotsTxt(wwwOrigin);
+      if (path === '/sitemap.xml') return sitemapXml([]);
+      if (path === '/') {
+        return {
+          ...htmlPage({
+            title: 'Apex Shop',
+            description: 'Home page.',
+            canonical: `${wwwOrigin}/`,
+            h1: false,
+            extra: `<a href="${wwwOrigin}/visit">Visit</a>`,
+          }),
+          url: `${wwwOrigin}/`,
+        };
+      }
+      if (path === '/visit') {
+        return htmlPage({
+          title: 'Visit',
+          description: 'Visit page.',
+          canonical: `${wwwOrigin}/visit`,
+        });
+      }
+      return doc({ status: 404, type: 'text/plain', body: 'missing' });
+    },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.error, undefined);
+  assert.ok(result.findings.some((row) => row.code === 'missing-h1' && row.url === `${wwwOrigin}/`));
+  assert.ok(requested.some((url) => url === `${wwwOrigin}/visit`));
 });
 
 test('a trailing slash and a redirect to a queued URL are one page', async () => {
@@ -698,7 +810,7 @@ test('home-page links keep 15 slots when the sitemap lists 100 urls', async () =
   assert.equal(requested.some((url) => new URL(url).pathname === '/s99'), false);
 });
 
-test('timeout, dns and too many redirects on a later url are broken links', async () => {
+test('timeout, dns, network and too many redirects on a later url are broken links', async () => {
   const result = await auditLiveSite({
     site: entitled(),
     siteKey: 'harbor-tools',
@@ -713,7 +825,8 @@ test('timeout, dns and too many redirects on a later url are broken links', asyn
           title: 'Home',
           description: 'Home page.',
           canonical: `${ORIGIN}/`,
-          extra: '<a href="/slow">Slow</a><a href="/lookup">Lookup</a><a href="/loop">Loop</a>',
+          extra: '<a href="/slow">Slow</a><a href="/lookup">Lookup</a><a href="/loop">Loop</a>'
+            + '<a href="/reset">Reset</a><a href="/bots">Bots</a>',
         });
       }
       if (path === '/slow') {
@@ -726,6 +839,16 @@ test('timeout, dns and too many redirects on a later url are broken links', asyn
         error.code = 'dns-failed';
         throw error;
       }
+      if (path === '/reset') {
+        const error = new Error('reset');
+        error.code = 'network';
+        throw error;
+      }
+      if (path === '/bots') {
+        const error = new Error('robots');
+        error.code = 'robots-disallowed';
+        throw error;
+      }
       if (path.startsWith('/loop')) {
         return doc({ status: 302, type: 'text/plain', body: '', headers: { location: `${ORIGIN}/loop/x${path.length}` } });
       }
@@ -736,6 +859,8 @@ test('timeout, dns and too many redirects on a later url are broken links', asyn
   assert.equal(byPath.get('/slow'), 'timeout');
   assert.equal(byPath.get('/lookup'), 'dns-failed');
   assert.equal(byPath.get('/loop'), 'too-many-redirects');
+  assert.equal(byPath.get('/reset'), 'network');
+  assert.equal(byPath.has('/bots'), false);
   assert.equal(result.ok, true);
 });
 
@@ -796,18 +921,33 @@ test('a hostile sitemap, repeated style and script, and long meta tags finish qu
   assert.ok(scriptHits.includes('/keep-script'));
   assert.equal(scriptHits.includes('/secret-script'), false);
 
-  const longMeta = `<meta ${'a'.repeat(1200)}>`;
-  const metaBody = '<!doctype html><html><head><title>Kept</title>'
-    + '<meta name="robots" content="noindex">'
-    + '<meta name="description" content="Kept sentence.">'
-    + longMeta.repeat(375)
-    + '</head><body><h1>Kept</h1></body></html>';
-  const metas = await timed(async (url) => {
-    const path = new URL(url).pathname;
-    if (path === '/robots.txt') return robotsTxt();
-    if (path === '/sitemap.xml') return sitemapXml([]);
-    return doc({ body: metaBody });
+  const metaFillLen = 3900 - '<meta '.length - '>'.length;
+  const longMeta = `<meta ${'"'.repeat(metaFillLen - 3)}="'>`;
+  assert.equal(longMeta.length, 3900);
+  assert.ok(longMeta.includes('=') && longMeta.includes('"') && longMeta.includes("'"));
+  const head = '<!doctype html><html><head><title>Kept</title><h1>Kept</h1>';
+  const sentinels = '<meta name="robots" content="noindex"><meta name="description" content="Kept sentence.">';
+  const parsedFirst = 100;
+  const metaBody = head
+    + longMeta.repeat(parsedFirst)
+    + sentinels
+    + longMeta.repeat(375 - parsedFirst)
+    + '</head><body></body></html>';
+  const metaStarted = performance.now();
+  const metas = await auditLiveSite({
+    site: entitled(),
+    siteKey: 'harbor-tools',
+    now: NOW,
+    sleep: noop,
+    fetchImpl: async (url) => {
+      const path = new URL(url).pathname;
+      if (path === '/robots.txt') return robotsTxt();
+      if (path === '/sitemap.xml') return sitemapXml([]);
+      return doc({ body: metaBody });
+    },
   });
+  const metaElapsed = performance.now() - metaStarted;
+  assert.ok(metaElapsed < 300, `took ${Math.round(metaElapsed)}ms`);
   assert.equal(metas.ok, true);
   assert.ok(metas.findings.some((row) => row.code === 'accidental-noindex'));
 });
