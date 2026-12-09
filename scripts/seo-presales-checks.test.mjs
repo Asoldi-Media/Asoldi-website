@@ -180,6 +180,14 @@ test('on-page checks', () => {
   expectCodes({ canonical: null }, ['canonical-missing']);
   expectCodes({ canonical: 'https://example.invalid/annen' }, ['canonical-elsewhere']);
   expectCodes({ canonical: 'https://example.invalid' }, []);
+  expectCodes({ canonical: 'http://www.example.invalid/?kampanje=1' }, []);
+  expectCodes({ canonical: 'https://www.example.invalid/annen/' }, ['canonical-elsewhere']);
+  expectCodes({ canonical: 'https://shop.example.invalid/' }, ['canonical-elsewhere']);
+  expectCodes(
+    { canonical: 'http://www.example.invalid/om/?ref=1' },
+    [],
+    { url: 'https://example.invalid/om' },
+  );
   expectCodes({ robotsMeta: 'noindex, nofollow' }, ['robots-meta-noindex']);
   expectCodes({ extraHead: '<meta content="none" name="googlebot">' }, ['robots-meta-noindex']);
   expectCodes({}, ['x-robots-noindex'], { headers: { 'X-Robots-Tag': 'noindex, nofollow' } });
@@ -196,7 +204,7 @@ test('on-page checks', () => {
   expectCodes({ body: `${BODY}<ul class="products"></ul>` }, ['client-only-content']);
   expectCodes({ body: `${BODY}<ul class="products"><li>Lampe av tre med messingfot</li></ul>` }, []);
   expectCodes({ body: `${BODY}<div class="production"></div>` }, []);
-  expectCodes({ body: `${BODY}<div itemscope itemtype="https://schema.org/Product"></div>` }, ['client-only-content']);
+  expectCodes({ body: `${BODY}<div itemscope itemtype="https://schema.org/Product"></div>` }, []);
   expectCodes({ body: `${BODY}<div itemscope itemtype="https://schema.org/Product"><p>Lampe av tre med messingfot og mykt lys.</p></div>` }, []);
   expectCodes({
     h1: '',
@@ -301,11 +309,63 @@ test('broken markup, caps and copied text', () => {
   assert.equal(visible.findings.some((finding) => finding.code === 'title-missing'), false);
 });
 
+test('only an empty card list counts as client-only content', () => {
+  const expectCodes = (opts, expected) => {
+    assert.deepEqual(codesOf(checkProspectPages(bundle(pageHtml(opts)))), expected);
+  };
+  expectCodes({ body: `${BODY}<i class="icon-product"></i>` }, []);
+  expectCodes({ body: `${BODY}<div class="product-image" style="background:url(a.jpg)"></div>` }, []);
+  expectCodes({ body: `${BODY}<div class="product"></div>` }, []);
+  expectCodes({ body: `${BODY}<div class="products-label"></div>` }, []);
+  expectCodes({ body: `${BODY}<span id="products"></span>` }, []);
+  expectCodes({ body: `${BODY}<ul class="products"></ul>` }, ['client-only-content']);
+  expectCodes({ body: `${BODY}<section id="catalog"></section>` }, ['client-only-content']);
+  expectCodes({ body: `${BODY}<div class="product-grid"> \n\t</div>` }, ['client-only-content']);
+  expectCodes({ body: `${BODY}<ol id="product-list"><script src="/hydrate.js"></script></ol>` }, ['client-only-content']);
+  expectCodes({ body: `${BODY}<ul class="produkter"></ul>` }, ['client-only-content']);
+  expectCodes({ body: `${BODY}<div class="product-list"><p>Lampe av tre med messingfot</p></div>` }, []);
+  expectCodes({ body: `${BODY}<ul class="products"><li><img src="/a.jpg" alt="Lampe av tre"></li></ul>` }, []);
+});
+
+test('a page that did not answer is unreachable', () => {
+  const robots = { url: 'https://example.invalid/robots.txt', status: 200, headers: {}, html: ROBOTS_OK, kind: 'robots' };
+  const sitemap = { url: 'https://example.invalid/sitemap.xml', status: 200, headers: {}, html: SITEMAP_OK, kind: 'sitemap' };
+  for (const status of [0, 404, 503]) {
+    const result = checkProspectPages([
+      { url: HOME, status, headers: {}, html: pageHtml({ body: `${BODY}<ul class="products"></ul>` }), kind: 'home' },
+      robots,
+      sitemap,
+    ]);
+    assert.deepEqual(codesOf(result), ['page-unreachable']);
+    assert.equal(result.findings[0].severity, 'high');
+    assert.equal(result.findings[0].textNb, findingTextNb('page-unreachable', result.findings[0].detail));
+    const scored = scoreProspect(result.findings);
+    assert.equal(scored.score, 0);
+    assert.equal(scored.grade, 'D');
+    assert.equal(scored.graded, false);
+    assert.equal(scored.topIssues[0].code, 'page-unreachable');
+  }
+  const sub = checkProspectPages([
+    ...bundle(pageHtml()),
+    { url: 'https://example.invalid/om', status: 0, headers: {}, html: '<ul class="products"></ul>', kind: 'page' },
+  ]);
+  assert.deepEqual(codesOf(sub), ['page-unreachable']);
+  const subScore = scoreProspect(sub.findings);
+  assert.equal(subScore.score, 85);
+  assert.equal(subScore.grade, 'B');
+  assert.equal(subScore.graded, undefined);
+});
+
 test('a hostile 2 MB page finishes quickly', () => {
+  const twoMb = 2 * 1024 * 1024;
+  const fill = (unit) => unit.repeat(Math.ceil(twoMb / unit.length)).slice(0, twoMb);
   const bombs = [
-    '<div "'.repeat(Math.floor((2 * 1024 * 1024) / 6)).slice(0, 2 * 1024 * 1024),
-    `<script>${'<'.repeat(2 * 1024 * 1024)}`,
-    'a'.repeat(2 * 1024 * 1024),
+    '<div "'.repeat(Math.floor(twoMb / 6)).slice(0, twoMb),
+    `<script>${'<'.repeat(twoMb)}`,
+    'a'.repeat(twoMb),
+    fill('<div class="product">a'),
+    fill('<span id="products">.'),
+    fill('<div class="products"><img>'),
   ];
   for (const html of bombs) {
     const start = Date.now();
