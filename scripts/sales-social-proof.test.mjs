@@ -14,6 +14,7 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 
 const proof = await import('../lib/sales-social-proof.js');
 const routes = await import('../lib/routes/sales-social-proof-routes.js');
+const optionalRoutes = await import('../lib/routes/optional-routes.js');
 
 function signed(id, extra = {}) {
   return { id, businessName: `Sample ${id}`, progression: { contractSigned: true }, ...extra };
@@ -107,6 +108,32 @@ test('a count under 5 is omitted rather than returned as zero', () => {
   assert.equal(blob.includes('median of latest organic positions'), false);
 });
 
+test('a client-phase site of a test client is not counted', () => {
+  const clients = [
+    ...many(5, (n) => signed(`real-${n}`)),
+    {
+      id: 'canary-owner',
+      isTest: true,
+      businessName: 'Canary Owner',
+      progression: { contractSigned: true },
+      hubSite: { id: 'canary-by-id', siteKey: 'key-canary-by-key' },
+    },
+  ];
+  const sites = [
+    ...many(5, (n) => clientPhase(`live-${n}`)),
+    clientPhase('canary-by-id', { site_key: 'key-unrelated', domain: 'by-id.example.invalid' }),
+    clientPhase('other-live', { site_key: 'key-canary-by-key', domain: 'by-key.example.invalid' }),
+  ];
+  const result = proof.computeSocialProof({
+    clients,
+    sites,
+    testimonials: [],
+    now: Date.parse('2026-06-01T00:00:00.000Z'),
+  });
+  assert.equal(result.liveSites, 5);
+  assert.equal(result.signedClients, 5);
+});
+
 test('a testimonial without consent is never returned', () => {
   const result = proof.computeSocialProof({
     clients: many(5, (n) => signed(`c-${n}`)),
@@ -122,6 +149,28 @@ test('a testimonial without consent is never returned', () => {
   assert.equal(blob.includes('No Consent Voice'), false);
   assert.equal(blob.includes('Missing Consent Voice'), false);
   assert.equal(blob.includes('Uten samtykke'), false);
+});
+
+test('consent must be a past time, and a withdrawn or revoked row is dropped', () => {
+  const now = Date.parse('2026-06-15T00:00:00.000Z');
+  const result = proof.computeSocialProof({
+    clients: [],
+    sites: [],
+    now,
+    testimonials: [
+      ...many(5, (n) => quoteRow(n)),
+      quoteRow('future', { name: 'Future Voice', consentAt: '2026-06-16T00:00:00.000Z' }),
+      quoteRow('bad-date', { name: 'Bad Date Voice', consentAt: 'not-a-date' }),
+      quoteRow('withdrawn', { name: 'Withdrawn Voice', consentWithdrawnAt: '2026-06-02T00:00:00.000Z' }),
+      quoteRow('revoked', { name: 'Revoked Voice', revoked: true }),
+    ],
+  });
+  assert.equal(result.testimonials.length, 5);
+  const blob = JSON.stringify(result);
+  assert.equal(blob.includes('Future Voice'), false);
+  assert.equal(blob.includes('Bad Date Voice'), false);
+  assert.equal(blob.includes('Withdrawn Voice'), false);
+  assert.equal(blob.includes('Revoked Voice'), false);
 });
 
 test('absent rank stats leave no rank block; supplied stats keep their method', () => {
@@ -142,6 +191,26 @@ test('absent rank stats leave no rank block; supplied stats keep their method', 
   assert.equal(present.ranks.medianOrganic, 4.5);
   assert.equal(present.ranks.n, 8);
   assert.equal('label' in present.ranks, false);
+});
+
+test('rank stats without a finite sample or a method are omitted', () => {
+  const base = { clients: [], sites: [], testimonials: [], now: 0 };
+  const method = 'median of latest organic positions';
+  const missingN = proof.computeSocialProof({
+    ...base,
+    portfolioStats: { method, medianOrganic: 3 },
+  });
+  assert.equal('ranks' in missingN, false);
+  const stringN = proof.computeSocialProof({
+    ...base,
+    portfolioStats: { method, medianOrganic: 3, n: '2' },
+  });
+  assert.equal('ranks' in stringN, false);
+  const missingMethod = proof.computeSocialProof({
+    ...base,
+    portfolioStats: { medianOrganic: 3, n: 8 },
+  });
+  assert.equal('ranks' in missingMethod, false);
 });
 
 test('the same cache is reused within 24 hours and recomputed after that', () => {
@@ -168,6 +237,39 @@ test('the same cache is reused within 24 hours and recomputed after that', () =>
   assert.equal(after.testimonials.length, 9);
   const fresh = proof.computeSocialProof({ ...large, now: t0 + 1 });
   assert.equal(fresh.signedClients, 9);
+});
+
+test('a cached proof is a copy, and invalidateSocialProofCache drops it', () => {
+  const t0 = Date.parse('2026-06-01T00:00:00.000Z');
+  const cache = new Map();
+  const small = {
+    clients: many(6, (n) => signed(`c-${n}`)),
+    sites: many(6, (n) => clientPhase(`s-${n}`)),
+    testimonials: many(6, (n) => quoteRow(n)),
+  };
+  const first = proof.computeSocialProof({ ...small, now: t0, cache });
+  first.signedClients = 1;
+  first.testimonials[0].quote = 'tampered';
+  const hit = proof.computeSocialProof({
+    clients: many(9, (n) => signed(`c-${n}`)),
+    sites: many(9, (n) => clientPhase(`s-${n}`)),
+    testimonials: many(9, (n) => quoteRow(n)),
+    now: t0 + 1,
+    cache,
+  });
+  assert.equal(hit.signedClients, 6);
+  assert.equal(hit.testimonials[0].quote.includes('tampered'), false);
+  assert.notEqual(hit, first);
+  proof.invalidateSocialProofCache(cache);
+  const next = proof.computeSocialProof({
+    clients: many(9, (n) => signed(`c-${n}`)),
+    sites: many(9, (n) => clientPhase(`s-${n}`)),
+    testimonials: many(9, (n) => quoteRow(n)),
+    now: t0 + 1,
+    cache,
+  });
+  assert.equal(next.signedClients, 9);
+  assert.equal(next.testimonials.length, 9);
 });
 
 test('the module has no hard-coded plus figures', () => {
@@ -251,5 +353,83 @@ test('admin GET returns the proof; other staff are refused before any read', asy
   } finally {
     await admin.close();
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the social proof route registers, and anonymous and non-admin requests get no data', async () => {
+  assert.ok(optionalRoutes.OPTIONAL_ROUTE_MODULES.includes('./sales-social-proof-routes.js'));
+  let reads = 0;
+  const marker = 'HiddenProofMarker';
+  let user = null;
+  const app = express();
+  const { registered, ready } = optionalRoutes.registerOptionalRoutes(app, {
+    salesAuth: (req, res, next) => {
+      if (!user) return res.status(401).json({ message: 'Unauthorized' });
+      req.salesUser = user;
+      return next();
+    },
+    clients: () => {
+      reads += 1;
+      return many(5, (n) => signed(`c-${n}`, { businessName: marker }));
+    },
+    sites: () => {
+      reads += 1;
+      return many(5, (n) => clientPhase(`s-${n}`));
+    },
+    testimonials: () => {
+      reads += 1;
+      return many(5, (n) => quoteRow(n, { quote: marker }));
+    },
+    cache: new Map(),
+    now: () => Date.parse('2026-06-01T00:00:00.000Z'),
+  }, { modules: ['./sales-social-proof-routes.js'] });
+  assert.deepEqual(registered, ['./sales-social-proof-routes.js']);
+  assert.deepEqual(await ready, ['./sales-social-proof-routes.js']);
+
+  const server = await new Promise((resolve) => {
+    const listening = app.listen(0, '127.0.0.1', () => resolve(listening));
+  });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    user = null;
+    const anon = await fetch(`${base}/api/admin/sales/social-proof`);
+    const anonBody = await anon.text();
+    assert.equal(anon.status, 401);
+    assert.equal(anonBody.includes(marker), false);
+    assert.equal(reads, 0);
+
+    user = { role: 'sales', isAdmin: false };
+    const seller = await fetch(`${base}/api/admin/sales/social-proof`);
+    const sellerBody = await seller.text();
+    assert.equal(seller.status, 403);
+    assert.equal(sellerBody.includes(marker), false);
+    assert.equal(reads, 0);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('invalidateSocialProofCache clears the cache the route serves', async () => {
+  proof.invalidateSocialProofCache();
+  let clients = many(6, (n) => signed(`c-${n}`));
+  const server = await boot({
+    salesAuth: staff({ role: 'admin', isAdmin: true }),
+    clients: () => clients,
+    sites: () => [],
+    testimonials: () => [],
+    now: () => Date.parse('2026-06-01T00:00:00.000Z'),
+  });
+  try {
+    const first = await fetch(`${server.base}/api/admin/sales/social-proof`);
+    assert.equal((await first.json()).signedClients, 6);
+    clients = many(8, (n) => signed(`c-${n}`));
+    const cached = await fetch(`${server.base}/api/admin/sales/social-proof`);
+    assert.equal((await cached.json()).signedClients, 6);
+    proof.invalidateSocialProofCache();
+    const next = await fetch(`${server.base}/api/admin/sales/social-proof`);
+    assert.equal((await next.json()).signedClients, 8);
+  } finally {
+    proof.invalidateSocialProofCache();
+    await server.close();
   }
 });
