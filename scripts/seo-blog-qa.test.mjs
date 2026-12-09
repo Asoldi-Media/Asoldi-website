@@ -344,6 +344,23 @@ test('a known entity is accepted and an unterminated one is still rejected', asy
   assert.match(open.detail, /&amp/);
 });
 
+test('an invisible reference is refused and a common one is kept', async () => {
+  for (const entity of ['&it;', '&ZeroWidthSpace;', '&#8203;', '&#x2062;']) {
+    const result = await verdict({ tail: `<p>Noen spør om mel${entity}atonin.</p>` });
+    assert.equal(result.reason, 'entity', entity);
+    assert.equal(result.detail, entity);
+  }
+  for (const tail of [
+    '<p>Verkstedet heter B&amp;B og holder åpent.</p>',
+    '<p>Ett&nbsp;mellomrom holder setningen sammen.</p>',
+    '<p>Bokstaven &oslash; står i navnet.</p>',
+    '<p>Bokstaven &#248; står i navnet.</p>',
+  ]) {
+    const result = await verdict({ tail });
+    assert.equal(result.ok, true, `${tail} ${result.reason} ${result.detail}`);
+  }
+});
+
 test('a stray or broken end tag does not hide a blocked word', async () => {
   const hidden = [
     'mel</>atonin',
