@@ -16,6 +16,16 @@ const HOUR = 60 * 60 * 1000;
 const NOW = Date.parse('2026-06-15T12:00:00.000Z');
 const noop = async () => {};
 
+function runnerSettings(extra = {}) {
+  const seo = extra.seo && typeof extra.seo === 'object' ? extra.seo : {};
+  const health = seo.health && typeof seo.health === 'object' ? seo.health : {};
+  return {
+    balanceFloorUsd: 5,
+    ...extra,
+    seo: { ...seo, health: { enabled: true, ...health } },
+  };
+}
+
 function entitled(extra = {}) {
   return {
     siteKey: 'alpha',
@@ -102,7 +112,7 @@ test('a live site that sends X-Robots-Tag noindex raises one live-noindex alert 
   const run = await runSeoHealthDigest({
     sites: [site],
     ledger: { entries: [], balance: { usd: 100 } },
-    settings: { balanceFloorUsd: 5 },
+    settings: runnerSettings(),
     safeMode: false,
     fetchImpl: fetched.impl,
     notifyOwner: async (digest) => { sent.push(digest); },
@@ -115,28 +125,41 @@ test('a live site that sends X-Robots-Tag noindex raises one live-noindex alert 
   assert.equal(sent.length, 1);
 });
 
-test('a blog pull without an ack older than 48 hours raises one stale-pull alert and a 47 hour pull raises none', () => {
-  const oldAt = new Date(NOW - 49 * HOUR).toISOString();
-  const freshAt = new Date(NOW - 47 * HOUR).toISOString();
+test('stale pulls raise one summary per site: exactly 48 hours does not count, just over does', () => {
+  const exactAt = new Date(NOW - 48 * HOUR).toISOString();
+  const overAt = new Date(NOW - 48 * HOUR - 1).toISOString();
   const health = computeSeoHealth({
     sites: [{
       siteKey: 'alpha',
       blogQueue: [
-        delivered('old', oldAt),
-        delivered('fresh', freshAt),
-        delivered('done', oldAt, 'published'),
-        delivered('waiting', oldAt, 'pending-client'),
+        delivered('a', overAt),
+        delivered('b', overAt),
+        delivered('c', overAt),
+        delivered('exact', exactAt),
+        delivered('done', overAt, 'published'),
+        delivered('waiting', overAt, 'pending-client'),
       ],
     }],
     ledger: { entries: [], balance: { usd: 100 } },
     settings: { balanceFloorUsd: 5 },
     now: NOW,
   });
-  assert.equal(codes(health.alerts, 'stale-pull').length, 1);
-  assert.equal(health.alerts.find((alert) => alert.code === 'stale-pull').siteKey, 'alpha');
+  const stale = codes(health.alerts, 'stale-pull');
+  assert.equal(stale.length, 1);
+  assert.equal(stale[0].siteKey, 'alpha');
+  assert.match(stale[0].message, /\b3\b/);
 
+  const exactOnly = computeSeoHealth({
+    sites: [{ siteKey: 'beta', blogQueue: [delivered('only-exact', exactAt)] }],
+    ledger: { entries: [], balance: { usd: 100 } },
+    settings: { balanceFloorUsd: 5 },
+    now: NOW,
+  });
+  assert.equal(codes(exactOnly.alerts, 'stale-pull').length, 0);
+
+  const freshAt = new Date(NOW - 47 * HOUR).toISOString();
   const none = computeSeoHealth({
-    sites: [{ siteKey: 'beta', blogQueue: [delivered('only-fresh', freshAt)] }],
+    sites: [{ siteKey: 'gamma', blogQueue: [delivered('only-fresh', freshAt)] }],
     ledger: { entries: [], balance: { usd: 100 } },
     settings: { balanceFloorUsd: 5 },
     now: NOW,
@@ -189,20 +212,28 @@ test('the digest is null when there are no alerts', async () => {
   assert.equal(buildOwnerDigest(health), null);
   const sent = [];
   const fetched = fakeFetch();
-  const run = await runSeoHealthDigest({
+  const state = {};
+  const quiet = {
     sites: [entitled()],
     ledger: { entries: [], balance: { usd: 100 } },
-    settings: { balanceFloorUsd: 5 },
+    settings: runnerSettings(),
     safeMode: false,
     fetchImpl: fetched.impl,
     notifyOwner: async (digest) => { sent.push(digest); },
     now: NOW,
-    state: {},
+    state,
     sleep: noop,
-  });
+  };
+  const run = await runSeoHealthDigest(quiet);
+  const callsAfterFirst = fetched.calls.length;
+  const again = await runSeoHealthDigest(quiet);
   assert.equal(run.digest, null);
   assert.equal(sent.length, 0);
   assert.equal(run.notified, false);
+  assert.equal(again.notified, false);
+  assert.ok(callsAfterFirst > 0);
+  assert.equal(fetched.calls.length, callsAfterFirst);
+  assert.equal(state.lastDigestDay, '2026-06-15');
 });
 
 test('two runs on the same day send one digest', async () => {
@@ -212,7 +243,7 @@ test('two runs on the same day send one digest', async () => {
   const input = {
     sites: [entitled()],
     ledger: { entries: [], balance: { usd: 100 } },
-    settings: { balanceFloorUsd: 5 },
+    settings: runnerSettings(),
     safeMode: false,
     fetchImpl: fetched.impl,
     notifyOwner: async (digest) => { sent.push(digest); },
@@ -221,10 +252,15 @@ test('two runs on the same day send one digest', async () => {
     sleep: noop,
   };
   const first = await runSeoHealthDigest(input);
+  const callsAfterFirst = fetched.calls.length;
   const second = await runSeoHealthDigest(input);
   assert.equal(sent.length, 1);
   assert.equal(first.notified, true);
   assert.equal(second.notified, false);
+  assert.ok(callsAfterFirst > 0);
+  assert.equal(fetched.calls.length, callsAfterFirst);
+  assert.equal(first.state, state);
+  assert.equal(second.state, state);
   assert.equal(typeof sent[0].subject, 'string');
   assert.equal(typeof sent[0].text, 'string');
   assert.match(sent[0].subject, /SEO-helse/);
@@ -264,7 +300,7 @@ test('a failing probe on one site does not stop the others', async () => {
       entitled({ siteKey: 'beta', canonicalHost: 'beta.example.invalid' }),
     ],
     ledger: { entries: [], balance: { usd: 100 } },
-    settings: { balanceFloorUsd: 5 },
+    settings: runnerSettings(),
     safeMode: false,
     fetchImpl: fetched.impl,
     notifyOwner: async () => {},
@@ -287,7 +323,7 @@ test('a site without the live audit feature is not fetched and the digest is not
   const result = await runSeoHealthDigest({
     sites: [{ siteKey: 'alpha', live: true, canonicalHost: 'alpha.example.invalid', websitePlan: 'tier-1-standard' }],
     ledger: { entries: [], balance: { usd: 1 } },
-    settings: { balanceFloorUsd: 0 },
+    settings: runnerSettings({ balanceFloorUsd: 0 }),
     safeMode: false,
     fetchImpl: async () => { fetched += 1; throw new Error('should not fetch'); },
     notifyOwner: async () => { sent += 1; },
@@ -350,6 +386,36 @@ test('cap hits and a failed report each raise an alert', () => {
   assert.equal(codes(health.alerts, 'report-failed').length, 1);
   assert.equal(codes(health.alerts, 'cap-hit').length, 2);
   assert.equal(health.capHits.length, 2);
+
+  const cleared = computeSeoHealth({
+    sites: [{
+      siteKey: 'alpha',
+      websitePlan: 'tier-2-seo',
+      reports: [
+        { status: 'failed', generatedAt: new Date(NOW - 2 * DAY).toISOString() },
+        { status: 'ok', generatedAt: new Date(NOW - DAY).toISOString() },
+      ],
+    }],
+    ledger: { entries: [], balance: { usd: 100 } },
+    settings: { balanceFloorUsd: 5 },
+    now: NOW,
+  });
+  assert.equal(codes(cleared.alerts, 'report-failed').length, 0);
+
+  const aged = computeSeoHealth({
+    sites: [{ siteKey: 'alpha', websitePlan: 'tier-2-seo', llmCapHits: [{ at: new Date(NOW - 8 * DAY).toISOString() }] }],
+    ledger: { entries: [], balance: { usd: 100 } },
+    settings: { balanceFloorUsd: 5 },
+    now: NOW,
+  });
+  assert.equal(codes(aged.alerts, 'cap-hit').length, 0);
+  const withinWeek = computeSeoHealth({
+    sites: [{ siteKey: 'alpha', websitePlan: 'tier-2-seo', llmCapHits: [{ at: new Date(NOW - 6 * DAY).toISOString() }] }],
+    ledger: { entries: [], balance: { usd: 100 } },
+    settings: { balanceFloorUsd: 5 },
+    now: NOW,
+  });
+  assert.equal(codes(withinWeek.alerts, 'cap-hit').length, 1);
 });
 
 test('job rows record the last success and how many runs were due in 30 days', () => {
@@ -373,14 +439,15 @@ test('job rows record the last success and how many runs were due in 30 days', (
 });
 
 test('the digest groups alerts and stays within 40 lines without copying a name or address', () => {
-  const pulls = Array.from({ length: 45 }, (_, i) => delivered(`p${i}`, new Date(NOW - 50 * HOUR).toISOString()));
+  const oldAt = new Date(NOW - 50 * HOUR).toISOString();
+  const sites = Array.from({ length: 45 }, (_, i) => ({
+    siteKey: i === 0 ? 'alpha' : `s${i}`,
+    name: i === 0 ? 'Ada Eksempel' : '',
+    email: i === 0 ? 'ada@example.invalid' : '',
+    blogQueue: [delivered(`p${i}`, oldAt)],
+  }));
   const health = computeSeoHealth({
-    sites: [{
-      siteKey: 'alpha',
-      name: 'Ada Eksempel',
-      email: 'ada@example.invalid',
-      blogQueue: pulls,
-    }],
+    sites,
     ledger: { entries: [], balance: { usd: 100 } },
     settings: { balanceFloorUsd: 5 },
     now: NOW,
@@ -408,7 +475,7 @@ test('at most 60 live sites are probed, one request apart', async () => {
   await runSeoHealthDigest({
     sites,
     ledger: { entries: [], balance: { usd: 100 } },
-    settings: { balanceFloorUsd: 5 },
+    settings: runnerSettings(),
     safeMode: false,
     fetchImpl: async (url) => {
       calls.push(String(url));
@@ -424,4 +491,157 @@ test('at most 60 live sites are probed, one request apart', async () => {
   assert.equal(hosts.has('s60.example.invalid'), false);
   assert.equal(calls.length, 120);
   assert.equal(gaps, 119);
+});
+
+test('a hub site key is site_key, then siteKey, then id, then key', () => {
+  const overAt = new Date(NOW - 48 * HOUR - 1).toISOString();
+  const byId = computeSeoHealth({
+    sites: [{ id: 'hub-alpha', blogQueue: [delivered('old', overAt)] }],
+    ledger: { entries: [], balance: { usd: 100 } },
+    settings: { balanceFloorUsd: 5 },
+    now: NOW,
+  });
+  assert.equal(byId.sites[0].siteKey, 'hub-alpha');
+  assert.equal(byId.alerts.find((alert) => alert.code === 'stale-pull').siteKey, 'hub-alpha');
+
+  const order = computeSeoHealth({
+    sites: [{ site_key: 'from-hub', siteKey: 'from-camel', id: 'from-id', key: 'from-key' }],
+    ledger: { entries: [], balance: { usd: 100 } },
+    settings: { balanceFloorUsd: 5 },
+    now: NOW,
+  });
+  assert.equal(order.sites[0].siteKey, 'from-hub');
+});
+
+test('live audit checkedAt and history count as last success and done', () => {
+  const older = new Date(NOW - 20 * DAY).toISOString();
+  const recent = new Date(NOW - 2 * DAY).toISOString();
+  const health = computeSeoHealth({
+    sites: [{
+      id: 'hub-live',
+      websitePlan: 'tier-2-seo',
+      liveAudit: {
+        checkedAt: recent,
+        ok: true,
+        history: [
+          { checkedAt: older, ok: true },
+          { checkedAt: new Date(NOW - 40 * DAY).toISOString(), ok: true },
+          { checkedAt: new Date(NOW - 5 * DAY).toISOString(), ok: false },
+        ],
+      },
+    }],
+    ledger: { entries: [], balance: { usd: 100 } },
+    settings: { balanceFloorUsd: 5 },
+    now: NOW,
+  });
+  const job = health.sites[0].jobs['live-audit'];
+  assert.equal(health.sites[0].siteKey, 'hub-live');
+  assert.equal(job.lastSuccess, recent);
+  assert.equal(job.done, 2);
+});
+
+test('the runner stays off without seo.health.enabled and when paused or in shadow', async () => {
+  let fetched = 0;
+  const base = {
+    sites: [entitled()],
+    ledger: { entries: [], balance: { usd: 100 } },
+    safeMode: false,
+    fetchImpl: async () => {
+      fetched += 1;
+      return { ok: true, status: 200, headers: {}, text: () => homeHtml };
+    },
+    notifyOwner: async () => {},
+    now: NOW,
+    state: {},
+    sleep: noop,
+  };
+  const off = await runSeoHealthDigest({ ...base, settings: { balanceFloorUsd: 5 } });
+  assert.deepEqual(off, { skipped: 'off' });
+  const paused = await runSeoHealthDigest({
+    ...base,
+    settings: { seo: { health: { enabled: true, paused: true } } },
+  });
+  assert.deepEqual(paused, { skipped: 'paused' });
+  const shadow = await runSeoHealthDigest({
+    ...base,
+    settings: { seo: { health: { enabled: true, mode: 'shadow' } } },
+  });
+  assert.deepEqual(shadow, { skipped: 'shadow' });
+  assert.equal(fetched, 0);
+
+  const math = computeSeoHealth({
+    sites: [{ siteKey: 'alpha', blogQueue: [delivered('old', new Date(NOW - 48 * HOUR - 1).toISOString())] }],
+    ledger: { entries: burnEntries(NOW), balance: { usd: 100 } },
+    settings: { balanceFloorUsd: 0 },
+    now: NOW,
+  });
+  assert.equal(math.ledger.burnPerDay, 1);
+  assert.equal(codes(math.alerts, 'stale-pull').length, 1);
+});
+
+test('a cancelled site and a site with hub services off are not probed', async () => {
+  const calls = [];
+  const run = await runSeoHealthDigest({
+    sites: [
+      entitled({ siteKey: 'gone', canonicalHost: 'gone.example.invalid', deliveryPhase: 'cancelled' }),
+      entitled({ siteKey: 'quiet', canonicalHost: 'quiet.example.invalid', hubServicesActive: false }),
+      entitled({ siteKey: 'beta', canonicalHost: 'beta.example.invalid' }),
+    ],
+    ledger: { entries: [], balance: { usd: 100 } },
+    settings: runnerSettings(),
+    safeMode: false,
+    fetchImpl: async (url) => {
+      calls.push(String(url));
+      return { ok: true, status: 200, headers: { 'x-robots-tag': 'noindex' }, text: () => homeHtml };
+    },
+    notifyOwner: async () => {},
+    now: NOW,
+    state: {},
+    sleep: noop,
+  });
+  const hosts = new Set(calls.map((url) => new URL(url).hostname));
+  assert.equal(hosts.has('gone.example.invalid'), false);
+  assert.equal(hosts.has('quiet.example.invalid'), false);
+  assert.equal(hosts.has('beta.example.invalid'), true);
+  assert.equal(run.probed, 1);
+});
+
+test('a 4xx home page is unreachable, robots none counts as noindex, and a robots refusal is not a missing sitemap', async () => {
+  const missing = await probeSeoLive({
+    site: entitled(),
+    fetchImpl: async (url) => {
+      if (String(url).includes('/robots.txt')) return { ok: true, status: 200, headers: {}, text: () => 'User-agent: *\nDisallow:\n' };
+      return { ok: false, status: 404, headers: {}, text: () => 'missing' };
+    },
+    now: NOW,
+  });
+  assert.equal(codes(missing.alerts, 'unreachable').length, 1);
+  assert.equal(codes(missing.alerts, 'robots-no-sitemap').length, 0);
+
+  const noneHtml = homeHtml.replace('index,follow', 'none');
+  const none = await probeSeoLive({
+    site: entitled(),
+    fetchImpl: async (url) => {
+      if (String(url).includes('/robots.txt')) return { ok: true, status: 200, headers: {}, text: () => robotsTxt };
+      return { ok: true, status: 200, headers: {}, text: () => noneHtml };
+    },
+    now: NOW,
+  });
+  assert.equal(codes(none.alerts, 'noindex-meta').length, 1);
+
+  const refused = await probeSeoLive({
+    site: entitled(),
+    fetchImpl: async (url) => {
+      if (String(url).includes('/robots.txt')) {
+        const error = new Error('robots.txt disallows /robots.txt.');
+        error.code = 'robots-disallowed';
+        throw error;
+      }
+      return { ok: true, status: 200, headers: {}, text: () => homeHtml };
+    },
+    now: NOW,
+  });
+  assert.equal(codes(refused.alerts, 'robots-no-sitemap').length, 0);
+  assert.equal(refused.alerts.length, 0);
+  assert.equal(refused.ok, true);
 });
