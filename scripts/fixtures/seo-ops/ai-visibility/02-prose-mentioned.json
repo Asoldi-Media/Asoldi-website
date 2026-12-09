@@ -1,0 +1,11 @@
+{
+  "text": "Mange i Eksempelby nevner rørkompaniet når de trenger hjelp. Myr Rør er også kjent, men det er en annen sak.",
+  "citations": [
+    "https://myr.example.invalid/om"
+  ],
+  "brand": "Rørkompaniet",
+  "domain": "rorkompaniet.example.invalid",
+  "competitors": [
+    { "name": "Myr Rør", "domain": "myr.example.invalid" }
+  ]
+}

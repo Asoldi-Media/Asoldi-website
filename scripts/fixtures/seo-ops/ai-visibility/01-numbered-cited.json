@@ -1,0 +1,14 @@
+{
+  "text": "De beste tilbyderne av bad i Eksempelby:\n1. Myr Rør holder til ved elven.\n2. Solvind Bad tar oppdrag i Eksempelby.\n3. Kyst Varme selger ovner.",
+  "citations": [
+    "https://myr.example.invalid/ror",
+    "https://www.solvind.example.invalid/tjenester",
+    "https://kyst.example.invalid/ovner"
+  ],
+  "brand": "Solvind Bad",
+  "domain": "solvind.example.invalid",
+  "competitors": [
+    { "name": "Myr Rør", "domain": "myr.example.invalid" },
+    { "name": "Kyst Varme", "domain": "kyst.example.invalid" }
+  ]
+}

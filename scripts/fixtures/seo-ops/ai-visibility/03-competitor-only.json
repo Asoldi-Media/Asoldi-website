@@ -1,0 +1,11 @@
+{
+  "text": "Den mest omtalte aktøren er Myr Rør, som holder til sentralt i Eksempelby.",
+  "citations": [
+    "https://news.example.invalid/artikkel"
+  ],
+  "brand": "Solvind Bad",
+  "domain": "solvind.example.invalid",
+  "competitors": [
+    { "name": "Myr Rør", "domain": "myr.example.invalid" }
+  ]
+}
