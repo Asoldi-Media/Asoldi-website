@@ -171,7 +171,7 @@ test('unrelated client keys stay out of the internal profile', () => {
   assert.equal(built.internal.ownerName, 'Mia Fiktiv');
 });
 
-test('saving the same internal value twice keeps the first at and the file bytes', { skip: 'lib/internal-profile/store.js saveInternalProfilePatch stamps a new at before comparing the record' }, () => {
+test('saving the same internal value twice keeps the first at and the file bytes', () => {
   withTemp((dir) => {
     const now1 = new Date('2026-11-01T10:00:00.000Z');
     const now2 = new Date('2026-11-01T12:00:00.000Z');
@@ -180,6 +180,36 @@ test('saving the same internal value twice keeps the first at and the file bytes
     const before = readFileSync(file);
     const again = saveInternalProfilePatch(CLIENT_ID, { path: 'internal.ownerName', value: 'Mia Fiktiv' }, { by: 'fiktiv-anna', dataDir: dir, now: now2 });
     assert.equal(again.fields['internal.ownerName'].at, now1.toISOString());
+    assert.equal(readFileSync(file).equals(before), true);
+  });
+});
+
+test('the same internal value saved by a different by updates by and at', () => {
+  withTemp((dir) => {
+    const now1 = new Date('2026-11-01T10:00:00.000Z');
+    const now2 = new Date('2026-11-01T12:00:00.000Z');
+    saveInternalProfilePatch(CLIENT_ID, { path: 'internal.ownerName', value: 'Mia Fiktiv' }, { by: 'fiktiv-anna', dataDir: dir, now: now1 });
+    const saved = saveInternalProfilePatch(CLIENT_ID, { path: 'internal.ownerName', value: 'Mia Fiktiv' }, { by: 'fiktiv-lars', dataDir: dir, now: now2 });
+    assert.equal(saved.fields['internal.ownerName'].value, 'Mia Fiktiv');
+    assert.equal(saved.fields['internal.ownerName'].by, 'fiktiv-lars');
+    assert.equal(saved.fields['internal.ownerName'].at, now2.toISOString());
+  });
+});
+
+test('saving the same contact list twice keeps the first at', () => {
+  withTemp((dir) => {
+    const people = [{ name: 'Mia Fiktiv', role: 'Eier', phone: '+4700000101' }];
+    const now1 = new Date('2026-11-01T10:00:00.000Z');
+    const now2 = new Date('2026-11-01T12:00:00.000Z');
+    saveInternalProfilePatch(CLIENT_ID, { path: 'internal.contactPersons', value: people }, { by: 'fiktiv-anna', dataDir: dir, now: now1 });
+    const file = profileFile(dir);
+    const before = readFileSync(file);
+    const again = saveInternalProfilePatch(CLIENT_ID, {
+      path: 'internal.contactPersons',
+      value: [{ phone: '+4700000101', role: 'Eier', name: 'Mia Fiktiv' }],
+    }, { by: 'fiktiv-anna', dataDir: dir, now: now2 });
+    assert.deepEqual(again.fields['internal.contactPersons'].value, people);
+    assert.equal(again.fields['internal.contactPersons'].at, now1.toISOString());
     assert.equal(readFileSync(file).equals(before), true);
   });
 });
