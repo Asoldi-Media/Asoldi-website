@@ -742,7 +742,10 @@ test('a full top-level root beats a page entity, and a related publisher is a la
   const found = extractNapFromJsonLd([full('Top Root'), { '@type': 'WebPage', mainEntity: full('Page Entity') }]);
   assert.equal(found.name, 'Top Root');
   const org = { '@type': 'Organization', name: 'Yoast Org', telephone: '22 00 00 12', address: FULL_ADDRESS };
-  for (const key of ['publisher', 'provider', 'author', 'brand']) {
+  for (const key of ['author', 'brand']) {
+    assert.equal(extractNapFromJsonLd({ '@type': 'WebSite', [key]: org }), null, key);
+  }
+  for (const key of ['publisher', 'provider']) {
     const only = extractNapFromJsonLd({ '@type': 'WebSite', [key]: org });
     assert.equal(only && only.name, 'Yoast Org', key);
     const withRoot = extractNapFromJsonLd({ '@graph': [{ '@type': 'WebSite', [key]: org }, { '@type': 'Plumber', name: 'Name Root' }] });
@@ -776,4 +779,71 @@ test('a padded name is not lost to the raw input cap', () => {
   assert.equal(normalizeName(`${'\u0000'.repeat(5000)}Fjordbrygg`), 'fjordbrygg');
   assert.equal(normalizeName(`Fjord${' \t'.repeat(5000)}brygg`), 'fjord brygg');
   assert.equal(normalizeAddress(`${'\n'.repeat(5000)}Storgata 5`), 'storgate 5');
+});
+
+// ---- Fifth fix round ----
+
+test('only whole fax, registry and account words deny a phone label', () => {
+  for (const label of ['Kontor', 'Kontortlf', 'Konsernkontor', 'Orgel']) {
+    assert.equal(normalizePhoneE164(`${label}: 22 00 00 01`), '+4722000001', label);
+    assert.equal(normalizePhoneE164(`${label} 22 00 00 01`), null, `${label} without a colon is not a label`);
+  }
+  for (const label of ['Konto', 'Kontonr', 'Kontonummer', 'Org', 'Orgnr', 'Org.nr', 'Orgnummer', 'Organisasjonsnummer', 'Fax', 'Faks',
+    'Faxnr', 'Faksnr', 'Faxnummer', 'Faksnummer', 'Telefax', 'Telefaks', 'Postboks', 'Bankgiro', 'Vipps', 'Vippsnr', 'Vippsnummer', 'F']) {
+    assert.equal(normalizePhoneE164(`${label}: 22 00 00 01`), null, label);
+  }
+});
+
+test('a fax value on the next line or after a separator is not the phone', () => {
+  assert.equal(normalizePhoneE164('Fax\n22 00 00 02'), null);
+  assert.equal(normalizePhoneE164('Fax / 22 00 00 02'), null);
+  assert.equal(normalizePhoneE164('Fax:\n+47 22 00 00 02'), null);
+  assert.equal(normalizePhoneE164('Fax\n22 00 00 02\nTlf 22 00 00 01'), '+4722000001');
+  assert.equal(normalizePhoneE164('Fax 22 00 00 02 og Tlf 22 00 00 01'), '+4722000001');
+  assert.equal(normalizePhoneE164('Fax/Tlf 22 00 00 01'), '+4722000001');
+  const truth = { source: 'bank', name: 'Fjordbrygg', phone: '22 00 00 01', street: 'Storgata 5', postalCode: '9999', city: 'Kvitelv' };
+  assert.notEqual(compareNap([truth, { ...truth, source: 'site', phone: 'Fax\n22 00 00 01' }]).fields.phone, 'consistent');
+});
+
+test('the top-level rank applies only to a real top-level root', () => {
+  const full = (name) => ({ '@type': 'Plumber', name, telephone: '22 00 00 11', address: FULL_ADDRESS });
+  const own = extractNapFromJsonLd([
+    { '@type': 'WebPage', mainEntity: full('Own') },
+    { '@type': 'Product', vendor: full('Other') },
+  ]);
+  assert.equal(own.name, 'Own');
+  for (const key of ['vendor', 'franchisor', 'branchOf', 'availableAtOrFrom']) {
+    const found = extractNapFromJsonLd({ '@graph': [{ '@type': 'Plumber', name: 'RootName', [key]: full('Nested') }] });
+    assert.equal(found.name, 'RootName', key);
+  }
+  // A full top-level root beats a name-only graph root, but not a full or an address-only one.
+  const nameOnly = { '@graph': [{ '@type': 'Plumber', name: 'Graph Name Only' }] };
+  assert.equal(extractNapFromJsonLd([full('Top Full'), nameOnly]).name, 'Top Full');
+  const addressOnly = { '@graph': [{ '@type': 'Plumber', name: 'Graph Address', address: FULL_ADDRESS }] };
+  assert.equal(extractNapFromJsonLd([full('Top Full'), addressOnly]).name, 'Graph Address');
+  const graphFull = { '@graph': [full('Graph Full')] };
+  assert.equal(extractNapFromJsonLd([full('Top Full'), graphFull]).name, 'Graph Full');
+  assert.equal(extractNapFromJsonLd([[full('Nested Array Full')], nameOnly]).name, 'Graph Name Only');
+});
+
+test('only publisher and provider are the last-resort fallback', () => {
+  const org = { '@type': 'Organization', name: 'Fallback Org', telephone: '22 00 00 12', address: FULL_ADDRESS };
+  for (const key of ['publisher', 'provider']) {
+    assert.equal(extractNapFromJsonLd({ '@type': 'WebSite', [key]: org }).name, 'Fallback Org', key);
+  }
+  for (const key of ['author', 'brand', 'sponsor']) {
+    assert.equal(extractNapFromJsonLd({ '@type': 'WebSite', [key]: org }), null, key);
+  }
+  assert.equal(extractNapFromJsonLd({ '@type': 'Review', author: org }), null);
+});
+
+test('zero-width, combining and punctuation padding does not hide the name', () => {
+  assert.equal(normalizeName(`${'​'.repeat(5000)}Fjordbrygg`), 'fjordbrygg');
+  assert.equal(normalizeName(`${'́'.repeat(5000)}Fjordbrygg`), 'fjordbrygg');
+  assert.equal(normalizeName(`${'́ '.repeat(5000)}Fjordbrygg`), 'fjordbrygg');
+  assert.equal(normalizeName(`${'!?-*'.repeat(2000)}Fjordbrygg`), 'fjordbrygg');
+  assert.equal(normalizeName(`${'. , '.repeat(3000)}Fjordbrygg`), 'fjordbrygg');
+  assert.equal(normalizeName(`Fjord${'­'.repeat(5000)}brygg`), 'fjordbrygg');
+  assert.equal(normalizeName(`${'x'.repeat(3000)}`).length, 200);
+  assert.equal(normalizeName(`${'båt '.repeat(10)}${' '.repeat(3000)}`), normalizeName('båt '.repeat(10)));
 });
