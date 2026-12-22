@@ -934,6 +934,14 @@ test('region pairing stays in the code until a county is stored', () => {
   assert.match(source, /Nothing writes site\.ext\.linkNetwork, site\.unreachable or site\.cms\.unreachable/);
 });
 
+// CPU time of a fixed amount of hashing on this machine, so a busy host does not fail the bound.
+function hashUnitMs() {
+  const before = process.cpuUsage();
+  for (let i = 0; i < 100000; i += 1) createHash('sha256').update(`unit|${i}|${i + 1}`).digest('hex');
+  const used = process.cpuUsage(before);
+  return (used.user + used.system) / 1000;
+}
+
 function realisticMembers(count) {
   return Array.from({ length: count }, (_, i) => member({
     siteKey: `m-${String(i).padStart(4, '0')}`,
@@ -948,11 +956,14 @@ function realisticMembers(count) {
 test('three hundred realistic members rebuild inside a generous CPU bound', async () => {
   const rows = realisticMembers(300);
   const store = net.createNetworkStore();
+  const unit = hashUnitMs();
   const before = process.cpuUsage();
   const graph = await net.rebuildStored(rows, { store, now: atWeek(0), probe: false });
   const used = process.cpuUsage(before);
   const cpuMs = (used.user + used.system) / 1000;
-  assert.ok(cpuMs < 2000, `used ${cpuMs}ms of CPU`);
+  // About 0.4 s on a quiet machine; the earlier pairing took 1.1 s and about 3 hash units.
+  assert.ok(cpuMs < 1200, `used ${cpuMs}ms of CPU`);
+  assert.ok(cpuMs < unit * 2.2, `used ${cpuMs}ms of CPU against ${unit}ms for 100000 hashes`);
   assert.equal(graph.members.length, 300);
   assert.ok(graph.edges.length > 0);
   assert.equal(graph.pending, undefined);
@@ -1015,11 +1026,14 @@ test('the rebuild keeps producing the same edges as before the speed-up', () => 
 
 test('a thousand realistic members rebuild inside a generous CPU bound', () => {
   const rows = realisticMembers(1000);
+  const unit = hashUnitMs();
   const before = process.cpuUsage();
   const graph = net.rebuildAssignment(rows, null, { now: atWeek(0) });
   const used = process.cpuUsage(before);
   const cpuMs = (used.user + used.system) / 1000;
-  assert.ok(cpuMs < 12_000, `used ${cpuMs}ms of CPU`);
+  // About 2.5 s on a quiet machine; the earlier pairing took 7.8 s and about 22 hash units.
+  assert.ok(cpuMs < 8500, `used ${cpuMs}ms of CPU`);
+  assert.ok(cpuMs < unit * 12, `used ${cpuMs}ms of CPU against ${unit}ms for 100000 hashes`);
   assert.equal(graph.members.length, 1000);
   assert.ok(graph.edges.length > 4000);
 });
@@ -1359,4 +1373,92 @@ test('a backup is deleted only when it still names the client, and a short id ma
   } finally {
     rmSync(other, { recursive: true, force: true });
   }
+});
+
+async function eraseBackups(files, id) {
+  const base = mkdtempSync(join(tmpdir(), 'asoldi-link-backup-left-'));
+  try {
+    mkdirSync(join(base, 'seo-ops'), { recursive: true });
+    writeFileSync(join(base, 'seo-ops', 'link-network.json'), JSON.stringify({ version: 1, members: [], edges: [], history: [] }));
+    const backups = join(base, 'backups');
+    mkdirSync(backups);
+    for (const [stamp, content] of Object.entries(files)) {
+      writeFileSync(join(backups, `seo-ops__link-network.json.${stamp}.json`), typeof content === 'string' ? content : JSON.stringify(content));
+    }
+    const personal = await import('../lib/personal-data.js');
+    const out = await personal.getStore('link-network').erase(id, { dataDir: base, dryRun: false, site: null, client: null });
+    const left = Object.fromEntries(readdirSync(backups).map((name) => [name, readFileSync(join(backups, name), 'utf8')]));
+    return { out, left };
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+}
+
+function backupEdge(extra = {}) {
+  return {
+    from: 'site-p', to: 'site-q', anchor: 'A', fromClientId: 'c-p', toClientId: 'c-q',
+    fromHost: 'p.example.invalid', toHost: 'q.example.invalid', ...extra,
+  };
+}
+
+function noBackupHoldsId(left, id) {
+  return Object.values(left).every((text) => !text.includes(JSON.stringify(id)));
+}
+
+test('a backup that still holds the id deep inside another field does not survive the erase', async () => {
+  let deep = 'c-secret-1';
+  for (let i = 0; i < 10; i += 1) deep = { inner: deep };
+  const matching = { version: 1, members: ['site-p', 'site-own'], edges: [backupEdge({ to: 'site-own', toClientId: 'c-secret-1' })], history: [], extra: deep };
+  const unmatched = { version: 1, members: ['site-p', 'site-q'], edges: [backupEdge()], history: [], extra: deep };
+  const { out, left } = await eraseBackups({ a: matching, b: unmatched }, 'c-secret-1');
+  assert.equal(out.action, 'delete');
+  assert.ok(noBackupHoldsId(left, 'c-secret-1'), 'the id is still in a backup');
+});
+
+test('a backup that holds the id as an object key does not survive the erase', async () => {
+  const doc = { version: 1, members: ['site-p', 'site-own'], edges: [backupEdge({ to: 'site-own', toClientId: 'c-secret-1' })], history: [], note: { 'c-secret-1': 1 } };
+  const { out, left } = await eraseBackups({ a: doc }, 'c-secret-1');
+  assert.equal(out.action, 'delete');
+  assert.ok(noBackupHoldsId(left, 'c-secret-1'), 'the id is still in a backup');
+});
+
+test('a short id left in the switch log does not survive the erase', async () => {
+  const doc = {
+    version: 1, members: ['site-p', 'site-own'],
+    edges: [backupEdge({ to: 'site-own', toClientId: 'c1' })], history: [],
+    killLog: [{ by: 'c1', at: '2026-01-01T00:00:00.000Z', killed: true }],
+  };
+  const { out, left } = await eraseBackups({ a: doc }, 'c1');
+  assert.equal(out.action, 'delete');
+  assert.ok(noBackupHoldsId(left, 'c1'), 'the id is still in a backup');
+});
+
+test('a backup that only names a longer id is kept when a shorter id is erased', async () => {
+  const doc = { version: 1, members: ['site-p', 'site-q'], edges: [backupEdge({ toClientId: 'c-secret-12' })], history: [] };
+  const { out, left } = await eraseBackups({ 'substr-bystander': doc }, 'c-secret-1');
+  assert.equal(out.action, 'none');
+  assert.equal(out.error, undefined);
+  assert.deepEqual(JSON.parse(Object.values(left)[0]), doc);
+});
+
+test('a rebuild with a store that is not an object uses the default store and clears the pending flag', async () => {
+  for (const bad of ['x', 5, true]) {
+    const graph = await net.rebuildStored([], { store: bad, probe: false, now: atWeek(0) });
+    assert.deepEqual(graph.members, [], `store ${String(bad)}`);
+    assert.equal(net.linkNetworkRebuildPending(), false, `store ${String(bad)}`);
+  }
+});
+
+test('a member list past the cap is refused and the stored graph stays', async () => {
+  const store = net.createNetworkStore();
+  const rows = realisticMembers(40);
+  const kept = await net.rebuildStored(rows, { store, now: atWeek(0), probe: false });
+  await assert.rejects(
+    net.rebuildStored(realisticMembers(41), { store, now: atWeek(1), probe: false, maxMembers: 40 }),
+    (error) => error.code === 'too-many-members',
+  );
+  assert.equal(net.linkNetworkRebuildPending(store), false);
+  assert.equal(net.linkNetworkRebuildPending(), false);
+  assert.deepEqual(net.readNetwork(store).edges, kept.edges);
+  assert.ok(Number.isInteger(net.MAX_REBUILD_MEMBERS) && net.MAX_REBUILD_MEMBERS >= 1000);
 });
