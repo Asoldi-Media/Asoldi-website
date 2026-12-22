@@ -197,7 +197,8 @@ function draft(over = {}) {
   };
 }
 
-test('a clean draft passes and a disease name waits with that term', () => {
+test('a clean draft passes and a disease name waits with that term', async () => {
+  const { lintEmailClaims } = await import('../lib/email-claims.js');
   const drafts = [
     draft(),
     draft({
@@ -224,7 +225,7 @@ test('a clean draft passes and a disease name waits with that term', () => {
     }),
   ];
   freeze(drafts);
-  const queue = reviewQueue({ drafts, site: SITE });
+  const queue = reviewQueue({ drafts, site: SITE, lint: lintEmailClaims });
   assert.deepEqual(queue.passed.map((item) => item.id), ['draft_ren', 'draft_velkommen']);
   assert.deepEqual(queue.waiting.map((item) => item.id), ['draft_kreft', 'draft_blod']);
   assert.equal(queue.blocked.length, 0);
@@ -232,7 +233,7 @@ test('a clean draft passes and a disease name waits with that term', () => {
   assert.deepEqual(queue.waiting[1].terms, [{ term: 'høyt blodtrykk', kind: 'disease' }]);
   assert.equal(queue.waiting[0].reason, undefined);
   assert.equal('html' in queue.waiting[0], false);
-  assert.deepEqual(reviewQueue({ drafts, site: SITE }), queue);
+  assert.deepEqual(reviewQueue({ drafts, site: SITE, lint: lintEmailClaims }), queue);
 });
 
 test('a throwing check or an unchecked campaign is blocked, and listed terms stop at ten', () => {
@@ -510,6 +511,7 @@ test('null inputs are empty and a page past the end is the last page', () => {
 test('welcome, double-opt-in and test are decided in this file', () => {
   const source = readFileSync(new URL('../lib/email-outbox-panel.js', import.meta.url), 'utf8');
   assert.equal(source.includes('email-relay'), false);
+  assert.equal(source.includes('email-claims'), false);
   const queue = reviewQueue({
     drafts: [
       draft({ id: 'draft_welcome', kind: ' welcome ' }),
@@ -523,4 +525,140 @@ test('welcome, double-opt-in and test are decided in this file', () => {
   });
   assert.deepEqual(queue.passed.map((item) => item.id), ['draft_welcome', 'draft_opt', 'draft_test']);
   assert.deepEqual(queue.waiting.map((item) => item.id), ['draft_lang']);
+});
+
+test('transactional kinds match the sender list', async () => {
+  const source = readFileSync(new URL('../lib/email-outbox-panel.js', import.meta.url), 'utf8');
+  const listed = source.match(/const TRANSACTIONAL_KINDS = new Set\(\[([^\]]*)\]\)/);
+  assert.ok(listed);
+  const local = listed[1].split(',').map((part) => part.trim().replace(/['"]/g, ''));
+  const { TRANSACTIONAL_KINDS } = await import('../lib/email-relay.js');
+  assert.deepEqual([...local].sort(), [...TRANSACTIONAL_KINDS].sort());
+});
+
+test('a missing lint blocks every draft', () => {
+  const drafts = [
+    null,
+    draft({ id: 'draft_a' }),
+    draft({ id: 'draft_b', kind: 'welcome' }),
+    draft({ id: 'draft_c', kind: 'test' }),
+  ];
+  const queue = reviewQueue({ drafts, site: SITE });
+  assert.deepEqual(queue.passed, []);
+  assert.deepEqual(queue.waiting, []);
+  assert.deepEqual(queue.blocked.map((item) => [item.id, item.reason]), [
+    ['draft_a', 'lint_missing'],
+    ['draft_b', 'lint_missing'],
+    ['draft_c', 'lint_missing'],
+  ]);
+  const named = reviewQueue({
+    drafts: [draft({ id: 'draft_d', kind: 'double-opt-in' })],
+    lint: null,
+  });
+  assert.deepEqual(named.blocked.map((item) => [item.id, item.reason]), [['draft_d', 'lint_missing']]);
+});
+
+test('card id, site, kind, date and the lint reason drop controls and stay within the text cap', () => {
+  const pad = 'x'.repeat(100);
+  const queue = reviewQueue({
+    drafts: [draft({
+      id: `id\u0000${pad}`,
+      siteId: `site\u0007${pad}`,
+      kind: `campaign\n${pad}`,
+      createdAt: `2026-06-02T10:00:00.000Z\u0001${pad}`,
+    })],
+    lint() {
+      return { ok: false, checked: true, terms: [], reason: `\u0000grunn${'r'.repeat(100)}` };
+    },
+  });
+  const item = queue.waiting[0];
+  assert.equal(item.id, `id${'x'.repeat(78)}`);
+  assert.equal(item.id.length, 80);
+  assert.equal(item.siteId, `site${'x'.repeat(76)}`);
+  assert.equal(item.siteId.length, 80);
+  assert.equal(item.kind, `campaign${'x'.repeat(72)}`);
+  assert.equal(item.kind.length, 80);
+  assert.equal(item.kind.includes('\n'), false);
+  assert.equal(item.createdAt.startsWith('2026-06-02T10:00:00.000Z'), true);
+  assert.equal(item.createdAt.length, 80);
+  assert.equal(item.createdAt.includes('\u0001'), false);
+  assert.equal(item.reason, `grunn${'r'.repeat(75)}`);
+  assert.equal(item.reason.length, 80);
+  assert.equal(/[\u0000-\u001f\u007f-\u009f]/.test(JSON.stringify(item)), false);
+});
+
+test('a quoted name in front of a bare address masks the address, and a fragment without @ is dropped', () => {
+  const ms = Date.UTC(2026, 8, 7, 9, 0, 0);
+  const at = new Date(ms).toISOString();
+  const named = outboxPanel({
+    entries: [entry(1, {
+      id: entryId(ms, 1),
+      at,
+      to: '"Doe, John" j@x.invalid, "Roe, Jane" r@x.invalid',
+      bcc: [],
+    })],
+  });
+  assert.equal(named.rows[0].recipient, 'j***@x.invalid');
+  assert.equal(named.rows[0].recipientCount, 2);
+
+  const brackets = outboxPanel({
+    entries: [entry(4, {
+      id: entryId(ms, 5),
+      at,
+      to: '"Doe <Jr>" j@x.invalid',
+      bcc: [],
+    })],
+  });
+  assert.equal(brackets.rows[0].recipient, 'j***@x.invalid');
+  assert.equal(brackets.rows[0].recipientCount, 1);
+
+  const loose = outboxPanel({
+    entries: [entry(2, {
+      id: entryId(ms, 2),
+      at,
+      to: 'Ada, bo@example.invalid',
+      bcc: 'chef',
+    })],
+  });
+  assert.equal(loose.rows[0].recipient, 'b***@example.invalid');
+  assert.equal(loose.rows[0].recipientCount, 1);
+
+  const numeric = outboxPanel({
+    entries: [entry(3, { id: entryId(ms, 3), at, to: 7, bcc: [] })],
+  });
+  assert.equal(numeric.rows[0].recipientCount, 0);
+  assert.equal(numeric.rows[0].recipient, '');
+});
+
+test('a backslash inside quotes does not end the quoted name', () => {
+  const ms = Date.UTC(2026, 8, 7, 10, 0, 0);
+  const at = new Date(ms).toISOString();
+  const escaped = outboxPanel({
+    entries: [entry(1, {
+      id: entryId(ms, 4),
+      at,
+      to: '"Doe \\"Jr, John" j@x.invalid',
+      bcc: [],
+    })],
+  });
+  assert.equal(escaped.rows[0].recipient, 'j***@x.invalid');
+  assert.equal(escaped.rows[0].recipientCount, 1);
+});
+
+test('a lint result whose then getter throws is blocked', () => {
+  const result = {};
+  Object.defineProperty(result, 'then', {
+    get() { throw new Error('then-secret-marker'); },
+  });
+  const queue = reviewQueue({
+    drafts: [draft({ id: 'draft_then' }), draft({ id: 'draft_vel', kind: 'welcome' })],
+    lint() { return result; },
+  });
+  assert.deepEqual(queue.blocked.map((item) => [item.id, item.reason]), [
+    ['draft_then', 'lint-failed'],
+    ['draft_vel', 'lint-failed'],
+  ]);
+  assert.equal(queue.passed.length, 0);
+  assert.equal(queue.waiting.length, 0);
+  assert.equal(JSON.stringify(queue).includes('then-secret-marker'), false);
 });
