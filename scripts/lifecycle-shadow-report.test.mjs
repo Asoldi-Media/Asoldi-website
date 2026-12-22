@@ -612,3 +612,124 @@ test('the report caps each line and the total, lists five ids, and hides address
   assert.match(ready.reasons.join(' '), /pay-0, pay-1, pay-2, pay-3, pay-4 og 2 til/);
   assert.equal(ready.reasons.join(' ').includes('pay-6'), false);
 });
+
+test('a long list of clients still yields a span', () => {
+  const clients = Array.from({ length: 150000 }, (_, index) => ({
+    clientId: `cli-${index}`,
+    firstAt: index === 0 ? iso(NOW - 20 * DAY) : iso(NOW - DAY),
+    lastAt: iso(NOW),
+    events: [],
+    counts: {},
+    expected: true,
+    unexpected: [],
+  }));
+  const started = Date.now();
+  const ready = readyForAuto({
+    now: iso(NOW),
+    since: iso(NOW - 30 * DAY),
+    sinceDays: 30,
+    skipped: 0,
+    clients,
+    testClients: [],
+  });
+  const elapsed = Date.now() - started;
+  assert.equal(ready.ok, true);
+  assert.ok(elapsed < 2000);
+  assert.match(shadowReportNb({
+    now: iso(NOW),
+    since: iso(NOW - 30 * DAY),
+    sinceDays: 30,
+    skipped: 0,
+    clients,
+    testClients: [],
+  }), /Tidsrom: 20 dager\./);
+});
+
+test('a date-time without a zone is read as UTC', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const { fileURLToPath } = await import('node:url');
+  const modulePath = fileURLToPath(new URL('../lib/lifecycle-shadow-report.js', import.meta.url));
+  const read = (zone) => {
+    const code = `
+      process.env.TZ = ${JSON.stringify(zone)};
+      const { summarizeShadow } = await import(${JSON.stringify(modulePath)});
+      const summary = summarizeShadow({
+        now: '2026-12-09T00:00:00.000Z',
+        sinceDays: 30,
+        clients: [{ id: 'cli-zone' }],
+        rows: [{
+          kind: 'lifecycle-shadow',
+          clientId: 'cli-zone',
+          event: 'payment-failed',
+          at: '2026-12-08 10:00:00',
+          serviceEndsAt: '2026-12-20 08:30:00',
+        }],
+      });
+      const event = summary.clients[0] && summary.clients[0].events[0];
+      process.stdout.write(event ? event.at + ' ' + event.serviceEndsAt : '');
+    `;
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8' });
+    assert.equal(result.status, 0);
+    return result.stdout;
+  };
+  const tokyo = read('Asia/Tokyo');
+  const utc = read('UTC');
+  assert.equal(tokyo, utc);
+  assert.equal(tokyo, '2026-12-08T10:00:00.000Z 2026-12-20T08:30:00.000Z');
+});
+
+test('the verdict line keeps the further-id count', () => {
+  const stem = 'k'.repeat(60);
+  const clients = Array.from({ length: 8 }, (_, index) => ({
+    clientId: `${stem}-${index}`,
+    firstAt: iso(NOW - 20 * DAY),
+    lastAt: iso(NOW),
+    events: [
+      { event: 'payment-failed', at: iso(NOW - 20 * DAY), serviceEndsAt: '' },
+    ],
+    counts: { 'payment-failed': 1 },
+    expected: true,
+    unexpected: [],
+  }));
+  const lines = shadowReportNb({
+    now: iso(NOW),
+    since: iso(NOW - 30 * DAY),
+    sinceDays: 30,
+    skipped: 0,
+    clients,
+    testClients: [],
+  }).split('\n');
+  const verdict = lines.at(-1);
+  assert.equal(lines.every((line) => line.length <= 200), true);
+  assert.equal(verdict.startsWith('Ikke klar:'), true);
+  assert.equal(verdict.endsWith('og 3 til.'), true);
+  assert.ok(verdict.length <= 200);
+});
+
+test('an unreadable service end is skipped and an ended row reports it', () => {
+  const summary = summarizeShadow({
+    now: NOW,
+    clients: [client('cli-pay'), client('cli-end'), client('cli-blank')],
+    rows: [
+      row('cli-pay', 'payment-failed', NOW - 16 * DAY, { serviceEndsAt: 'ikke-en-dato' }),
+      row('cli-pay', 'payment-recovered', NOW - 14 * DAY),
+      row('cli-end', 'subscription-ended', NOW - 10 * DAY, { serviceEndsAt: 'ikke-en-dato' }),
+      row('cli-blank', 'subscription-ended', NOW - 10 * DAY, { serviceEndsAt: '' }),
+      row('cli-blank', 'payment-failed', NOW - 20 * DAY),
+      row('cli-blank', 'payment-recovered', NOW - 12 * DAY),
+    ],
+  });
+  assert.equal(summary.skipped, 2);
+  const pay = summary.clients.find((item) => item.clientId === 'cli-pay');
+  assert.deepEqual(pay.events.map((event) => event.event), ['payment-recovered']);
+  const ended = summary.clients.find((item) => item.clientId === 'cli-end');
+  assert.equal(ended.expected, false);
+  const finding = ended.unexpected.find((item) => item.code === 'unreadable-service-end');
+  assert.ok(finding);
+  assert.equal(finding.detail, 'ikke-en-dato');
+  assert.equal(ended.events.some((event) => event.event === 'subscription-ended' && event.serviceEndsAt === ''), false);
+  const blank = summary.clients.find((item) => item.clientId === 'cli-blank');
+  assert.equal(blank.expected, true);
+  assert.equal(blank.events.find((event) => event.event === 'subscription-ended').serviceEndsAt, '');
+  assert.equal(codes(summary, 'cli-blank').includes('unreadable-service-end'), false);
+});
