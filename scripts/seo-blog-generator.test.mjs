@@ -783,3 +783,55 @@ test('a null brief does not throw in the prompt builder or the generator', async
   assert.equal(out.ok, false);
   assert.equal(calls.length, 0);
 });
+
+test('a huge keyword and a long places list are capped before the prompt and never throw', async () => {
+  for (const keyword of ['a '.repeat(25000), 'k'.repeat(5 * 1024 * 1024)]) {
+    const places = Array.from({ length: 200 }, (_, i) => `Sted${i} ${'x'.repeat(500)}`);
+    const { llm, calls } = stubLlm(() => ({ data: goodDraft(), usd: 0 }));
+    const start = Date.now();
+    const out = await generateBlogPost({ brief: { ...baseBrief, keyword, places }, llm, extract: cleanExtract });
+    const elapsed = Date.now() - start;
+    assert.equal(out.ok, false);
+    assert.ok(elapsed < 1500, String(elapsed));
+    const user = JSON.parse(calls[0].user);
+    assert.ok(user.keyword.length <= 120, String(user.keyword.length));
+    assert.ok(user.places.length <= 20, String(user.places.length));
+    assert.ok(user.places.every((place) => place.length <= 80));
+  }
+});
+
+test('earlier posts share a total budget: 300 + 300 rows of 100 KB finish under one second', async () => {
+  const filler = (n) => Array.from({ length: n }, (_, i) => `ord${i % 3000}`).join(' ').slice(0, 100 * 1024);
+  const text = filler(30000);
+  const rows = (tag) => Array.from({ length: 300 }, (_, i) => ({ title: `${tag}${i}`, html: `<p>${text}</p>` }));
+  const siteRows = rows('s');
+  const networkRows = rows('n');
+  const { llm } = stubLlm(() => ({ data: goodDraft(), usd: 0 }));
+  const start = Date.now();
+  const out = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract, sitePosts: siteRows, networkPosts: networkRows });
+  const elapsed = Date.now() - start;
+  assert.equal(out.ok, true, out.reason);
+  assert.ok(elapsed < 1000, String(elapsed));
+});
+
+test('earlier rows with a non-string html or title are skipped, not processed uncapped', async () => {
+  const w = (n) => Array.from({ length: n }, (_, i) => `ord${i}`).join(' ');
+  const rows = [
+    { title: 'x', html: [w(500000)] },
+    { title: ['t'], html: { toString: () => w(500000) } },
+    { title: 'y', body: [w(500000)] },
+  ];
+  const { llm } = stubLlm(() => ({ data: goodDraft(), usd: 0 }));
+  const start = Date.now();
+  const out = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract, sitePosts: rows, networkPosts: rows });
+  const elapsed = Date.now() - start;
+  assert.equal(out.ok, true, out.reason);
+  assert.ok(elapsed < 500, String(elapsed));
+});
+
+test('a million earlier rows do not overflow the argument stack', async () => {
+  const many = new Array(1e6).fill(null);
+  const { llm } = stubLlm(() => ({ data: goodDraft(), usd: 0 }));
+  const out = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract, sitePosts: many, networkPosts: many });
+  assert.equal(out.ok, true, out.reason);
+});

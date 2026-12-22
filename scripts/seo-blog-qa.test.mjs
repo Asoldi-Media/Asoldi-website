@@ -469,3 +469,25 @@ test('a null brief and a prototype-less html are refused without throwing', asyn
   assert.equal(bareKeyword.ok, false);
   assert.doesNotThrow(() => isRegulatedBrief(null));
 });
+
+test('a huge keyword or place list is refused or capped without throwing', async () => {
+  const extract = async () => ({ claims: [] });
+  const d = draft();
+  for (const keyword of ['a '.repeat(25000), 'k'.repeat(5 * 1024 * 1024)]) {
+    const start = Date.now();
+    const out = await acceptDraft(d, { brief: brief({ keyword }), extract });
+    assert.equal(out.ok, false);
+    assert.ok(Date.now() - start < 1000, String(Date.now() - start));
+  }
+  const places = Array.from({ length: 5000 }, (_, i) => `Sted${i}`);
+  const start = Date.now();
+  const out = await acceptDraft(d, { brief: brief({ places }), extract });
+  assert.ok(Date.now() - start < 1000);
+  assert.equal(typeof out.ok, 'boolean');
+});
+
+test('a keyword that cannot be matched is keyword-invalid', async () => {
+  const extract = async () => ({ claims: [] });
+  const out = await acceptDraft(draft(), { brief: brief({ keyword: 'a '.repeat(25000) }), extract });
+  assert.equal(out.reason, 'keyword-invalid');
+});
