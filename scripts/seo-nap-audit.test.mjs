@@ -274,7 +274,7 @@ test('street suffixes, oe spelling, unit letters and floor marks fold together',
   assert.equal(normalizeAddress('Bjornveien 1'), normalizeAddress('Bjorn vn. 1'));
   assert.equal(normalizeAddress('Torget pl. 3'), normalizeAddress('Torget plass 3'));
   assert.equal(normalizeAddress('Storgata 1 B'), normalizeAddress('Storgata 1B'));
-  assert.equal(normalizeAddress('Storgata 1B etg'), normalizeAddress('Storgt. 1 B'));
+  assert.equal(normalizeAddress('Storgata 1B 2. etg'), normalizeAddress('Storgt. 1 B'));
   assert.equal(normalizeAddress('Storgata 2. etg'), normalizeAddress('Storgata 2 etg'));
 });
 
@@ -441,8 +441,8 @@ test('a node with address and phone beats a name-only node, and a graph root bea
       },
     ],
   });
-  // A graph root outranks a nested about item, even a thinner one.
-  assert.equal(aboutWins.name, 'Name Only Bakery');
+  // A full node directly under the about of a web page outranks a name-only root.
+  assert.equal(aboutWins.name, 'Full Bakery');
 });
 
 const FULL_ADDRESS = { '@type': 'PostalAddress', streetAddress: 'Storgata 5', postalCode: '9999', addressLocality: 'Kvitelv' };
@@ -481,8 +481,8 @@ test('a street name and a house number split at the letter and digit boundary', 
   assert.equal(normalizeAddress('Storgt.5'), stem);
   assert.equal(normalizeAddress('Storgata5'), stem);
   assert.equal(normalizeAddress('Storgata 5B'), normalizeAddress('Storgata5B'));
-  assert.equal(normalizeAddress('Storgata 2. etasje'), normalizeAddress('Storgata 2'));
-  assert.equal(normalizeAddress('Storgata 2 etasje'), normalizeAddress('Storgata 2'));
+  assert.equal(normalizeAddress('Storgata 5, 2. etasje'), normalizeAddress('Storgata 5'));
+  assert.equal(normalizeAddress('Storgata 5 2 etasje'), normalizeAddress('Storgata 5'));
 });
 
 test('any leading label is skipped before a phone number', () => {
@@ -583,4 +583,143 @@ test('a public address keeps a local or regional shop eligible when it also sell
   });
   assert.equal(unknown.eligible, true);
   assert.equal(unknown.reason, 'public-address');
+});
+
+// ---- Third fix round ----
+
+test('letter and digit runs of 100000 pairs fold in linear time', () => {
+  for (const unit of ['a1', '1a', 'ö1']) {
+    const hostile = unit.repeat(100000);
+    const started = Date.now();
+    const folded = normalizeAddress(hostile);
+    const elapsed = Date.now() - started;
+    assert.ok(elapsed < 200, `${unit} normalizeAddress took ${elapsed}ms`);
+    assert.ok(folded.length <= 200);
+    const cmpStarted = Date.now();
+    const result = compareNap([
+      { source: 'bank', name: 'Fjordbrygg', phone: '99 91 10 01', street: hostile, postalCode: hostile, city: 'Kvitelv' },
+      { source: 'site', name: 'Fjordbrygg', phone: '99 91 10 01', street: hostile, postalCode: hostile, city: 'Kvitelv' },
+    ]);
+    const cmpElapsed = Date.now() - cmpStarted;
+    assert.ok(cmpElapsed < 500, `${unit} compareNap took ${cmpElapsed}ms`);
+    assert.ok(result && typeof result.status === 'string');
+    const nameStarted = Date.now();
+    normalizeName(hostile);
+    normalizePhoneE164(hostile);
+    assert.ok(Date.now() - nameStarted < 200);
+  }
+});
+
+const PLUMBER_FULL = (name) => ({
+  '@type': 'Plumber', name, telephone: '55 66 77 88', address: FULL_ADDRESS,
+});
+
+test('a graph nested inside a related entity stays demoted', () => {
+  const found = extractNapFromJsonLd({
+    '@graph': [
+      { '@type': 'Article', about: { '@graph': [PLUMBER_FULL('InsideAboutGraph')] } },
+      { '@type': 'Plumber', name: 'RootA' },
+    ],
+  });
+  assert.equal(found.name, 'RootA');
+  const alone = extractNapFromJsonLd({ '@type': 'Article', about: { '@graph': [PLUMBER_FULL('InsideAboutGraph')] } });
+  assert.equal(alone, null);
+});
+
+test('location, mentions and other related keys never supply the site NAP', () => {
+  const restaurant = { '@type': 'Restaurant', name: 'Venue Kitchen', telephone: '55 66 77 88', address: FULL_ADDRESS };
+  assert.equal(extractNapFromJsonLd({ '@type': 'Event', name: 'Konsert', location: restaurant }), null);
+  const keys = ['location', 'mentions', 'jobLocation', 'mainEntity', 'containedInPlace', 'containsPlace', 'subjectOf',
+    'sponsor', 'funder', 'organizer', 'performer', 'offeredBy', 'areaServed', 'hiringOrganization'];
+  for (const key of keys) {
+    assert.equal(extractNapFromJsonLd({ '@type': 'Article', name: 'Tekst', [key]: restaurant }), null, key);
+    const withRoot = extractNapFromJsonLd({
+      '@graph': [{ '@type': 'Event', [key]: restaurant }, { '@type': 'Plumber', name: 'Real Root' }],
+    });
+    assert.equal(withRoot.name, 'Real Root', key);
+  }
+});
+
+test('a full node one level under mainEntity or about of a web page beats a name-only root, but not a full root', () => {
+  for (const key of ['mainEntity', 'about']) {
+    const found = extractNapFromJsonLd({
+      '@graph': [
+        { '@type': 'LocalBusiness', name: 'Name Only Root' },
+        { '@type': 'WebPage', [key]: PLUMBER_FULL('Page Entity') },
+      ],
+    });
+    assert.equal(found.name, 'Page Entity', key);
+    const fullRoot = extractNapFromJsonLd({
+      '@graph': [
+        { '@type': 'WebPage', [key]: PLUMBER_FULL('Page Entity') },
+        PLUMBER_FULL('Full Root'),
+      ],
+    });
+    assert.equal(fullRoot.name, 'Full Root', key);
+    const deeper = extractNapFromJsonLd({
+      '@graph': [
+        { '@type': 'LocalBusiness', name: 'Name Only Root' },
+        { '@type': 'WebPage', [key]: { '@type': 'Article', about: PLUMBER_FULL('Too Deep') } },
+      ],
+    });
+    assert.equal(deeper.name, 'Name Only Root', key);
+    const onArticle = extractNapFromJsonLd({
+      '@graph': [
+        { '@type': 'LocalBusiness', name: 'Name Only Root' },
+        { '@type': 'Article', [key]: PLUMBER_FULL('Not A Page') },
+      ],
+    });
+    assert.equal(onArticle.name, 'Name Only Root', key);
+  }
+  const alone = extractNapFromJsonLd({ '@type': 'WebPage', mainEntity: { '@type': 'Plumber', name: 'Only Entity', telephone: '55 66 77 88' } });
+  assert.equal(alone.name, 'Only Entity');
+});
+
+test('fax, organization number, box, account and payment labels are not phones', () => {
+  for (const label of ['Fax', 'Faks', 'Telefax', 'Org.nr', 'Orgnr', 'Org nr', 'Postboks', 'Konto', 'Kontonr', 'Bankgiro', 'Vipps']) {
+    assert.equal(normalizePhoneE164(`${label}: 99 91 10 01`), null, label);
+    assert.equal(normalizePhoneE164(`${label} 99 91 10 01`), null, label);
+    assert.equal(normalizePhoneE164(`${label.toUpperCase()}. 99 91 10 01`), null, label);
+    const result = compareNap([
+      { source: 'bank', name: 'Fjordbrygg', phone: '99 91 10 01', street: 'Storgata 5', postalCode: '9999', city: 'Kvitelv' },
+      { source: 'site', name: 'Fjordbrygg', phone: `${label}: 99 88 77 66`, street: 'Storgata 5', postalCode: '9999', city: 'Kvitelv' },
+    ]);
+    // The labelled number is skipped, so it is not compared as if it were the site phone.
+    assert.notEqual(result.mismatches.find((m) => m.field === 'phone')?.found, '99887766', label);
+  }
+  assert.equal(normalizePhoneE164('Tlf: 22 00 00 01, Fax: 22 00 00 02'), '+4722000001');
+  assert.equal(normalizePhoneE164('Mobil: 91 23 45 67'), '+4791234567');
+  assert.equal(normalizePhoneE164('T: 22 33 44 55'), '+4722334455');
+  assert.equal(normalizePhoneE164('Ring oss 22 33 44 55'), null);
+});
+
+test('a floor is dropped only as a whole phrase, and a lone letter after a number is not glued to it', () => {
+  const stem = normalizeAddress('Storgata 5');
+  assert.equal(normalizeAddress('Storgata 5, 2. etasje'), stem);
+  assert.equal(normalizeAddress('Storgata 5 2 etg'), stem);
+  assert.equal(normalizeAddress('Storgata 5 2nd floor'), stem);
+  assert.equal(normalizeAddress('Storgata 5 3rd floor'), stem);
+  assert.equal(normalizeAddress('Storgata 5 2etg'), stem);
+  assert.equal(normalizeAddress('Storgata 2. etasje'), normalizeAddress('Storgata'));
+  assert.equal(normalizeAddress('Storgata etasje'), 'storgate etasje');
+  assert.equal(normalizeAddress('Storgata 5 i Oslo'), 'storgate 5 i oslo');
+  assert.notEqual(normalizeAddress('Storgata 5 i Oslo'), normalizeAddress('Storgata 5I Oslo'));
+  assert.equal(normalizeAddress('Storgata 1 B'), normalizeAddress('Storgata 1B'));
+  assert.equal(normalizeAddress('Storgata 1 B 0150 Oslo'), normalizeAddress('Storgata 1B 0150 Oslo'));
+});
+
+test('a slash between letters is kept out only for single letters, otherwise it separates words', () => {
+  assert.equal(normalizeAddress('Hansen/Olsen'), 'hansen olsen');
+  assert.equal(normalizeName('Hansen/Olsen'), 'hansen olsen');
+  assert.equal(normalizeName('Fjord A/S'), 'fjord');
+  assert.equal(normalizeName('Fjord K/S Nord'), 'fjord ks nord');
+  assert.equal(normalizeAddress('Storgata 5/7'), 'storgate 5 7');
+});
+
+test('any Online type in a type array makes the node non-local', () => {
+  for (const type of [['OnlineStore', 'Store'], ['Store', 'OnlineStore'], ['LocalBusiness', 'OnlineBusiness'],
+    ['Plumber', 'https://schema.org/OnlineStore'], ['OnlineStore', 'Organization']]) {
+    assert.equal(extractNapFromJsonLd({ '@type': type, name: 'Nettbutikk', telephone: '99 91 10 01', address: FULL_ADDRESS }), null, JSON.stringify(type));
+  }
+  assert.equal(extractNapFromJsonLd({ '@type': ['Store', 'Plumber'], name: 'Fysisk', telephone: '99 91 10 01', address: FULL_ADDRESS }).name, 'Fysisk');
 });
