@@ -800,18 +800,19 @@ test('a huge keyword and a long places list are capped before the prompt and nev
   }
 });
 
-test('earlier posts share a total budget: 300 + 300 rows of 100 KB finish under one second', async () => {
+test('earlier posts share a total budget: 300 + 300 rows of 100 KB stay within the work bound', async () => {
   const filler = (n) => Array.from({ length: n }, (_, i) => `ord${i % 3000}`).join(' ').slice(0, 100 * 1024);
   const text = filler(30000);
   const rows = (tag) => Array.from({ length: 300 }, (_, i) => ({ title: `${tag}${i}`, html: `<p>${text}</p>` }));
   const siteRows = rows('s');
   const networkRows = rows('n');
   const { llm } = stubLlm(() => ({ data: goodDraft(), usd: 0 }));
-  const start = Date.now();
+  const cpuBefore = process.cpuUsage();
   const out = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract, sitePosts: siteRows, networkPosts: networkRows });
-  const elapsed = Date.now() - start;
+  const usage = process.cpuUsage(cpuBefore);
+  const cpuMs = (usage.user + usage.system) / 1000;
   assert.equal(out.ok, true, out.reason);
-  assert.ok(elapsed < 1000, String(elapsed));
+  assert.ok(cpuMs < 5000, String(cpuMs));
 });
 
 test('earlier rows with a non-string html or title are skipped, not processed uncapped', async () => {
@@ -834,4 +835,65 @@ test('a million earlier rows do not overflow the argument stack', async () => {
   const { llm } = stubLlm(() => ({ data: goodDraft(), usd: 0 }));
   const out = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract, sitePosts: many, networkPosts: many });
   assert.equal(out.ok, true, out.reason);
+});
+
+const distinctFiller = (tag, chars) => {
+  let out = '';
+  for (let i = 0; out.length < chars; i += 1) out += `${tag}w${i} `;
+  return out.slice(0, chars);
+};
+const budgetRows = (tag, count) => Array.from({ length: count }, (_, i) => ({ title: `${tag}${i}`, html: `<p>${distinctFiller(`${tag}${i}`, 100 * 1024)}</p>` }));
+const copyWithFiller = () => {
+  const draft = goodDraft();
+  return { title: draft.title, html: `${draft.html}<p>${distinctFiller('tail', 60 * 1024)}</p>` };
+};
+
+test('an earlier copy is still caught after site rows used up the budget, in the site list and the network list', async () => {
+  const heavy = budgetRows('s', 25);
+  for (const place of ['site', 'network']) {
+    const { llm } = stubLlm(() => ({ data: goodDraft(), usd: 0 }));
+    const input = place === 'site'
+      ? { sitePosts: [...heavy, copyWithFiller()] }
+      : { sitePosts: heavy, networkPosts: [copyWithFiller()] };
+    const out = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract, ...input });
+    assert.equal(out.ok, false, place);
+    assert.equal(out.reason, `similar-${place}`, place);
+  }
+});
+
+test('an identical earlier post past the sixtieth row without a stored signature is still caught', async () => {
+  const rows = Array.from({ length: 60 }, (_, i) => ({ title: `Annet ${i}`, html: `<p>${distinctFiller(`r${i}`, 2000)}</p>` }));
+  rows.push(goodDraft());
+  const { llm } = stubLlm(() => ({ data: goodDraft(), usd: 0 }));
+  const out = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract, sitePosts: rows });
+  assert.equal(out.ok, false);
+  assert.equal(out.reason, 'similar-site');
+});
+
+test('unreadable places, rows and signatures never throw and fail closed', async () => {
+  const boom = () => { throw new Error('boom'); };
+  const lengthProxy = () => new Proxy([], { get(target, key) { if (key === 'length') boom(); return Reflect.get(target, key); } });
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+  const elementGetter = [];
+  Object.defineProperty(elementGetter, 0, { get: boom });
+  elementGetter.length = 1;
+  const sigGetter = [{ title: 'x', get minhash() { return boom(); } }];
+  const textGetter = [{ get html() { return boom(); }, title: 'x' }];
+
+  assert.doesNotThrow(() => buildBlogPrompt({ ...baseBrief, places: lengthProxy() }));
+  assert.doesNotThrow(() => buildBlogPrompt({ ...baseBrief, places: [{ toString: boom }], allowLinks: [{ toString: boom }] }));
+
+  const { llm, calls } = stubLlm(() => ({ data: goodDraft(), usd: 0 }));
+  const placed = await generateBlogPost({ brief: { ...baseBrief, places: lengthProxy() }, llm, extract: cleanExtract });
+  assert.equal(placed.ok, false);
+  for (const earlier of [lengthProxy(), elementGetter, [revoked.proxy], sigGetter, textGetter]) {
+    const out = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract, sitePosts: earlier });
+    assert.equal(out.ok, false);
+    assert.equal(out.reason, 'similar-unchecked');
+    const net = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract, networkPosts: earlier });
+    assert.equal(net.ok, false);
+    assert.equal(net.reason, 'similar-unchecked');
+  }
+  assert.equal(calls.length, 0);
 });

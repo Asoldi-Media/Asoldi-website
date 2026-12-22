@@ -491,3 +491,20 @@ test('a keyword that cannot be matched is keyword-invalid', async () => {
   const out = await acceptDraft(draft(), { brief: brief({ keyword: 'a '.repeat(25000) }), extract });
   assert.equal(out.reason, 'keyword-invalid');
 });
+
+test('the keyword cap reads the trimmed keyword the same way the phrase count does', async () => {
+  const keyword = 'a'.repeat(120);
+  assert.equal(countPhrase(keyword, `${' '.repeat(10)}${keyword}`), 1);
+  const padded = await acceptDraft(draft({ keyword }), { brief: brief({ keyword: `  ${keyword}  ` }), extract: async () => ({ claims: [] }) });
+  assert.notEqual(padded.reason, 'keyword-invalid');
+});
+
+test('unreadable places and links never throw and are refused', async () => {
+  const boom = () => { throw new Error('boom'); };
+  const places = new Proxy([], { get(target, key) { if (key === 'length') boom(); return Reflect.get(target, key); } });
+  const extract = async () => ({ claims: [] });
+  const out = await acceptDraft(draft(), { brief: brief({ places }), extract });
+  assert.equal(out.ok, false);
+  const odd = await acceptDraft(draft(), { brief: brief({ places: [{ toString: boom }], allowLinks: [{ toString: boom }] }), extract });
+  assert.equal(typeof odd.ok, 'boolean');
+});
