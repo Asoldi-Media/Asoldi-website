@@ -958,12 +958,13 @@ test('a deadline that is present but unreadable sends nothing and refuses a crea
   }
   for (const absent of [undefined, null]) {
     const batch = pickSendBatch({
-      campaigns: [{ id: 'nodl', siteId: 'site-nodl', recipients: recipients('nodl', 1) }],
+      campaigns: [campaign('nodl', 'site-nodl', 1, { mustFinishBy: absent })],
       now: Date.parse('2026-06-01T06:00:00.000Z'), perTickMax: 5, shareBySite: { 'site-nodl': 5 },
     });
-    assert.equal(batch.send.length, 1);
-    void absent;
+    assert.equal(batch.send.length, 1, String(absent));
+    assert.deepEqual(batch.skipped, [], String(absent));
   }
+  assert.equal(pickReason(''), 'invalid-deadline');
   const other = pickSendBatch({
     campaigns: [campaign('bad-dl', 'site-a', 2, { mustFinishBy: 'soon' }), campaign('ok-dl', 'site-b', 1)],
     now: Date.parse('2026-06-01T06:00:00.000Z'), perTickMax: 5, shareBySite: { 'site-a': 5, 'site-b': 5 },
@@ -1068,4 +1069,73 @@ test('a date-shaped sent time that is not a date counts as sent today', () => {
     });
     assert.equal(ledger.skipped[0].reason, 'deferred', at);
   }
+});
+
+test('Postgres style stamps with long fractions and a bare hour zone are read', () => {
+  const at = (text) => estimateFinish({ pending: 1, dailyShare: 5, now: text }).finishAt;
+  assert.equal(at('2026-06-01T08:00:00.123456+00:00'), '2026-06-01T08:00:00.123Z');
+  assert.equal(at('2026-06-01 08:00:00.999999999+00'), '2026-06-01T08:00:00.999Z');
+  assert.equal(at('2026-06-01 10:00:00+02'), '2026-06-01T08:00:00.000Z');
+  assert.equal(at('2026-06-01T05:00-03'), '2026-06-01T08:00:00.000Z');
+  assert.equal(at('2026-06-01T08:00:00.1234567890Z'), null);
+  assert.equal(at('2026-06-01T08:00:00+24'), null);
+  assert.equal(at('2026-06-01T08:00:00+0'), null);
+  assert.equal(at('2026-06-01+00'), null);
+  assert.equal(createCode('2026-06-01 08:00:00.000456+00'), 'ok');
+  assert.equal(createCode('2026-06-01 07:59:59.999999+00'), 'cannot_finish');
+  assert.equal(createCode('2026-06-01T08:00:00.000001+00:00'), 'ok');
+  assert.equal(pickReason('2026-06-01 08:00:00.123456+00'), 'sent');
+  const stamp = pickSendBatch({
+    campaigns: [campaign('pg', 'site-pg', 1)],
+    now: Date.parse('2026-06-04T08:00:00.000Z'), perTickMax: 5, shareBySite: { 'site-pg': 5 },
+    recentBySite: { 'site-pg': { 'pg-0@example.invalid': '2026-06-03T08:00:00.123456+00:00' } },
+  });
+  assert.equal(stamp.skipped[0].reason, 'deferred');
+});
+
+test('hostile inputs never throw from an exported function', () => {
+  const boom = () => { throw new Error('boom'); };
+  const getter = { get campaigns() { return boom(); }, get now() { return boom(); }, get pending() { return boom(); },
+    get recipientCount() { return boom(); }, get secret() { return boom(); }, get campaignId() { return boom(); } };
+  const { proxy, revoke } = Proxy.revocable({}, {});
+  revoke();
+  const trap = new Proxy({}, { get: boom, has: boom, ownKeys: boom, getOwnPropertyDescriptor: boom });
+  for (const input of [getter, proxy, trap]) {
+    assert.doesNotThrow(() => estimateFinish(input));
+    assert.deepEqual(estimateFinish(input).finishAt, null);
+    assert.doesNotThrow(() => checkCreate(input));
+    assert.equal(checkCreate(input).ok, false);
+    assert.doesNotThrow(() => pickSendBatch(input));
+    assert.deepEqual(pickSendBatch(input).send, []);
+    assert.doesNotThrow(() => unsubscribeTokenFor(input));
+    assert.equal(unsubscribeTokenFor(input), null);
+    assert.equal(verifyUnsubscribeToken('x', input), false);
+    assert.doesNotThrow(() => chunkRecipients(input));
+    assert.doesNotThrow(() => chunkRecipients(input, input));
+  }
+  assert.deepEqual(chunkRecipients(proxy), []);
+  assert.deepEqual(chunkRecipients(new Proxy([], { get: boom })), []);
+  const now = Date.parse('2026-06-01T08:00:00.000Z');
+  const hostile = { id: 'h', siteId: 's', get recipients() { return boom(); } };
+  assert.doesNotThrow(() => pickSendBatch({ campaigns: [hostile], now, perTickMax: 5 }));
+  assert.doesNotThrow(() => pickSendBatch({ campaigns: [campaign('h', 's', 1)], now, perTickMax: 5, shareBySite: { s: 5 }, recentBySite: trap, lastSentByEmail: proxy }));
+  assert.doesNotThrow(() => pickSendBatch({ campaigns: [campaign('h', 's', 1)], now, perTickMax: 5, shareBySite: trap }));
+  assert.doesNotThrow(() => verifyUnsubscribeToken(Symbol('t'), { secret: 'x'.repeat(20), campaignId: 'a', recipientId: 'b' }));
+});
+
+test('a ledger value that is not a readable stamp counts as recent', () => {
+  const now = Date.parse('2026-06-04T08:00:00.000Z');
+  const email = 'led-0@example.invalid';
+  const run = (extra) => pickSendBatch({
+    campaigns: [campaign('led', 'site-led', 1)], now, perTickMax: 5, shareBySite: { 'site-led': 5 }, ...extra,
+  });
+  for (const value of [true, false, 7n, {}, { at: {} }, { at: null }, { at: true }, [], ['2026-01-01'], 'sometime']) {
+    assert.equal(run({ recentBySite: { 'site-led': { [email]: value } } }).skipped[0]?.reason, 'deferred', String(typeof value) + JSON.stringify(value, (k, v) => (typeof v === 'bigint' ? 'big' : v)));
+    assert.equal(run({ lastSentByEmail: { [email]: value } }).skipped[0]?.reason, 'deferred', String(typeof value));
+    assert.equal(run({ lastSentByEmail: { 'site-led': { [email]: value } } }).skipped[0]?.reason, 'deferred', String(typeof value));
+  }
+  for (const value of [undefined, null, '', '   ']) {
+    assert.equal(run({ recentBySite: { 'site-led': { [email]: value } } }).send.length, 1, String(value));
+  }
+  assert.equal(run({ recentBySite: { 'site-led': { [email]: '2026-05-01' } } }).send.length, 1);
 });
