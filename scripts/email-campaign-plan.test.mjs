@@ -300,21 +300,32 @@ test('two campaigns on one site share that site\'s daily cap', () => {
   assert.deepEqual(batch.skipped, []);
 });
 
-test('copied ids drop control characters and stay within 200 characters', () => {
+test('an id that cleaning would change is skipped as invalid and a clean id comes back as given', () => {
   const batch = pickSendBatch({
     campaigns: [{
+      id: 'cmp',
+      siteId: 'site-copy',
+      status: 'running',
+      recipients: [
+        { id: `${'a'.repeat(210)}`, email: 'long@example.invalid', state: 'pending' },
+        { id: 'ctl\u0001', email: 'ctl@example.invalid', state: 'pending' },
+        { id: ' pad ', email: 'pad@example.invalid', state: 'pending' },
+        { id: 42, email: 'num@example.invalid', state: 'pending' },
+        { id: 'a'.repeat(200), email: 'ok@example.invalid', state: 'pending' },
+      ],
+    }, {
       id: 'cmp\u0000',
       siteId: 'site-copy',
       status: 'running',
-      recipients: [{ id: `${'a'.repeat(210)}\n`, email: 'copy@example.invalid', state: 'pending' }],
+      recipients: [{ id: 'fine', email: 'fine@example.invalid', state: 'pending' }],
     }],
     now: Date.parse('2026-06-01T08:00:00.000Z'),
-    perTickMax: 5,
-    shareBySite: { 'site-copy': 5 },
+    perTickMax: 10,
+    shareBySite: { 'site-copy': 10 },
   });
-  assert.equal(batch.send.length, 1);
-  assert.equal(batch.send[0].campaignId, 'cmp');
-  assert.equal(batch.send[0].recipientId, 'a'.repeat(200));
+  assert.deepEqual(batch.send, [{ campaignId: 'cmp', recipientId: 'a'.repeat(200) }]);
+  assert.equal(batch.skipped.length, 5);
+  assert.ok(batch.skipped.every((row) => row.reason === 'invalid'));
 });
 
 test('unsubscribe tokens are stable per recipient and differ across recipients', () => {
@@ -695,4 +706,216 @@ test('thousands of sites are counted in one pass', () => {
   const elapsed = Date.now() - started;
   assert.equal(batch.send.length, total);
   assert.ok(elapsed < 1000, `elapsed ${elapsed}`);
+});
+
+function timed(run) {
+  const started = Date.now();
+  const value = run();
+  return { value, elapsed: Date.now() - started };
+}
+
+test('thousands of idle campaigns do not slow each send', () => {
+  const campaigns = [];
+  for (let index = 0; index < 8000; index += 1) campaigns.push(campaign(`idle-${index}`, `idle-site-${index}`, 1));
+  campaigns.push(campaign('big', 'site-big', 5000));
+  const { value, elapsed } = timed(() => pickSendBatch({
+    campaigns,
+    now: Date.parse('2026-06-01T08:00:00.000Z'),
+    perTickMax: 5000,
+    shareBySite: { 'site-big': 5000 },
+  }));
+  assert.equal(value.send.length, 5000);
+  assert.ok(elapsed < 2000, `elapsed ${elapsed}`);
+});
+
+test('date-only deadlines on thousands of campaigns and a long finish estimate stay fast', () => {
+  const campaigns = [];
+  for (let index = 0; index < 5000; index += 1) campaigns.push(campaign(`dl-${index}`, `dl-site-${index}`, 1, { mustFinishBy: '2026-12-30' }));
+  const picked = timed(() => pickSendBatch({
+    campaigns,
+    now: Date.parse('2026-06-01T08:00:00.000Z'),
+    perTickMax: 10,
+    shareBySite: Object.fromEntries(campaigns.map((row) => [row.siteId, 1])),
+  }));
+  assert.equal(picked.value.send.length, 10);
+  assert.ok(picked.elapsed < 3000, `elapsed ${picked.elapsed}`);
+  const est = timed(() => estimateFinish({ pending: 1995, dailyShare: 5, now: Date.parse('2026-06-01T08:00:00.000Z') }));
+  assert.equal(est.value.days, 399);
+  assert.ok(est.elapsed < 1000, `elapsed ${est.elapsed}`);
+});
+
+test('the cached day boundaries match the Oslo clock across both clock changes', () => {
+  for (const [pending, from, hour] of [[2, '2026-03-27T10:00:00.000Z', 8], [2, '2026-10-24T10:00:00.000Z', 8]]) {
+    const out = estimateFinish({ pending, dailyShare: 1, now: Date.parse(from) });
+    assert.equal(osloHour(Date.parse(out.finishAt)), hour);
+  }
+  const gapDay = pickSendBatch({
+    campaigns: [campaign('gap', 'site-gap', 1, { mustFinishBy: '2026-03-29' })],
+    now: Date.parse('2026-03-29T20:59:59.000Z'),
+    perTickMax: 1,
+    shareBySite: { 'site-gap': 1 },
+  });
+  assert.equal(gapDay.send.length, 1);
+  const after = pickSendBatch({
+    campaigns: [campaign('gap', 'site-gap', 1, { mustFinishBy: '2026-03-29' })],
+    now: Date.parse('2026-03-29T22:00:00.000Z'),
+    perTickMax: 1,
+    shareBySite: { 'site-gap': 1 },
+  });
+  assert.equal(after.skipped[0].reason, 'expired');
+});
+
+test('the newest stamp decides, whichever ledger lists it first', () => {
+  const now = Date.parse('2026-06-04T08:00:00.000Z');
+  const run = (extra) => pickSendBatch({
+    campaigns: [campaign('late', 'site-late', 1)],
+    now,
+    perTickMax: 5,
+    shareBySite: { 'site-late': 5 },
+    ...extra,
+  });
+  const email = 'late-0@example.invalid';
+  const oldFirst = run({
+    recentBySite: { 'site-late': { [email]: '2026-05-01' } },
+    lastSentByEmail: { [email]: '2026-06-03' },
+  });
+  assert.equal(oldFirst.skipped[0].reason, 'deferred');
+  const newFirst = run({
+    recentBySite: { 'site-late': { [email]: '2026-06-03' } },
+    lastSentByEmail: { [email]: '2026-05-01' },
+  });
+  assert.equal(newFirst.skipped[0].reason, 'deferred');
+  const bothOld = run({
+    recentBySite: { 'site-late': { [email]: '2026-05-01' } },
+    lastSentByEmail: { [email]: '2026-05-02' },
+  });
+  assert.equal(bothOld.send.length, 1);
+  const unreadable = run({ recentBySite: { 'site-late': { [email]: 'sometime' } } });
+  assert.equal(unreadable.skipped[0].reason, 'deferred');
+});
+
+test('ledger keys match in any case and with stray space', () => {
+  const now = Date.parse('2026-06-04T08:00:00.000Z');
+  const run = (extra) => pickSendBatch({
+    campaigns: [campaign('mix', 'site-mix', 1)],
+    now,
+    perTickMax: 5,
+    shareBySite: { 'site-mix': 5 },
+    ...extra,
+  });
+  assert.equal(run({ recentBySite: { 'site-mix': { 'MIX-0@Example.Invalid': '2026-06-03' } } }).skipped[0].reason, 'deferred');
+  assert.equal(run({ lastSentByEmail: { ' Mix-0@example.invalid ': '2026-06-03' } }).skipped[0].reason, 'deferred');
+  assert.equal(run({ lastSentByEmail: { 'SITE-Mix': { 'mix-0@example.invalid': '2026-06-03' } } }).skipped[0].reason, 'deferred');
+});
+
+test('an unsubscribe token needs non-empty text ids', () => {
+  const secret = 'campaign-secret-example';
+  assert.equal(unsubscribeTokenFor({ campaignId: '', recipientId: 'r1', secret }), null);
+  assert.equal(unsubscribeTokenFor({ campaignId: 'c1', recipientId: '', secret }), null);
+  assert.equal(unsubscribeTokenFor({ campaignId: 5, recipientId: 'r1', secret }), null);
+  assert.equal(unsubscribeTokenFor({ campaignId: 'c1', recipientId: ['r1'], secret }), null);
+  assert.equal(verifyUnsubscribeToken('x', { campaignId: '', recipientId: '', secret }), false);
+});
+
+test('a finish estimate refuses a pending count that is not a count', () => {
+  const now = Date.parse('2026-06-01T08:00:00.000Z');
+  assert.equal(estimateFinish({ pending: Infinity, dailyShare: 5, now }).finishAt, null);
+  assert.equal(estimateFinish({ pending: Infinity, dailyShare: 5, now }).reason, 'too_far');
+  for (const pending of ['abc', -3, NaN, {}]) {
+    const out = estimateFinish({ pending, dailyShare: 5, now });
+    assert.equal(out.finishAt, null, String(pending));
+    assert.equal(typeof out.reason, 'string');
+  }
+  assert.equal(estimateFinish({ pending: 0, dailyShare: 5, now }).days, 0);
+  assert.equal(estimateFinish({ dailyShare: 5, now }).days, 0);
+});
+
+test('a zone-less text in another shape is refused instead of read in the host zone', () => {
+  for (const text of ['June 1, 2026 08:00', '2026/06/01 08:00', '06/01/2026', '2026-06-01T08']) {
+    assert.deepEqual(estimateFinish({ pending: 1, dailyShare: 5, now: text }), { finishAt: null, days: null }, text);
+    const out = checkCreate({
+      recipientCount: 1,
+      mustFinishBy: text,
+      estimate: { finishAt: '2026-06-01T08:00:00.000Z', days: 1 },
+      campaignsAllowed: true,
+    });
+    assert.equal(out.code, 'bad_deadline', text);
+  }
+  assert.equal(estimateFinish({ pending: 1, dailyShare: 5, now: 'Mon, 01 Jun 2026 06:00:00 GMT' }).finishAt, '2026-06-01T06:00:00.000Z');
+});
+
+test('loose addresses are refused', () => {
+  const bad = ['a@b.', 'a@.', 'a@b..c', '.@.', 'a@-.-', 'a b@example.invalid', 'a@exa mple.invalid', 'a@example', 'a@-b.invalid',
+    'a@b-.invalid', `${'x'.repeat(250)}@example.invalid`, `a@${'x'.repeat(64)}.invalid`, 'a@@example.invalid'];
+  const rows = bad.map((email, index) => ({ id: `r${index}`, email, state: 'pending' }));
+  rows.push({ id: 'good', email: ' Good.Name+tag@Example.invalid ', state: 'pending' });
+  const batch = pickSendBatch({
+    campaigns: [{ id: 'addr', siteId: 'site-addr', status: 'running', recipients: rows }],
+    now: Date.parse('2026-06-01T08:00:00.000Z'),
+    perTickMax: 50,
+    shareBySite: { 'site-addr': 50 },
+  });
+  assert.deepEqual(batch.send, [{ campaignId: 'addr', recipientId: 'good' }]);
+  assert.equal(batch.skipped.length, bad.length);
+  assert.ok(batch.skipped.every((row) => row.reason === 'invalid'));
+});
+
+test('an address already sent in another campaign waits out the gap', () => {
+  const now = Date.parse('2026-06-04T08:00:00.000Z');
+  const make = (sentAt) => pickSendBatch({
+    campaigns: [
+      { id: 'first', siteId: 'site-a', status: 'running', recipients: [{ id: 's1', email: 'shared@example.invalid', state: 'sent', sentAt }] },
+      { id: 'second', siteId: 'site-b', status: 'running', recipients: [{ id: 'p1', email: 'Shared@example.invalid', state: 'pending' }] },
+    ],
+    now,
+    perTickMax: 5,
+    shareBySite: { 'site-a': 5, 'site-b': 5 },
+  });
+  assert.deepEqual(make('2026-06-03T09:00:00.000Z').skipped, [{ campaignId: 'second', recipientId: 'p1', reason: 'deferred' }]);
+  assert.equal(make('2026-06-03T09:00:00.000Z').send.length, 0);
+  assert.equal(make('2026-06-01T09:00:00.000Z').send.length, 1);
+  assert.equal(make(undefined).send.length, 0);
+});
+
+test('a sent row with an unreadable time counts as sent today', () => {
+  const now = Date.parse('2026-06-04T08:00:00.000Z');
+  const batch = pickSendBatch({
+    campaigns: [{
+      id: 'cap',
+      siteId: 'site-cap',
+      status: 'running',
+      recipients: [
+        { id: 's1', email: 's1@example.invalid', state: 'sent', sentAt: 'yesterday-ish' },
+        { id: 's2', email: 's2@example.invalid', state: 'sent', sentAt: { when: 1 } },
+        { id: 'p1', email: 'p1@example.invalid', state: 'pending' },
+      ],
+    }],
+    now,
+    perTickMax: 5,
+    shareBySite: { 'site-cap': 2 },
+  });
+  assert.deepEqual(batch.send, []);
+});
+
+test('the cursor follows the campaign id when other campaigns finish', () => {
+  const now = Date.parse('2026-06-01T08:00:00.000Z');
+  const share = { a: 9, b: 9, c: 9 };
+  const first = pickSendBatch({
+    campaigns: [campaign('ca', 'a', 1), campaign('cb', 'b', 1), campaign('cc', 'c', 3)],
+    now, perTickMax: 2, shareBySite: share,
+  });
+  assert.deepEqual(first.send.map((row) => row.campaignId), ['ca', 'cb']);
+  assert.equal(first.cursor, 'cb');
+  // ca and cb are drained now; the next campaign after cb is cc, not whatever sits at an old index.
+  const second = pickSendBatch({
+    campaigns: [campaign('ca', 'a', 0), campaign('cb', 'b', 0), campaign('cc', 'c', 3), campaign('cd', 'd', 1)],
+    now, perTickMax: 1, shareBySite: { ...share, d: 9 }, cursor: first.cursor,
+  });
+  assert.deepEqual(second.send.map((row) => row.campaignId), ['cc']);
+  assert.equal(second.cursor, 'cc');
+  const third = pickSendBatch({
+    campaigns: [campaign('ca', 'a', 0), campaign('cc', 'c', 2), campaign('cd', 'd', 1)],
+    now, perTickMax: 1, shareBySite: { ...share, d: 9 }, cursor: second.cursor,
+  });
+  assert.deepEqual(third.send.map((row) => row.campaignId), ['cd']);
 });
