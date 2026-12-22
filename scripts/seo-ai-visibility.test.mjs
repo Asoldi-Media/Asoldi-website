@@ -20,7 +20,7 @@ function parsed(file) {
   );
 }
 
-const on = { aiVisibility: { enabled: true, engines: ['chatgpt'], centsPerCheck: 1 } };
+const on = { aiVisibility: { enabled: true, engines: ['assistant-a'], centsPerCheck: 1 } };
 
 function site(extra) {
   return {
@@ -145,7 +145,7 @@ test('prompt text is Norwegian or English and drops breaks and quotes', () => {
 });
 
 test('the switch off schedules nothing', () => {
-  for (const settings of [undefined, {}, { aiVisibility: {} }, { aiVisibility: { enabled: false, engines: ['chatgpt'] } }]) {
+  for (const settings of [undefined, {}, { aiVisibility: {} }, { aiVisibility: { enabled: false, engines: ['assistant-a'] } }]) {
     const out = planAiVisibilityCycle({ sites: [site()], month: '2026-12', settings, ledgerSpentCents: 0, capCents: 100 });
     assert.equal(out.checks.length, 0);
     assert.deepEqual(out.skipped, [{ siteId: 'site-solvind', reason: 'disabled' }]);
@@ -163,7 +163,7 @@ test('five agreed keywords become three checks', () => {
   assert.deepEqual(out.checks.map((row) => row.keyword), ['bad eksempelby', 'fliser', 'rorlegger']);
   assert.equal(out.checks.length, 3);
   assert.equal(out.skipped.length, 0);
-  assert.equal(out.checks[0].engine, 'chatgpt');
+  assert.equal(out.checks[0].engine, 'assistant-a');
   assert.equal(out.checks[0].prompt, 'Hva er de beste tilbyderne av bad eksempelby i Eksempelby?');
   assert.equal(out.checks[0].siteId, 'site-solvind');
   const blankEngine = planAiVisibilityCycle({
@@ -173,7 +173,15 @@ test('five agreed keywords become three checks', () => {
     ledgerSpentCents: 0,
     capCents: 5,
   });
-  assert.equal(blankEngine.checks[0].engine, 'chatgpt');
+  assert.equal(blankEngine.checks[0].engine, 'assistant-a');
+  const namedEngine = planAiVisibilityCycle({
+    sites: [site({ agreedKeywords: ['alfa'] })],
+    month: '2026-12',
+    settings: { aiVisibility: { enabled: true, engines: ['assistant-b'] } },
+    ledgerSpentCents: 0,
+    capCents: 5,
+  });
+  assert.equal(namedEngine.checks[0].engine, 'assistant-b');
 });
 
 test('a site already checked this month is skipped', () => {
@@ -229,8 +237,103 @@ test('the same cycle input returns the same output', () => {
   };
   assert.deepEqual(planAiVisibilityCycle(input), planAiVisibilityCycle(input));
   const out = planAiVisibilityCycle(input);
-  assert.equal(out.checks[0].engine, 'chatgpt');
+  assert.equal(out.checks[0].engine, 'assistant-a');
   assert.equal(out.checks.length, 2);
+});
+
+test('a missing or unusable budget schedules nothing', () => {
+  const sites = [site({ agreedKeywords: ['alfa'] })];
+  const cases = [
+    {},
+    { capCents: 100 },
+    { ledgerSpentCents: 0 },
+    { ledgerSpentCents: 0, capCents: 'abc' },
+    { ledgerSpentCents: 'abc', capCents: 100 },
+    { ledgerSpentCents: 0, capCents: NaN },
+    { ledgerSpentCents: NaN, capCents: 100 },
+    { ledgerSpentCents: 0, capCents: -1 },
+    { ledgerSpentCents: -5, capCents: 100 },
+  ];
+  for (const extra of cases) {
+    const out = planAiVisibilityCycle({ sites, month: '2026-12', settings: on, ...extra });
+    assert.equal(out.checks.length, 0);
+    assert.deepEqual(out.skipped, [{ siteId: 'site-solvind', reason: 'cap' }]);
+  }
+  const numericText = planAiVisibilityCycle({
+    sites,
+    month: '2026-12',
+    settings: on,
+    ledgerSpentCents: '0',
+    capCents: '5',
+  });
+  assert.equal(numericText.checks.length, 1);
+});
+
+test('a month that is not YYYY-MM schedules nothing', () => {
+  const sites = [site(), site({ siteId: 'site-myr', lastAiCheckMonth: '2026-12' })];
+  for (const month of [undefined, '', '2026-1', '2026/12', 'desember', '2026-12-01']) {
+    const out = planAiVisibilityCycle({
+      sites,
+      month,
+      settings: on,
+      ledgerSpentCents: 0,
+      capCents: 100,
+    });
+    assert.equal(out.checks.length, 0, String(month));
+    assert.deepEqual(out.skipped, [
+      { siteId: 'site-solvind', reason: 'already_done' },
+      { siteId: 'site-myr', reason: 'already_done' },
+    ]);
+  }
+});
+
+test('a check costs at least one cent', () => {
+  const sites = [site({ agreedKeywords: ['alfa', 'beta', 'gamma'] })];
+  for (const centsPerCheck of [0, -4, NaN, 0.2]) {
+    const out = planAiVisibilityCycle({
+      sites,
+      month: '2026-12',
+      settings: { aiVisibility: { enabled: true, centsPerCheck } },
+      ledgerSpentCents: 0,
+      capCents: 1,
+    });
+    assert.equal(out.checks.length, 1, String(centsPerCheck));
+    assert.deepEqual(out.skipped, []);
+  }
+});
+
+test('list position uses the outer list and a written number', () => {
+  const domain = 'solvind.example.invalid';
+  const at = (text) => parseAiAnswer(
+    { text, citations: [] },
+    { brand: 'Solvind Bad', domain, competitors: [] },
+  ).position;
+  assert.equal(at('- Myr Rør\n  - underpunkt\n  - annet\n- Solvind Bad'), 2);
+  assert.equal(at('- Myr Rør\n  - Solvind Bad\n- Kyst Varme'), null);
+  assert.equal(at('  - Myr Rør\n    - under\n  - Solvind Bad'), 2);
+  assert.equal(at('- Myr Rør\n- Kyst Varme\n\n- C\n- Solvind Bad'), 2);
+  assert.equal(at('- Myr Rør\n- Kyst Varme\n\n- Solvind Bad'), 1);
+  assert.equal(at('- Myr Rør\n- Kyst Varme\n## Andre\n- Solvind Bad'), 1);
+  assert.equal(at('**1.** Myr Rør\n**2.** Solvind Bad'), 2);
+  assert.equal(at('### 1. Myr Rør\n### 2. Solvind Bad'), 2);
+  assert.equal(at('3. Myr Rør\n5. Solvind Bad'), 5);
+  assert.equal(at('2024. Solvind Bad åpnet.\n1. Myr Rør\n2. Kyst Varme'), null);
+  assert.equal(at('1. Myr Rør\n2024. Et år.\n2. Solvind Bad'), 2);
+});
+
+test('an empty keyword builds no prompt', () => {
+  assert.equal(buildAiPrompt({ keyword: '', language: 'nb', location: 'Eksempelby' }), '');
+  assert.equal(buildAiPrompt({ keyword: ' \n"', language: 'en', location: 'Eksempelby' }), '');
+  assert.equal(buildAiPrompt(), '');
+});
+
+test('a non-string answer has an empty snippet', () => {
+  const row = parseAiAnswer(
+    { text: ['Solvind Bad er her.'], citations: [] },
+    { brand: 'Solvind Bad', domain: 'solvind.example.invalid', competitors: [] },
+  );
+  assert.equal(row.snippet, '');
+  assert.equal(row.mentioned, false);
 });
 
 test('a summary counts mentions, citations and the mention share', () => {

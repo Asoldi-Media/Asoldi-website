@@ -109,7 +109,7 @@ test('a simulated year for 50 sites and 50 clients stays within the file budget,
           for (const item of doc.blogQueue) if (item.status === 'ready') item.status = 'published';
           for (let p = 0; p < 3; p += 1) doc.blogQueue.push(post(at, week * 3 + p, key));
           if (week % 2 === 0) doc.reports.push({ kind: 'basic', period: { from: at.toISOString(), to: at.toISOString() }, summary: 'Siste 14 dager: stabilt.', generatedAt: at.toISOString() });
-          if (week % 4 === 0) doc.aiVisibility.checks.push({ at: at.toISOString(), engine: 'chatgpt', keyword: 'tjeneste testby', mentioned: false, cited: false, costUsd: 0.02 });
+          if (week % 4 === 0) doc.aiVisibility.checks.push({ at: at.toISOString(), engine: 'assistant-a', keyword: 'tjeneste testby', mentioned: false, cited: false, costUsd: 0.02 });
         }
       });
     }
