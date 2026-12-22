@@ -25,7 +25,14 @@ test('the mobile fixture parses to scores, lab metrics and the five largest savi
     strategy: 'mobile',
     finalUrl: 'https://harbor-lantern.example.invalid/',
     scores: { performance: 61, seo: 92, accessibility: 88, bestPractices: 96 },
-    metrics: { lcpMs: 3820.7, cls: 0.042, inpMs: 186, fcpMs: 2410.4, tbtMs: 210, ttfbMs: 180.2 },
+    metrics: {
+      lcpMs: { value: 3820.7, source: 'lab' },
+      cls: { value: 0.042, source: 'lab' },
+      inpMs: { value: 186, source: 'lab' },
+      fcpMs: { value: 2410.4, source: 'lab' },
+      tbtMs: { value: 210, source: 'lab' },
+      ttfbMs: { value: 180.2, source: 'lab' },
+    },
     opportunities: [
       { id: 'unused-javascript', title: 'Reduce unused JavaScript', savingsMs: 1280 },
       { id: 'render-blocking-resources', title: 'Eliminate render-blocking resources', savingsMs: 740 },
@@ -42,7 +49,14 @@ test('the desktop fixture parses to its own scores and metrics', () => {
   assert.equal(parsed.strategy, 'desktop');
   assert.equal(parsed.finalUrl, 'https://north-pier.example.invalid/');
   assert.deepEqual(parsed.scores, { performance: 94, seo: 100, accessibility: 91, bestPractices: 83 });
-  assert.deepEqual(parsed.metrics, { lcpMs: 2010, cls: 0.01, inpMs: 120, fcpMs: 1400, tbtMs: 40, ttfbMs: 90 });
+  assert.deepEqual(parsed.metrics, {
+    lcpMs: { value: 2010, source: 'lab' },
+    cls: { value: 0.01, source: 'lab' },
+    inpMs: { value: 120, source: 'lab' },
+    fcpMs: { value: 1400, source: 'lab' },
+    tbtMs: { value: 40, source: 'lab' },
+    ttfbMs: { value: 90, source: 'lab' },
+  });
   assert.deepEqual(parsed.opportunities, [
     { id: 'unused-javascript', title: 'Reduce unused JavaScript', savingsMs: 300 },
     { id: 'offscreen-images', title: 'Defer offscreen images', savingsMs: 150 },
@@ -133,9 +147,9 @@ test('a missing lab metric falls back to the field percentile, and CLS hundredth
       },
     },
   });
-  assert.equal(fieldOnly.metrics.inpMs, 240);
-  assert.equal(fieldOnly.metrics.lcpMs, 2600);
-  assert.equal(fieldOnly.metrics.cls, 0.08);
+  assert.deepEqual(fieldOnly.metrics.inpMs, { value: 240, source: 'field' });
+  assert.deepEqual(fieldOnly.metrics.lcpMs, { value: 2600, source: 'field' });
+  assert.deepEqual(fieldOnly.metrics.cls, { value: 0.08, source: 'field' });
   assert.equal(fieldOnly.metrics.tbtMs, null);
   const decimalCls = parsePagespeed({
     loadingExperience: {
@@ -147,15 +161,15 @@ test('a missing lab metric falls back to the field percentile, and CLS hundredth
       },
     },
   });
-  assert.equal(decimalCls.metrics.cls, 0.08);
-  assert.equal(parsePagespeed({
+  assert.deepEqual(decimalCls.metrics.cls, { value: 0.08, source: 'field' });
+  assert.deepEqual(parsePagespeed({
     loadingExperience: { metrics: { CUMULATIVE_LAYOUT_SHIFT_SCORE: { percentile: 8 } } },
-  }).metrics.cls, 0.08);
+  }).metrics.cls, { value: 0.08, source: 'field' });
   const labWins = parsePagespeed({
     lighthouseResult: { audits: { 'largest-contentful-paint': { numericValue: 3820.7 } } },
     loadingExperience: { metrics: { LARGEST_CONTENTFUL_PAINT_MS: { percentile: 2600 } } },
   });
-  assert.equal(labWins.metrics.lcpMs, 3820.7);
+  assert.deepEqual(labWins.metrics.lcpMs, { value: 3820.7, source: 'lab' });
   assert.equal(parsePagespeed({
     lighthouseResult: { configSettings: { formFactor: 'desktop', emulatedFormFactor: 'mobile' } },
   }).strategy, 'desktop');
@@ -212,7 +226,7 @@ test('one GET returns the parsed body, a 429, a thrown fetch, or a bad response,
     strategy: 'mobile',
     key: 'test-key',
     fetchFn: async (url, init) => {
-      seen = { url, method: init.method, timeoutMs: init.timeoutMs, signal: init.signal };
+      seen = { url, method: init.method, timeoutMs: init.timeoutMs, maxBytes: init.maxBytes, signal: init.signal };
       return { ok: true, status: 200, json: async () => fixture };
     },
   });
@@ -221,7 +235,8 @@ test('one GET returns the parsed body, a 429, a thrown fetch, or a bad response,
   assert.deepEqual(ok.result, parsePagespeed(fixture));
   assert.equal(seen.url, buildPagespeedUrl({ url: 'https://harbor-lantern.example.invalid/', strategy: 'mobile', key: 'test-key' }));
   assert.equal(seen.method, 'GET');
-  assert.equal(seen.timeoutMs, 10_000);
+  assert.equal(seen.timeoutMs, 60_000);
+  assert.equal(seen.maxBytes, 8 * 1024 * 1024);
   assert.equal(seen.signal instanceof AbortSignal, true);
 
   const textBody = JSON.stringify(fixture);
@@ -370,4 +385,278 @@ test('a money-page URL is measured after the home URL, and a site measured exact
   });
   assert.deepEqual(stillRecent.requests, []);
   assert.deepEqual(stillRecent.skipped, [{ siteKey: 'cedar', reason: 'recent' }]);
+});
+
+test('a fetch or a body that never settles is a network refusal', { timeout: 2_000 }, async () => {
+  const started = Date.now();
+  let seen;
+  const stalled = await runPagespeed({
+    url: 'https://harbor-lantern.example.invalid/',
+    strategy: 'mobile',
+    timeoutMs: 40,
+    fetchFn: (_url, init) => {
+      seen = init;
+      return new Promise(() => {});
+    },
+  });
+  assert.deepEqual(stalled, { ok: false, reason: 'network' });
+  assert.equal(seen.timeoutMs, 40);
+  assert.equal(seen.maxBytes, 8 * 1024 * 1024);
+  assert.ok(Date.now() - started < 1_500);
+
+  const unread = await runPagespeed({
+    url: 'https://harbor-lantern.example.invalid/',
+    strategy: 'desktop',
+    timeoutMs: 40,
+    fetchFn: async () => ({ ok: true, status: 200, json: () => new Promise(() => {}) }),
+  });
+  assert.deepEqual(unread, { ok: false, reason: 'network' });
+});
+
+test('null and a missing or invalid clock yield no requests or a refusal', async () => {
+  const sites = [{ siteKey: 'alpha', homeUrl: 'https://harbor-lantern.example.invalid/' }];
+  assert.deepEqual(planPagespeedRuns(null), { requests: [], skipped: [] });
+  assert.deepEqual(planPagespeedRuns({ sites }), { requests: [], skipped: [] });
+  assert.deepEqual(planPagespeedRuns({ sites, now: 'yesterday' }), { requests: [], skipped: [] });
+  assert.deepEqual(planPagespeedRuns({ sites, now: Number.NaN }), { requests: [], skipped: [] });
+  assert.deepEqual(planPagespeedRuns({ sites, now: new Date(Number.NaN) }), { requests: [], skipped: [] });
+  assert.deepEqual(await runPagespeed(null), { ok: false, reason: 'bad_response' });
+});
+
+test('the gap stays between 1s and 1h, requests stop at the cap, and repeats and blank keys are dropped', () => {
+  const now = 1_000;
+  const tight = planPagespeedRuns({
+    sites: [{ siteKey: 'alpha', homeUrl: 'https://harbor-lantern.example.invalid/' }],
+    now,
+    minGapMs: 1,
+  });
+  assert.equal(tight.requests[1].at - tight.requests[0].at, 1_000);
+  const negative = planPagespeedRuns({
+    sites: [{ siteKey: 'alpha', homeUrl: 'https://harbor-lantern.example.invalid/' }],
+    now,
+    minGapMs: -50,
+  });
+  assert.equal(negative.requests[1].at - negative.requests[0].at, 1_000);
+  const hour = planPagespeedRuns({
+    sites: [{ siteKey: 'alpha', homeUrl: 'https://harbor-lantern.example.invalid/' }],
+    now,
+    minGapMs: 9_999_999,
+  });
+  assert.equal(hour.requests[1].at - hour.requests[0].at, 3_600_000);
+  const atCap = planPagespeedRuns({
+    sites: [{ siteKey: 'alpha', homeUrl: 'https://harbor-lantern.example.invalid/' }],
+    now,
+    minGapMs: 3_600_000,
+  });
+  assert.equal(atCap.requests[1].at - atCap.requests[0].at, 3_600_000);
+
+  const capped = planPagespeedRuns({
+    sites: [
+      { siteKey: 'alpha', homeUrl: 'https://harbor-lantern.example.invalid/' },
+      { siteKey: 'pier', homeUrl: 'https://north-pier.example.invalid/', moneyPageUrl: 'https://north-pier.example.invalid/visit' },
+    ],
+    now,
+    minGapMs: 1_000,
+    maxRequests: 3,
+  });
+  assert.deepEqual(capped.requests.map((row) => [row.siteKey, row.strategy]), [
+    ['alpha', 'mobile'],
+    ['alpha', 'desktop'],
+    ['pier', 'mobile'],
+  ]);
+
+  const many = [];
+  for (let i = 0; i < 101; i += 1) many.push({ siteKey: `site-${i}`, homeUrl: `https://s${i}.example.invalid/` });
+  const wide = planPagespeedRuns({ sites: many, now });
+  assert.equal(wide.requests.length, 200);
+  assert.equal(wide.requests[199].siteKey, 'site-99');
+  assert.equal(wide.requests[199].strategy, 'desktop');
+
+  const repeated = planPagespeedRuns({
+    sites: [
+      { siteKey: 'alpha', homeUrl: 'https://harbor-lantern.example.invalid' },
+      { siteKey: 'alpha', homeUrl: 'https://north-pier.example.invalid/' },
+      { siteKey: 'pier', homeUrl: 'https://harbor-lantern.example.invalid/#top', moneyPageUrl: 'https://north-pier.example.invalid/visit' },
+      { siteKey: '   ', homeUrl: 'https://cedar-archive.example.invalid/' },
+      { homeUrl: 'https://cedar-archive.example.invalid/about' },
+    ],
+    now,
+    minGapMs: 1_000,
+  });
+  assert.deepEqual(repeated.requests.map((row) => [row.siteKey, row.url]), [
+    ['alpha', 'https://harbor-lantern.example.invalid/'],
+    ['alpha', 'https://harbor-lantern.example.invalid/'],
+    ['pier', 'https://north-pier.example.invalid/visit'],
+    ['pier', 'https://north-pier.example.invalid/visit'],
+  ]);
+});
+
+test('ip literals, single-label hosts, private suffixes, and other ports are refused', () => {
+  const blocked = [
+    'https://127.0.0.1/',
+    'https://0x7f.1/',
+    'https://2130706433/',
+    'https://[::1]/',
+    'https://localhost/',
+    'https://localhost./',
+    'https://printer/',
+    'https://nas.local/',
+    'https://db.internal/',
+    'https://app.localhost/',
+    'https://office.lan/',
+    'https://harbor-lantern.example.invalid:8443/',
+    'https://harbor-lantern.example.invalid:80/',
+  ];
+  for (const url of blocked) {
+    assert.throws(
+      () => buildPagespeedUrl({ url, strategy: 'mobile' }),
+      (err) => err instanceof Error && err.code === 'blocked-host',
+      url
+    );
+  }
+  const allowed = buildPagespeedUrl({ url: 'https://harbor-lantern.example.invalid:443/menu', strategy: 'mobile' });
+  assert.equal(allowed, buildPagespeedUrl({ url: 'https://harbor-lantern.example.invalid/menu', strategy: 'mobile' }));
+  assert.doesNotThrow(() => buildPagespeedUrl({ url: 'https://local-news.example.invalid/', strategy: 'desktop' }));
+  assert.doesNotThrow(() => buildPagespeedUrl({ url: 'https://my.lan.example.invalid/', strategy: 'desktop' }));
+  const scheduled = planPagespeedRuns({
+    sites: [
+      { siteKey: 'local', homeUrl: 'https://127.0.0.1/' },
+      { siteKey: 'kept', homeUrl: 'https://harbor-lantern.example.invalid/' },
+    ],
+    now: 0,
+    minGapMs: 1_000,
+  });
+  assert.deepEqual(scheduled.requests.map((row) => row.siteKey), ['kept', 'kept']);
+});
+
+test('an empty answer or a non-success status is a refusal, and 403 or 429 is rate limited', async () => {
+  const page = { url: 'https://harbor-lantern.example.invalid/', strategy: 'mobile' };
+  const empty = await runPagespeed({
+    ...page,
+    fetchFn: async () => ({ ok: true, status: 200, json: async () => ({}) }),
+  });
+  assert.deepEqual(empty, { ok: false, reason: 'bad_response' });
+  const list = await runPagespeed({
+    ...page,
+    fetchFn: async () => ({ ok: true, status: 200, json: async () => ({ lighthouseResult: [] }) }),
+  });
+  assert.deepEqual(list, { ok: false, reason: 'bad_response' });
+  const bodyStatus = await runPagespeed({
+    ...page,
+    fetchFn: async () => ({ ok: true, status: 200, json: async () => ({ status: 500, lighthouseResult: {} }) }),
+  });
+  assert.deepEqual(bodyStatus, { ok: false, reason: 'bad_response' });
+  const quota = await runPagespeed({
+    ...page,
+    fetchFn: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ error: { code: 429, message: 'slow down' }, lighthouseResult: {} }),
+    }),
+  });
+  assert.deepEqual(quota, { ok: false, reason: 'rate_limited' });
+  const forbiddenBody = await runPagespeed({
+    ...page,
+    fetchFn: async () => ({ ok: true, status: 200, json: async () => ({ error: { code: 403 } }) }),
+  });
+  assert.deepEqual(forbiddenBody, { ok: false, reason: 'rate_limited' });
+  const forbidden = await runPagespeed({
+    ...page,
+    fetchFn: async () => ({ ok: false, status: 403, json: async () => { throw new Error('unread'); } }),
+  });
+  assert.deepEqual(forbidden, { ok: false, reason: 'rate_limited' });
+  let called = 0;
+  const literal = await runPagespeed({
+    url: 'https://0x7f.1/',
+    strategy: 'mobile',
+    fetchFn: () => { called += 1; },
+  });
+  assert.equal(called, 0);
+  assert.deepEqual(literal, { ok: false, reason: 'bad_response' });
+});
+
+test('a cut-off body is its own refusal', async () => {
+  const fixture = load('mobile.json');
+  const cut = await runPagespeed({
+    url: 'https://harbor-lantern.example.invalid/',
+    strategy: 'mobile',
+    fetchFn: async () => ({ ok: true, status: 200, truncated: true, json: async () => fixture }),
+  });
+  assert.deepEqual(cut, { ok: false, reason: 'truncated' });
+});
+
+test('copied text drops the key and any key query value', async () => {
+  const key = 'psi-test-key-9f3c';
+  const parsed = parsePagespeed({
+    lighthouseResult: {
+      finalUrl: `https://harbor-lantern.example.invalid/path?key=${key}&item=1`,
+      audits: {
+        slow: {
+          id: `opt-${key}`,
+          title: `Shorten ${key} and key=another-secret`,
+          details: { type: 'opportunity', overallSavingsMs: 20 },
+        },
+      },
+    },
+  }, { key });
+  const parsedText = JSON.stringify(parsed);
+  assert.equal(parsedText.includes(key), false);
+  assert.equal(parsedText.includes('another-secret'), false);
+  assert.equal(parsed.finalUrl.includes('item=1'), true);
+  const echoed = parsePagespeed({
+    id: `https://harbor-lantern.example.invalid/start?key=${key}`,
+  });
+  assert.equal(String(echoed.finalUrl).includes(key), false);
+
+  const measured = await runPagespeed({
+    url: 'https://harbor-lantern.example.invalid/',
+    strategy: 'mobile',
+    key,
+    fetchFn: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        lighthouseResult: {
+          finalUrl: `https://harbor-lantern.example.invalid/?x=${key}`,
+          audits: {
+            a: { id: 'save-bytes', title: `See ${key}`, details: { type: 'opportunity', overallSavingsMs: 5 } },
+          },
+        },
+      }),
+    }),
+  });
+  assert.equal(measured.ok, true);
+  assert.equal(JSON.stringify(measured).includes(key), false);
+  assert.equal(measured.result.opportunities[0].title.includes('See'), true);
+});
+
+test('a field layout score of 1 stays 1 and each metric names its source', () => {
+  const parsed = parsePagespeed({
+    loadingExperience: {
+      metrics: { CUMULATIVE_LAYOUT_SHIFT_SCORE: { percentile: 1 } },
+    },
+    lighthouseResult: {
+      audits: { 'largest-contentful-paint': { numericValue: 1800 } },
+    },
+  });
+  assert.deepEqual(parsed.metrics.cls, { value: 1, source: 'field' });
+  assert.deepEqual(parsed.metrics.lcpMs, { value: 1800, source: 'lab' });
+  assert.equal(parsed.metrics.inpMs, null);
+  assert.equal(parsed.metrics.tbtMs, null);
+});
+
+test('repeated opportunity ids are kept once', () => {
+  const parsed = parsePagespeed({
+    lighthouseResult: {
+      audits: {
+        first: { id: 'same-id', title: 'Lower', details: { type: 'opportunity', overallSavingsMs: 40 } },
+        second: { id: 'same-id', title: 'Higher', details: { type: 'opportunity', overallSavingsMs: 90 } },
+        third: { id: 'other-id', title: 'Other', details: { type: 'opportunity', overallSavingsMs: 10 } },
+      },
+    },
+  });
+  assert.deepEqual(parsed.opportunities.map((row) => [row.id, row.savingsMs, row.title]), [
+    ['same-id', 90, 'Higher'],
+    ['other-id', 10, 'Other'],
+  ]);
 });
