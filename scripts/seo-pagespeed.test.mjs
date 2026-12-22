@@ -618,6 +618,7 @@ test('copied text drops the key and any key query value', async () => {
       json: async () => ({
         lighthouseResult: {
           finalUrl: `https://harbor-lantern.example.invalid/?x=${key}`,
+          categories: { performance: { score: 0.7 } },
           audits: {
             a: { id: 'save-bytes', title: `See ${key}`, details: { type: 'opportunity', overallSavingsMs: 5 } },
           },
@@ -690,8 +691,57 @@ test('a lighthouse result with neither categories nor audits as objects is a bad
     const out = await runPagespeed({ url: 'https://harbor-lantern.example.invalid/', strategy: 'mobile', fetchFn: body(lighthouseResult) });
     assert.deepEqual(out, { ok: false, reason: 'bad_response' });
   }
-  const ok = await runPagespeed({ url: 'https://harbor-lantern.example.invalid/', strategy: 'mobile', fetchFn: body({ audits: {} }) });
+  const ok = await runPagespeed({
+    url: 'https://harbor-lantern.example.invalid/',
+    strategy: 'mobile',
+    fetchFn: body({ categories: { performance: { score: 0.5 } } }),
+  });
   assert.equal(ok.ok, true);
+  const labOnly = await runPagespeed({
+    url: 'https://harbor-lantern.example.invalid/',
+    strategy: 'mobile',
+    fetchFn: body({ audits: { 'largest-contentful-paint': { numericValue: 1800 } } }),
+  });
+  assert.equal(labOnly.ok, true);
+});
+
+test('a lighthouse result with no numeric performance score and no usable audit metric is a bad response', async () => {
+  const body = (lighthouseResult) => async () => ({ ok: true, status: 200, json: async () => ({ lighthouseResult }) });
+  const empties = [
+    { categories: {} },
+    { audits: {} },
+    { categories: {}, audits: {} },
+    { categories: { performance: {} } },
+    { categories: { performance: { score: null } }, audits: {} },
+    { categories: { performance: { score: 'high' } }, audits: { 'largest-contentful-paint': {} } },
+  ];
+  for (const lighthouseResult of empties) {
+    const out = await runPagespeed({ url: 'https://harbor-lantern.example.invalid/', strategy: 'mobile', fetchFn: body(lighthouseResult) });
+    assert.deepEqual(out, { ok: false, reason: 'bad_response' }, JSON.stringify(lighthouseResult));
+  }
+});
+
+test('a timeout or request cap that cannot be read never throws', async () => {
+  const page = { url: 'https://harbor-lantern.example.invalid/', strategy: 'mobile' };
+  const seen = [];
+  const fetchFn = async (_url, init) => {
+    seen.push(init.timeoutMs);
+    return { ok: true, status: 200, json: async () => ({ lighthouseResult: { categories: { performance: { score: 1 } } } }) };
+  };
+  const hostile = [Symbol('t'), { valueOf() { throw new Error('boom'); } }, { toString() { throw new Error('boom'); } }, true, false];
+  for (const timeoutMs of hostile) {
+    const out = await runPagespeed({ ...page, timeoutMs, fetchFn });
+    assert.equal(out.ok, true);
+  }
+  assert.deepEqual(seen, [60_000, 60_000, 60_000, 60_000, 60_000]);
+  const sites = [{ siteKey: 'a', homeUrl: 'https://harbor-lantern.example.invalid/' }];
+  for (const maxRequests of [Symbol('m'), { valueOf() { throw new Error('boom'); } }, NaN, 'abc']) {
+    const plan = planPagespeedRuns({ sites, now: 0, maxRequests });
+    assert.equal(plan.requests.length, 2);
+  }
+  for (const maxRequests of [-Infinity, -1, -0.5, '-3']) {
+    assert.deepEqual(planPagespeedRuns({ sites, now: 0, maxRequests }).requests, []);
+  }
 });
 
 test('a numeric site id is kept as text and a negative request cap plans nothing', () => {
