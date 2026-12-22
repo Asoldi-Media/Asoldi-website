@@ -455,3 +455,17 @@ test('a v2 brief wrapper is regulated the same way as a flat brief', () => {
   assert.equal(isRegulatedBrief({ industry: 'klinikk' }), true);
   assert.equal(isRegulatedBrief({ industry: 'verksted' }), false);
 });
+
+test('a null brief and a prototype-less html are refused without throwing', async () => {
+  const extract = async () => ({ claims: [] });
+  const draft = { title: 'sykkelverksted for hverdagen', html: '<p>sykkelverksted</p>' };
+  const noBrief = await acceptDraft(draft, { brief: null, extract });
+  assert.equal(noBrief.ok, false);
+  const bare = await acceptDraft({ title: 'x', html: Object.create(null) }, { brief: { keyword: 'x' }, extract });
+  assert.equal(bare.ok, false);
+  const bareTitle = await acceptDraft({ title: Object.create(null), html: '<p>x</p>' }, { brief: { keyword: 'x' }, extract });
+  assert.equal(bareTitle.ok, false);
+  const bareKeyword = await acceptDraft(draft, { brief: { keyword: Object.create(null) }, extract });
+  assert.equal(bareKeyword.ok, false);
+  assert.doesNotThrow(() => isRegulatedBrief(null));
+});

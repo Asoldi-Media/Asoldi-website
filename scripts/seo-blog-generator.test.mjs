@@ -734,3 +734,52 @@ test('two thousand earlier posts are compared from the newest three hundred with
   assert.equal(calls.length, 2);
   assert.ok(elapsed < 1500, String(elapsed));
 });
+
+test('a line break inside the keyword or a place is folded to one space before the prompt and the check', async () => {
+  const brief = { ...baseBrief, keyword: 'sykkel\nverksted', places: ['Sol\r\nvik'] };
+  const { llm, calls } = stubLlm(() => ({
+    data: goodDraft('sykkel verksted'), provider: 'claude', model: 'claude-haiku-5-5', usd: 0,
+  }));
+  const out = await generateBlogPost({ brief, llm, extract: cleanExtract });
+  assert.equal(out.ok, true, out.reason);
+  assert.equal(out.attempts, 1);
+  assert.equal(calls.length, 1);
+  const user = JSON.parse(calls[0].user);
+  assert.equal(user.keyword, 'sykkel verksted');
+  assert.deepEqual(user.places, ['Sol vik']);
+  assert.equal(out.post.keyword, 'sykkel verksted');
+});
+
+test('any truthy safe mode returns before a call, and a falsy one does not', async () => {
+  for (const safeMode of [true, 'true', 1, 'yes', {}]) {
+    const { llm, calls } = stubLlm(() => ({ data: goodDraft(), usd: 0 }));
+    const out = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract, safeMode });
+    assert.equal(out.ok, false);
+    assert.equal(out.reason, 'safe_mode');
+    assert.equal(calls.length, 0);
+  }
+  const { llm, calls } = stubLlm(() => ({ data: goodDraft(), usd: 0 }));
+  const out = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract, safeMode: false });
+  assert.equal(out.ok, true, out.reason);
+  assert.equal(calls.length, 1);
+});
+
+test('one three megabyte earlier post is read from its first 100 KB and costs under 500 ms', async () => {
+  const big = { title: 'Eldre', html: `<p>${Array.from({ length: 600000 }, (_, i) => `ord${i % 5000}`).join(' ')}</p>` };
+  assert.ok(big.html.length > 3000000);
+  const { llm } = stubLlm(() => ({ data: goodDraft(), usd: 0 }));
+  const start = Date.now();
+  const out = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract, sitePosts: [big], networkPosts: [big] });
+  const elapsed = Date.now() - start;
+  assert.equal(out.ok, true, out.reason);
+  assert.ok(elapsed < 500, String(elapsed));
+});
+
+test('a null brief does not throw in the prompt builder or the generator', async () => {
+  assert.doesNotThrow(() => buildBlogPrompt(null));
+  assert.doesNotThrow(() => buildBlogPrompt(undefined, { failures: null }));
+  const { llm, calls } = stubLlm(() => ({ data: goodDraft(), usd: 0 }));
+  const out = await generateBlogPost({ brief: null, llm, extract: cleanExtract });
+  assert.equal(out.ok, false);
+  assert.equal(calls.length, 0);
+});
