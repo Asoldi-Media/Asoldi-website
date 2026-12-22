@@ -1,5 +1,5 @@
 // Name, address and phone comparison for local listings (lib/seo-ops/nap-audit.js).
-// Synthetic business only: invented names, numbers and streets. No network.
+// Synthetic business only. Every phone number and postal code in this file is invented. No network.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -12,27 +12,28 @@ import {
   reviewLink,
 } from '../lib/seo-ops/nap-audit.js';
 
+// Invented subscriber numbers and postal codes, not a real listing.
 const BANK = {
   source: 'bank',
   name: 'Ægir Båt ENK',
-  phone: '+47 22 33 44 55',
+  phone: '+47 99 91 10 01',
   street: 'Øvre Fjord gt. 4',
-  postalCode: '9901',
+  postalCode: '9999',
   city: 'Kvitelv',
 };
 
 test('Norwegian numbers in common spellings become E.164, and bad ones do not', () => {
-  assert.equal(normalizePhoneE164('+47 22 33 44 55'), '+4722334455');
-  assert.equal(normalizePhoneE164('0047 22334455'), '+4722334455');
-  assert.equal(normalizePhoneE164('22 33 44 55'), '+4722334455');
-  assert.equal(normalizePhoneE164('(+47) 912 34 567'), '+4791234567');
-  assert.equal(normalizePhoneE164('+46 70 123 45 67'), '+46701234567');
+  assert.equal(normalizePhoneE164('+47 99 91 10 01'), '+4799911001');
+  assert.equal(normalizePhoneE164('0047 99911001'), '+4799911001');
+  assert.equal(normalizePhoneE164('99 91 10 01'), '+4799911001');
+  assert.equal(normalizePhoneE164('(+47) 99 88 77 66'), '+4799887766');
+  assert.equal(normalizePhoneE164('+46 70 000 00 01'), '+46700000001');
   assert.equal(normalizePhoneE164(''), null);
   assert.equal(normalizePhoneE164('ikke et nummer'), null);
   assert.equal(normalizePhoneE164('+47 1234567'), null);
-  assert.equal(normalizePhoneE164('+47 22 33 44 55 6'), null);
+  assert.equal(normalizePhoneE164('+47 99 91 10 01 6'), null);
   assert.equal(normalizePhoneE164('1234567'), null);
-  assert.equal(normalizePhoneE164('22334455', 'SE'), null);
+  assert.equal(normalizePhoneE164('99911001', 'SE'), null);
 });
 
 test('name and address spellings fold to one key', () => {
@@ -57,9 +58,9 @@ test('a phone mismatch is inconsistent and names the field and the source', () =
     {
       source: 'directory:kvitelv-katalog',
       name: 'Aegir Baat',
-      phone: '912 34 567',
+      phone: '99 88 77 66',
       street: 'Ovre Fjord gate 4',
-      postalCode: '9901',
+      postalCode: '9999',
       city: 'Kvitelv',
     },
   ]);
@@ -67,29 +68,30 @@ test('a phone mismatch is inconsistent and names the field and the source', () =
   assert.equal(result.fields.name, 'consistent');
   assert.equal(result.fields.phone, 'inconsistent');
   assert.equal(result.fields.address, 'consistent');
+  assert.equal(result.fields.postalCode, 'consistent');
   assert.deepEqual(result.mismatches, [{
     field: 'phone',
     source: 'directory:kvitelv-katalog',
-    expected: '+4722334455',
-    found: '+4791234567',
+    expected: '+4799911001',
+    found: '+4799887766',
   }]);
 });
 
 test('spelling variants of the same number and address are consistent', () => {
   const result = compareNap([
-    { source: 'site', ...BANK, phone: '22 33 44 55', street: 'Ovre Fjord gate 4' },
+    { source: 'site', ...BANK, phone: '99 91 10 01', street: 'Ovre Fjord gate 4' },
     BANK,
     {
       source: 'gbp',
       name: 'Aegir Baat',
-      phone: '004722334455',
+      phone: '004799911001',
       street: 'Øvre Fjord gt. 4',
-      postalCode: '9901',
+      postalCode: '9999',
       city: 'Kvitelv',
     },
   ]);
   assert.equal(result.status, 'consistent');
-  assert.deepEqual(result.fields, { name: 'consistent', phone: 'consistent', address: 'consistent' });
+  assert.deepEqual(result.fields, { name: 'consistent', phone: 'consistent', address: 'consistent', postalCode: 'consistent' });
   assert.deepEqual(result.mismatches, []);
 });
 
@@ -97,7 +99,7 @@ test('fewer than two sources is insufficient', () => {
   const result = compareNap([BANK]);
   assert.equal(result.status, 'insufficient');
   assert.deepEqual(result.mismatches, []);
-  assert.deepEqual(result.fields, { name: 'insufficient', phone: 'insufficient', address: 'insufficient' });
+  assert.deepEqual(result.fields, { name: 'insufficient', phone: 'insufficient', address: 'insufficient', postalCode: 'insufficient' });
   assert.equal(compareNap([]).status, 'insufficient');
 });
 
@@ -109,11 +111,11 @@ test('a local business inside @graph is found, and a plain page is not', () => {
       {
         '@type': ['https://schema.org/Restaurant', 'FoodEstablishment'],
         name: 'Fjordbrygg\u0000 AS',
-        telephone: '(+47) 22 33 44 55',
+        telephone: '(+47) 99 91 10 01',
         address: {
           '@type': 'PostalAddress',
           streetAddress: 'Fjordgata 4',
-          postalCode: '9901',
+          postalCode: '9999',
           addressLocality: 'Kvitelv',
         },
       },
@@ -121,9 +123,9 @@ test('a local business inside @graph is found, and a plain page is not', () => {
   });
   assert.deepEqual(found, {
     name: 'Fjordbrygg AS',
-    phone: '(+47) 22 33 44 55',
+    phone: '(+47) 99 91 10 01',
     street: 'Fjordgata 4',
-    postalCode: '9901',
+    postalCode: '9999',
     city: 'Kvitelv',
   });
   assert.equal(extractNapFromJsonLd({ '@type': 'WebSite', name: 'Ignore' }), null);
@@ -132,13 +134,13 @@ test('a local business inside @graph is found, and a plain page is not', () => {
     mainEntity: {
       '@type': 'https://schema.org/ClothingStore',
       name: { '@value': 'Nordkles' },
-      telephone: '22 33 44 66',
-      address: { streetAddress: 'Kai 1', postalCode: '9902', addressLocality: 'Nordvik' },
+      telephone: '11 22 33 44',
+      address: { streetAddress: 'Kai 1', postalCode: '9998', addressLocality: 'Nordvik' },
     },
   });
   assert.equal(store.name, 'Nordkles');
   assert.equal(store.city, 'Nordvik');
-  assert.equal(store.phone, '22 33 44 66');
+  assert.equal(store.phone, '11 22 33 44');
 });
 
 test('copied listing text is capped and has no control characters', () => {
@@ -229,8 +231,8 @@ test('a 2 MB hostile string finishes quickly and the result is deterministic', (
     link: reviewLink(hostile),
     eligibility: localPackEligibility({ scope: 'local', hasPublicAddress: false, serviceAreas: [], isOnlineStore: false }),
     compare: compareNap([
-      { source: 'bank', name: hostile, phone: hostile, street: hostile, postalCode: '9901', city: 'Kvitelv' },
-      { source: 'site', name: 'Ægir Båt ENK', phone: '22 33 44 55', street: 'Øvre Fjordgt. 4', postalCode: '9901', city: 'Kvitelv' },
+      { source: 'bank', name: hostile, phone: hostile, street: hostile, postalCode: '9999', city: 'Kvitelv' },
+      { source: 'site', name: 'Ægir Båt ENK', phone: '99 91 10 01', street: 'Øvre Fjordgt. 4', postalCode: '9999', city: 'Kvitelv' },
     ]),
   };
   const elapsed = Date.now() - started;
@@ -248,12 +250,224 @@ test('a 2 MB hostile string finishes quickly and the result is deterministic', (
     link: reviewLink(hostile),
     eligibility: localPackEligibility({ scope: 'local', hasPublicAddress: false, serviceAreas: [], isOnlineStore: false }),
     compare: compareNap([
-      { source: 'bank', name: hostile, phone: hostile, street: hostile, postalCode: '9901', city: 'Kvitelv' },
-      { source: 'site', name: 'Ægir Båt ENK', phone: '22 33 44 55', street: 'Øvre Fjordgt. 4', postalCode: '9901', city: 'Kvitelv' },
+      { source: 'bank', name: hostile, phone: hostile, street: hostile, postalCode: '9999', city: 'Kvitelv' },
+      { source: 'site', name: 'Ægir Båt ENK', phone: '99 91 10 01', street: 'Øvre Fjordgt. 4', postalCode: '9999', city: 'Kvitelv' },
     ]),
   };
   assert.deepEqual(twice, once);
   const cycle = { '@type': 'WebPage' };
   cycle.mainEntity = cycle;
   assert.equal(extractNapFromJsonLd(cycle), null);
+});
+
+test('street suffixes, oe spelling, unit letters and floor marks fold together', () => {
+  const stem = normalizeAddress('Stor gata 5');
+  assert.equal(stem, normalizeAddress('Storgata 5'));
+  assert.equal(stem, normalizeAddress('Storgt. 5'));
+  assert.equal(stem, normalizeAddress('Stor gaten 5'));
+  assert.equal(stem, normalizeAddress('Stor gate 5'));
+  assert.equal(normalizeAddress('Bjornveien 1'), normalizeAddress('Bjoernveien 1'));
+  assert.equal(normalizeAddress('Bjornveien 1'), normalizeAddress('Bjørnveien 1'));
+  assert.equal(normalizeAddress('Bjornveien 1'), normalizeAddress('Bjornvei 1'));
+  assert.equal(normalizeAddress('Bjornveien 1'), normalizeAddress('Bjorn veg 1'));
+  assert.equal(normalizeAddress('Bjornveien 1'), normalizeAddress('Bjornvegen 1'));
+  assert.equal(normalizeAddress('Bjornveien 1'), normalizeAddress('Bjorn vn. 1'));
+  assert.equal(normalizeAddress('Torget pl. 3'), normalizeAddress('Torget plass 3'));
+  assert.equal(normalizeAddress('Storgata 1 B'), normalizeAddress('Storgata 1B'));
+  assert.equal(normalizeAddress('Storgata 1B etg'), normalizeAddress('Storgt. 1 B'));
+  assert.equal(normalizeAddress('Storgata 2. etg'), normalizeAddress('Storgata 2 etg'));
+});
+
+test('ans, da, sa and nuf drop off the end of a name the way as does', () => {
+  assert.equal(normalizeName('Brygge ANS'), 'brygge');
+  assert.equal(normalizeName('Brygge DA'), 'brygge');
+  assert.equal(normalizeName('Brygge SA'), 'brygge');
+  assert.equal(normalizeName('Brygge NUF'), 'brygge');
+});
+
+test('labels, extensions, a trunk zero and a bare 47 prefix still match one Norwegian number', () => {
+  assert.equal(normalizePhoneE164('Tlf: 99 91 10 01'), '+4799911001');
+  assert.equal(normalizePhoneE164('tel: 99 91 10 01'), '+4799911001');
+  assert.equal(normalizePhoneE164('Telefon 99 91 10 01'), '+4799911001');
+  assert.equal(normalizePhoneE164('99 91 10 01 ext 2'), '+4799911001');
+  assert.equal(normalizePhoneE164('99 91 10 01 ekst. 12'), '+4799911001');
+  assert.equal(normalizePhoneE164('+47 (0)99 91 10 01'), '+4799911001');
+  assert.equal(normalizePhoneE164('47 99 91 10 01'), '+4799911001');
+  assert.equal(normalizePhoneE164('12345678'), null);
+  assert.equal(normalizePhoneE164('+47 12345678'), null);
+});
+
+test('a field with two numbers matches either, and an extension is not the second number', () => {
+  const either = compareNap([
+    BANK,
+    {
+      source: 'site',
+      name: 'Aegir Baat',
+      phone: '99 88 77 66 / 99 91 10 01',
+      street: 'Ovre Fjord gate 4',
+      postalCode: '9999',
+      city: 'Kvitelv',
+    },
+  ]);
+  assert.equal(either.status, 'consistent');
+  assert.equal(either.fields.phone, 'consistent');
+  const extension = compareNap([
+    { source: 'bank', name: 'Fjordbrygg', phone: '99 91 10 01', street: 'Storgata 1', postalCode: '9999', city: 'Kvitelv' },
+    { source: 'site', name: 'Fjordbrygg', phone: '99 91 10 01 ext 4', street: 'Storgata 1', postalCode: '9999', city: 'Kvitelv' },
+  ]);
+  assert.equal(extension.fields.phone, 'consistent');
+  const country = compareNap([
+    { source: 'bank', name: 'Fjordbrygg', phone: '+47 99 91 10 01', street: 'Storgata 1', postalCode: '9999', city: 'Kvitelv' },
+    { source: 'site', name: 'Fjordbrygg', phone: '47 99 91 10 01', street: 'Storgata 1', postalCode: '9999', city: 'Kvitelv' },
+  ]);
+  assert.equal(country.fields.phone, 'consistent');
+  const fake = compareNap([
+    { source: 'bank', name: 'Fjordbrygg', phone: '12345678', street: 'Storgata 1', postalCode: '9999', city: 'Kvitelv' },
+    { source: 'site', name: 'Fjordbrygg', phone: '12345678', street: 'Storgata 1', postalCode: '9999', city: 'Kvitelv' },
+  ]);
+  assert.equal(fake.fields.phone, 'insufficient');
+});
+
+test('postal codes are compared on their own after the country prefix and short numbers are padded', () => {
+  const same = compareNap([
+    { source: 'bank', name: 'Fjordbrygg', phone: '99 91 10 01', street: 'Storgata 5', postalCode: '150', city: 'Kvitelv' },
+    { source: 'site', name: 'Fjordbrygg', phone: '99 91 10 01', street: 'Stor gata 5', postalCode: 'NO-0150', city: 'Kvitelv' },
+    { source: 'gbp', name: 'Fjordbrygg', phone: '99 91 10 01', street: 'Storgt. 5', postalCode: 'N-150', city: 'Kvitelv' },
+  ]);
+  assert.equal(same.status, 'consistent');
+  assert.equal(same.fields.address, 'consistent');
+  assert.equal(same.fields.postalCode, 'consistent');
+  const differ = compareNap([
+    { source: 'bank', name: 'Fjordbrygg', phone: '99 91 10 01', street: 'Storgata 5', postalCode: '9999', city: 'Kvitelv' },
+    { source: 'site', name: 'Fjordbrygg', phone: '99 91 10 01', street: 'Storgata 5', postalCode: '9998', city: 'Kvitelv' },
+  ]);
+  assert.equal(differ.fields.address, 'consistent');
+  assert.equal(differ.fields.postalCode, 'inconsistent');
+  assert.equal(differ.status, 'inconsistent');
+  assert.deepEqual(differ.mismatches, [{
+    field: 'postalCode',
+    source: 'site',
+    expected: '9999',
+    found: '9998',
+  }]);
+});
+
+test('a truth source with a blank field is insufficient for that field', () => {
+  const result = compareNap([
+    { source: 'bank', name: 'Fjordbrygg', phone: '', street: 'Storgata 1', postalCode: '', city: 'Kvitelv' },
+    { source: 'site', name: 'Fjordbrygg', phone: '', street: 'Storgata 1', postalCode: '9999', city: 'Kvitelv' },
+  ]);
+  assert.equal(result.fields.name, 'consistent');
+  assert.equal(result.fields.phone, 'insufficient');
+  assert.equal(result.fields.address, 'consistent');
+  assert.equal(result.fields.postalCode, 'insufficient');
+  assert.equal(result.status, 'insufficient');
+  assert.deepEqual(result.mismatches, []);
+  const noBank = compareNap([
+    { source: 'site', name: 'Fjordbrygg', phone: '99 91 10 01', street: 'Storgata 1', postalCode: '9999', city: 'Kvitelv' },
+    { source: 'gbp', name: 'Other', phone: '99 91 10 01', street: 'Storgata 1', postalCode: '9999', city: 'Kvitelv' },
+  ]);
+  assert.equal(noBank.fields.name, 'inconsistent');
+  assert.equal(noBank.mismatches[0].expected, 'fjordbrygg');
+});
+
+test('local business subtypes and an organization with a postal address are read', () => {
+  const plumber = extractNapFromJsonLd({
+    '@type': 'Plumber',
+    name: 'Ror A',
+    telephone: '55 66 77 88',
+    address: { '@type': 'PostalAddress', streetAddress: 'Rorveien 2', postalCode: '9997', addressLocality: 'Kvitelv' },
+  });
+  assert.equal(plumber.name, 'Ror A');
+  assert.equal(plumber.phone, '55 66 77 88');
+  assert.equal(plumber.postalCode, '9997');
+  const org = extractNapFromJsonLd({
+    '@type': 'https://schema.org/Organization',
+    name: 'Fjordlag',
+    telephone: '12 12 12 12',
+    address: { '@type': 'PostalAddress', streetAddress: 'Kaia 4', postalCode: '9993', addressLocality: 'Kvitelv' },
+  });
+  assert.equal(org.name, 'Fjordlag');
+  assert.equal(org.street, 'Kaia 4');
+  assert.equal(extractNapFromJsonLd({ '@type': 'Organization', name: 'No Address', telephone: '12 12 12 12' }), null);
+  assert.equal(extractNapFromJsonLd({ '@type': 'LocalBusiness' }), null);
+  assert.equal(extractNapFromJsonLd({ '@type': 'Restaurant', name: '', telephone: '', address: {} }), null);
+});
+
+test('a node with address and phone beats a name-only node, and a graph root beats an about list', () => {
+  const fuller = extractNapFromJsonLd({
+    '@graph': [
+      { '@type': 'Plumber', name: 'Bare Name' },
+      {
+        '@type': 'Electrician',
+        name: 'Full Trade',
+        telephone: '55 66 77 88',
+        address: { '@type': 'PostalAddress', streetAddress: 'Storgata 9', postalCode: '9997', addressLocality: 'Kvitelv' },
+      },
+    ],
+  });
+  assert.equal(fuller.name, 'Full Trade');
+  const graph = extractNapFromJsonLd({
+    '@graph': [
+      {
+        '@type': 'WebPage',
+        about: {
+          '@type': 'Dentist',
+          name: 'About Dentist',
+          telephone: '44 55 66 77',
+          address: { '@type': 'PostalAddress', streetAddress: 'Aboutveien 1', postalCode: '9996', addressLocality: 'Kvitelv' },
+        },
+      },
+      {
+        '@type': 'Dentist',
+        name: 'Graph Dentist',
+        telephone: '33 44 55 66',
+        address: { '@type': 'PostalAddress', streetAddress: 'Graphveien 2', postalCode: '9995', addressLocality: 'Kvitelv' },
+      },
+    ],
+  });
+  assert.equal(graph.name, 'Graph Dentist');
+  const aboutWins = extractNapFromJsonLd({
+    '@graph': [
+      { '@type': 'Bakery', name: 'Name Only Bakery' },
+      {
+        '@type': 'WebPage',
+        about: {
+          '@type': 'Bakery',
+          name: 'Full Bakery',
+          telephone: '66 77 88 99',
+          address: { '@type': 'PostalAddress', streetAddress: 'Bakeveien 3', postalCode: '9994', addressLocality: 'Kvitelv' },
+        },
+      },
+    ],
+  });
+  assert.equal(aboutWins.name, 'Full Bakery');
+});
+
+test('a public address keeps a local or regional shop eligible when it also sells online', () => {
+  const shop = localPackEligibility({
+    scope: 'local',
+    hasPublicAddress: true,
+    serviceAreas: [],
+    isOnlineStore: true,
+  });
+  assert.equal(shop.eligible, true);
+  assert.equal(shop.reason, 'public-address');
+  assert.deepEqual(shop.checklist, []);
+  const regional = localPackEligibility({
+    scope: 'regional',
+    hasPublicAddress: true,
+    serviceAreas: [],
+    isOnlineStore: true,
+  });
+  assert.equal(regional.eligible, true);
+  assert.equal(regional.reason, 'public-address');
+  const unknown = localPackEligibility({
+    scope: '',
+    hasPublicAddress: true,
+    serviceAreas: [],
+    isOnlineStore: true,
+  });
+  assert.equal(unknown.eligible, true);
+  assert.equal(unknown.reason, 'public-address');
 });
