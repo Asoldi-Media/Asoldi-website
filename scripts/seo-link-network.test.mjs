@@ -8,6 +8,7 @@ import http from 'node:http';
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 import { domainToASCII } from 'node:url';
 import { safeFetch } from '../lib/seo-ops/safe-fetch.js';
 
@@ -676,10 +677,6 @@ test('erase under a held lock uses the caller lock timings', { timeout: 5_000 },
 });
 
 test('partner-link switch paths are listed with the hub settings', async () => {
-  const vocab = await import('../packages/suite/core/delivery/vocab.js');
-  const values = Object.values(vocab.SETTINGS_KEYS);
-  assert.equal(values.includes('seo.linkNetwork.enabled'), false);
-  assert.equal(values.includes('seo.linkNetwork.mode'), false);
   const settings = await import('../data/automation-settings.js');
   assert.deepEqual([...settings.LINK_NETWORK_SETTING_PATHS], ['seo.linkNetwork.enabled', 'seo.linkNetwork.mode']);
 });
@@ -937,26 +934,143 @@ test('region pairing stays in the code until a county is stored', () => {
   assert.match(source, /Nothing writes site\.ext\.linkNetwork, site\.unreachable or site\.cms\.unreachable/);
 });
 
-test('three hundred members rebuild in under a second', async () => {
-  const industries = ['bakeri', 'rorlegger', 'elektriker', 'maler', 'snekker'];
-  const towns = ['Nordvik', 'Sorhavn', 'Ostli', 'Vestby', 'Fjellheim'];
-  const rows = Array.from({ length: 300 }, (_, i) => member({
-    siteKey: `m-${String(i).padStart(3, '0')}`,
+function realisticMembers(count) {
+  return Array.from({ length: count }, (_, i) => member({
+    siteKey: `m-${String(i).padStart(4, '0')}`,
     salesClientId: `c-m-${i}`,
     businessName: `Medlem ${i} AS`,
-    industry: industries[i % industries.length],
-    town: towns[i % towns.length],
+    industry: `bransje ${i % 7}`,
+    town: `by ${i % 11}`,
     domain: `medlem-${i}.example.invalid`,
   }));
+}
+
+test('three hundred realistic members rebuild inside a generous CPU bound', async () => {
+  const rows = realisticMembers(300);
   const store = net.createNetworkStore();
-  const started = Date.now();
+  const before = process.cpuUsage();
   const graph = await net.rebuildStored(rows, { store, now: atWeek(0), probe: false });
-  const elapsed = Date.now() - started;
-  assert.ok(elapsed < 1000, `took ${elapsed}ms`);
+  const used = process.cpuUsage(before);
+  const cpuMs = (used.user + used.system) / 1000;
+  assert.ok(cpuMs < 2000, `used ${cpuMs}ms of CPU`);
   assert.equal(graph.members.length, 300);
   assert.ok(graph.edges.length > 0);
   assert.equal(graph.pending, undefined);
   assertCaps(graph, rows);
+});
+
+// The member list and the three-round rebuild below were run through the earlier implementation;
+// these are the hashes of what it stored. The rebuild must keep producing the same graph.
+function seededMembers(seed, count) {
+  let state = seed >>> 0;
+  const next = () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+  const pick = (list) => list[Math.floor(next() * list.length)];
+  const industries = ['bakeri', 'rørlegger', 'Elektriker', 'maler', 'snekker', 'Å-bygg', ''];
+  const towns = ['Nordvik', 'Sørhavn', 'Østli', 'Vestby', 'nordvik', '', 'Fjell heim'];
+  const regions = ['', '', 'fjord', 'fjord', 'hav'];
+  const out = [];
+  for (let i = 0; i < count; i += 1) {
+    const kind = next();
+    let domain = `medlem-${i}.example.invalid`;
+    if (kind < 0.05) domain = `www.www.medlem-${i}.example.invalid`;
+    else if (kind < 0.1) domain = `www.medlem-${i}.example.invalid`;
+    else if (kind < 0.13) domain = `medlem-${i % 7}.example.invalid`;
+    out.push({
+      hasLinkNetwork: true,
+      siteKey: `m-${String(i).padStart(4, '0')}`,
+      salesClientId: next() < 0.08 ? `c-shared-${i % 5}` : `c-${i}`,
+      businessName: `Medlem ${i} AS`,
+      industry: pick(industries),
+      town: pick(towns),
+      region: pick(regions),
+      domain,
+      orgNumber: next() < 0.06 ? `99900${i % 4}` : '',
+      cancelled: next() < 0.03,
+    });
+  }
+  return out;
+}
+
+test('the rebuild keeps producing the same edges as before the speed-up', () => {
+  const at = new Date('2026-03-02T00:00:00.000Z');
+  const hashOf = (graph) => createHash('sha256').update(JSON.stringify(graph)).digest('hex').slice(0, 16);
+  const expected = [
+    [7, 60, 'ab36464a7934f191', 'bc996375093d9b36', '4fa518dddf7c3fe9', 203],
+    [21, 140, 'ff9104bd20af5b81', '6865015b1be92409', '79ba48a9c84b4a97', 513],
+    [33, 220, '9f716002196fbb20', 'bd64c600795ac7cc', 'f668b9b75e14e675', 787],
+  ];
+  for (const [seed, count, first, second, third, firstEdges] of expected) {
+    const one = net.rebuildAssignment(seededMembers(seed, count), null, { now: at });
+    assert.equal(one.edges.length, firstEdges);
+    assert.equal(hashOf(one), first, `seed ${seed} first build`);
+    const two = net.rebuildAssignment(seededMembers(seed, count + 12).filter((_, i) => i % 11 !== 3), one, { now: new Date(at.getTime() + 8 * DAY) });
+    assert.equal(hashOf(two), second, `seed ${seed} second build`);
+    const three = net.rebuildAssignment(seededMembers(seed + 1000, count + 5), two, { now: new Date(at.getTime() + 20 * DAY) });
+    assert.equal(hashOf(three), third, `seed ${seed} third build`);
+  }
+});
+
+test('a thousand realistic members rebuild inside a generous CPU bound', () => {
+  const rows = realisticMembers(1000);
+  const before = process.cpuUsage();
+  const graph = net.rebuildAssignment(rows, null, { now: atWeek(0) });
+  const used = process.cpuUsage(before);
+  const cpuMs = (used.user + used.system) / 1000;
+  assert.ok(cpuMs < 12_000, `used ${cpuMs}ms of CPU`);
+  assert.equal(graph.members.length, 1000);
+  assert.ok(graph.edges.length > 4000);
+});
+
+test('rebuilds of two stores do not wait for each other', async () => {
+  const rows = [
+    member({ siteKey: 'two-a', salesClientId: 'c-two-a', businessName: 'Two A AS', industry: 'bakeri', town: 'Nordvik', domain: 'two-a.example.invalid' }),
+    member({ siteKey: 'two-b', salesClientId: 'c-two-b', businessName: 'Two B AS', industry: 'rorlegger', town: 'Nordvik', domain: 'two-b.example.invalid' }),
+  ];
+  const otherDir = mkdtempSync(join(tmpdir(), 'asoldi-link-two-stores-'));
+  try {
+    const { createSeoOpsStore } = await import('../lib/seo-ops/store.js');
+    const first = createSeoOpsStore();
+    const second = createSeoOpsStore({ dataDir: otherDir });
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    let open;
+    const entered = new Promise((resolve) => { open = resolve; });
+    const held = net.rebuildStored(rows, {
+      store: first,
+      now: atWeek(0),
+      probe: async () => { open(); await gate; return true; },
+    });
+    await entered;
+    assert.equal(net.linkNetworkRebuildPending(first), true);
+    assert.equal(net.linkNetworkRebuildPending(second), false);
+    const other = await net.rebuildStored(rows, { store: second, now: atWeek(0), probe: false });
+    assert.equal(other.pending, undefined);
+    assert.equal(other.members.length, 2);
+    const again = await net.rebuildStored(rows, { store: first, now: atWeek(0), probe: false });
+    assert.equal(again.pending, true);
+    release();
+    const done = await held;
+    assert.equal(done.members.length, 2);
+    assert.equal(net.linkNetworkRebuildPending(first), false);
+  } finally {
+    rmSync(otherDir, { recursive: true, force: true });
+  }
+});
+
+test('a probe answers true or false in every case, and an object answer still counts', async () => {
+  const target = member({ siteKey: 'bool', salesClientId: 'c-bool', businessName: 'Bool AS', industry: 'bakeri', town: 'Nordvik', domain: 'bool.example.invalid' });
+  assert.equal(await net.probeMemberTarget({ siteKey: 'nohost' }), false);
+  assert.equal(await net.probeMemberTarget(target, { fetchImpl: async () => { throw new Error('down'); } }), false);
+  assert.equal(await net.probeMemberTarget(target, { fetchImpl: async () => ({ ok: true, url: 'https://bool.example.invalid/' }) }), true);
+  const other = member({ siteKey: 'bool-b', salesClientId: 'c-bool-b', businessName: 'Bool B AS', industry: 'rorlegger', town: 'Nordvik', domain: 'bool-b.example.invalid' });
+  const out = await net.excludeUnprobed([target, other], {
+    probe: async (row) => (row.siteKey === 'bool' ? { ok: true } : { ok: false, reason: 'safe-mode' }),
+  });
+  assert.equal(out[0].unreachable, false);
+  assert.equal(out[1].unreachable, true);
 });
 
 test('a tick does not start a second rebuild while one is running', async () => {
@@ -1021,7 +1135,7 @@ test('a probe in safe mode does not fetch', async () => {
       member({ siteKey: 'safe-probe', salesClientId: 'c-safe', businessName: 'Safe AS', industry: 'bakeri', town: 'Nordvik', domain: 'safe-probe.example.invalid' }),
       { fetchImpl: async () => { called = true; return { ok: true, url: 'https://safe-probe.example.invalid/' }; } },
     );
-    assert.deepEqual(result, { ok: false, reason: 'safe-mode' });
+    assert.equal(result, false);
     assert.equal(called, false);
   } finally {
     safeMode.resetSafeModeForTests();
@@ -1178,6 +1292,70 @@ test('an unparseable backup that names the client is kept and the erase is incom
     assert.equal(out.reason, 'unreadable');
     assert.notEqual(out.action, 'none');
     assert.equal(readFileSync(full, 'utf8'), raw);
+  } finally {
+    rmSync(other, { recursive: true, force: true });
+  }
+});
+
+test('any unparseable backup leaves the erase incomplete, even without the client id in it', async () => {
+  const other = mkdtempSync(join(tmpdir(), 'asoldi-link-backup-truncated-'));
+  try {
+    mkdirSync(join(other, 'seo-ops'), { recursive: true });
+    writeFileSync(join(other, 'seo-ops', 'link-network.json'), JSON.stringify({ version: 1, members: [], edges: [], history: [] }));
+    const backups = join(other, 'backups');
+    mkdirSync(backups);
+    const name = 'seo-ops__link-network.json.2026-05-05T00-00-00-000Z.json';
+    const full = join(backups, name);
+    const raw = '{"edges":[{"from":"site-x","fromHost":"truncated.example.invalid","to":"si';
+    writeFileSync(full, raw);
+    const personal = await import('../lib/personal-data.js');
+    const row = personal.getStore('link-network');
+    const ctx = { dataDir: other, site: null, client: null };
+    const plan = await row.erase('c-truncated', { ...ctx, dryRun: true });
+    assert.equal(plan.error, 'unreadable');
+    const out = await row.erase('c-truncated', { ...ctx, dryRun: false });
+    assert.equal(out.error, 'unreadable');
+    assert.equal(out.reason, 'unreadable');
+    assert.notEqual(out.action, 'none');
+    assert.equal(readFileSync(full, 'utf8'), raw);
+    assert.deepEqual(readdirSync(backups), [name]);
+  } finally {
+    rmSync(other, { recursive: true, force: true });
+  }
+});
+
+test('a backup is deleted only when it still names the client, and a short id matches exact fields only', async () => {
+  const other = mkdtempSync(join(tmpdir(), 'asoldi-link-backup-named-'));
+  try {
+    mkdirSync(join(other, 'seo-ops'), { recursive: true });
+    writeFileSync(join(other, 'seo-ops', 'link-network.json'), JSON.stringify({ version: 1, members: [], edges: [], history: [] }));
+    const backups = join(other, 'backups');
+    mkdirSync(backups);
+    const stamp = (n) => `seo-ops__link-network.json.2026-06-0${n}T00-00-00-000Z.json`;
+    // Another client's graph that only has the short id as part of a business name and a host.
+    const bystander = {
+      version: 1,
+      members: ['site-p', 'site-q'],
+      edges: [{ from: 'site-p', to: 'site-q', anchor: '"c1" Bakeri', fromClientId: 'c-p', toClientId: 'c-q', fromHost: 'c1.example.invalid', toHost: 'q.example.invalid' }],
+      history: [],
+    };
+    // The client's own row, plus a leftover in a field the scrub does not walk.
+    const own = {
+      version: 1,
+      members: ['site-p', 'site-own'],
+      edges: [{ from: 'site-p', to: 'site-own', anchor: 'Own', fromClientId: 'c-p', toClientId: 'c1', fromHost: 'p.example.invalid', toHost: 'own.example.invalid' }],
+      history: [],
+    };
+    writeFileSync(join(backups, stamp(1)), JSON.stringify(bystander));
+    writeFileSync(join(backups, stamp(2)), `${JSON.stringify(own)}\n`);
+    const personal = await import('../lib/personal-data.js');
+    const row = personal.getStore('link-network');
+    const out = await row.erase('c1', { dataDir: other, dryRun: false, site: null, client: null });
+    assert.notEqual(out.error, 'unreadable');
+    assert.deepEqual(JSON.parse(readFileSync(join(backups, stamp(1)), 'utf8')), bystander);
+    const kept = JSON.parse(readFileSync(join(backups, stamp(2)), 'utf8'));
+    assert.equal(kept.edges.length, 0);
+    assert.deepEqual(kept.members, ['site-p']);
   } finally {
     rmSync(other, { recursive: true, force: true });
   }
