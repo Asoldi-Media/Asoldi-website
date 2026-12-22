@@ -700,7 +700,6 @@ test('a floor is dropped only as a whole phrase, and a lone letter after a numbe
   assert.equal(normalizeAddress('Storgata 5 2nd floor'), stem);
   assert.equal(normalizeAddress('Storgata 5 3rd floor'), stem);
   assert.equal(normalizeAddress('Storgata 5 2etg'), stem);
-  assert.equal(normalizeAddress('Storgata 2. etasje'), normalizeAddress('Storgata'));
   assert.equal(normalizeAddress('Storgata etasje'), 'storgate etasje');
   assert.equal(normalizeAddress('Storgata 5 i Oslo'), 'storgate 5 i oslo');
   assert.notEqual(normalizeAddress('Storgata 5 i Oslo'), normalizeAddress('Storgata 5I Oslo'));
@@ -722,4 +721,59 @@ test('any Online type in a type array makes the node non-local', () => {
     assert.equal(extractNapFromJsonLd({ '@type': type, name: 'Nettbutikk', telephone: '99 91 10 01', address: FULL_ADDRESS }), null, JSON.stringify(type));
   }
   assert.equal(extractNapFromJsonLd({ '@type': ['Store', 'Plumber'], name: 'Fysisk', telephone: '99 91 10 01', address: FULL_ADDRESS }).name, 'Fysisk');
+});
+
+// ---- Fourth fix round ----
+
+test('a floor phrase is dropped only after a house number', () => {
+  assert.equal(normalizeAddress('Storgata 5, Etasje 2'), normalizeAddress('Storgata 5'));
+  assert.notEqual(normalizeAddress('Storgata 5, Etasje 2'), normalizeAddress('Storgata 2'));
+  assert.equal(normalizeAddress('Storgata 12 etg'), 'storgate 12 etg');
+  assert.equal(normalizeAddress('Storgata 2. etasje'), 'storgate 2 etasje');
+  assert.equal(normalizeAddress('Gate 1 floor 2'), normalizeAddress('Gate 1'));
+  assert.notEqual(normalizeAddress('Gate 1 floor 2'), normalizeAddress('Gate 2'));
+  assert.equal(normalizeAddress('Storgata 5 2. etasje'), normalizeAddress('Storgata 5'));
+  assert.equal(normalizeAddress('Storgata 5 2nd floor'), normalizeAddress('Storgata 5'));
+  assert.equal(normalizeAddress('Storgata 5B etasje 3'), normalizeAddress('Storgata 5B'));
+});
+
+test('a full top-level root beats a page entity, and a related publisher is a last-resort fallback', () => {
+  const full = (name) => ({ '@type': 'Plumber', name, telephone: '22 00 00 11', address: FULL_ADDRESS });
+  const found = extractNapFromJsonLd([full('Top Root'), { '@type': 'WebPage', mainEntity: full('Page Entity') }]);
+  assert.equal(found.name, 'Top Root');
+  const org = { '@type': 'Organization', name: 'Yoast Org', telephone: '22 00 00 12', address: FULL_ADDRESS };
+  for (const key of ['publisher', 'provider', 'author', 'brand']) {
+    const only = extractNapFromJsonLd({ '@type': 'WebSite', [key]: org });
+    assert.equal(only && only.name, 'Yoast Org', key);
+    const withRoot = extractNapFromJsonLd({ '@graph': [{ '@type': 'WebSite', [key]: org }, { '@type': 'Plumber', name: 'Name Root' }] });
+    assert.equal(withRoot.name, 'Name Root', key);
+  }
+  const partial = extractNapFromJsonLd({ '@type': 'WebSite', publisher: { '@type': 'Organization', name: 'Half', address: FULL_ADDRESS } });
+  assert.equal(partial, null);
+  assert.equal(extractNapFromJsonLd({ '@type': 'Event', location: org }), null);
+});
+
+test('a denied phone label skips to the next separator, and its variants are caught', () => {
+  assert.equal(normalizePhoneE164('Fax 22 00 00 02, Tlf 22 00 00 01'), '+4722000001');
+  assert.equal(normalizePhoneE164('Faks 22 00 00 02 / Tlf 22 00 00 01'), '+4722000001');
+  assert.equal(normalizePhoneE164('Fax/Tlf 22 00 00 01'), '+4722000001');
+  assert.equal(normalizePhoneE164('Fax: 22 00 00 02; Mobil: 22 00 00 01'), '+4722000001');
+  assert.equal(normalizePhoneE164('Fax 22 00 00 02\nTlf 22 00 00 01'), '+4722000001');
+  for (const label of ['Faksnr', 'Faxnummer', 'Telefaks', 'Organisasjonsnummer', 'Kontonummer', 'Vippsnr', 'F']) {
+    assert.equal(normalizePhoneE164(`${label}: 22 00 00 01`), null, label);
+  }
+  const truth = { source: 'bank', name: 'Fjordbrygg', phone: '22 00 00 01', street: 'Storgata 5', postalCode: '9999', city: 'Kvitelv' };
+  for (const phone of ['Faks 22000001 / Tlf 22000001', 'Fax/Tlf 22000001']) {
+    const ok = compareNap([truth, { ...truth, source: 'site', phone }]);
+    assert.equal(ok.fields.phone, 'consistent', phone);
+  }
+  const bad = compareNap([truth, { ...truth, source: 'site', phone: 'Faksnr 22000001' }]);
+  assert.notEqual(bad.fields.phone, 'consistent');
+});
+
+test('a padded name is not lost to the raw input cap', () => {
+  assert.equal(normalizeName(`${' '.repeat(5000)}Fjordbrygg`), 'fjordbrygg');
+  assert.equal(normalizeName(`${'\u0000'.repeat(5000)}Fjordbrygg`), 'fjordbrygg');
+  assert.equal(normalizeName(`Fjord${' \t'.repeat(5000)}brygg`), 'fjord brygg');
+  assert.equal(normalizeAddress(`${'\n'.repeat(5000)}Storgata 5`), 'storgate 5');
 });
