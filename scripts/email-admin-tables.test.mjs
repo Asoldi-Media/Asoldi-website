@@ -216,7 +216,9 @@ test('site rates use tenths of a percent and the fixed status boundaries', () =>
     { sent: 1000, bounced: 0, complaints: 1, bounceRate: 0, complaintRate: 1, status: 'watch' },
     { sent: 1000, bounced: 0, complaints: 2, bounceRate: 0, complaintRate: 2, status: 'watch' },
     { sent: 1000, bounced: 0, complaints: 3, bounceRate: 0, complaintRate: 3, status: 'bad' },
-    { sent: 0, bounced: 10, complaints: 4, bounceRate: 0, complaintRate: 0, status: 'ok' },
+    { sent: 0, bounced: 10, complaints: 4, bounceRate: 0, complaintRate: 0, status: 'watch' },
+    { sent: 0, bounced: 0, complaints: 0, bounceRate: 0, complaintRate: 0, status: 'ok' },
+    { sent: 0, bounced: 0, complaints: 1, bounceRate: 0, complaintRate: 0, status: 'watch' },
     { sent: 2000, bounced: 39, complaints: 0, bounceRate: 19, complaintRate: 0, status: 'ok' },
     { sent: 2000, bounced: 0, complaints: 1, bounceRate: 0, complaintRate: 0, status: 'ok' },
     { sent: 6, bounced: 1, complaints: 0, bounceRate: 166, complaintRate: 0, status: 'bad' },
@@ -249,7 +251,7 @@ test('site rates use tenths of a percent and the fixed status boundaries', () =>
   assert.equal(zeroSent[0].delivered, 4);
   assert.equal(zeroSent[0].bounced, 10);
   assert.equal(zeroSent[0].bounceRate, 0);
-  assert.equal(zeroSent[0].status, 'ok');
+  assert.equal(zeroSent[0].status, 'watch');
 
   const fromHealth = siteTable({
     sites: [{ id: 'site_finch' }, { id: 'site_lumen' }],
@@ -267,7 +269,7 @@ test('site rates use tenths of a percent and the fixed status boundaries', () =>
   assert.deepEqual(fromHealth.map((row) => row.siteId), ['site_finch', 'site_lumen']);
   assert.equal(fromHealth[0].alertCount, 1);
   assert.equal(fromHealth[0].sent, 0);
-  assert.equal(fromHealth[0].status, 'ok');
+  assert.equal(fromHealth[0].status, 'unknown');
   assert.equal(fromHealth[1].bounced, 2);
   assert.equal(fromHealth[1].delivered, 0);
   assert.equal(fromHealth[1].bounceRate, 20);
@@ -350,7 +352,7 @@ test('hostile rows never throw, and copied strings lose controls and stay within
   circ.self = circ;
   const sites = siteTable({
     sites: [null, { id: 'site_x\u0000', name: huge }],
-    healthBySite: { site_x: { sent: 'nope', bounces: null, complaints: huge, health: circ } },
+    healthBySite: { 'site_x\u0000': { sent: 'nope', bounces: null, complaints: huge, health: circ } },
     alerts: [null, { siteId: 'site_x', kind: huge }, circ],
   });
   assert.equal(sites.length, 1);
@@ -601,4 +603,87 @@ test('csv with no usable columns is a single header line', () => {
   assert.equal(csvForTable(rows, []), '\r\n');
   assert.equal(csvForTable(rows, 'a'), '\r\n');
   assert.equal(csvForTable(rows), '\r\n');
+});
+
+function timed(fn) {
+  const start = process.hrtime.bigint();
+  const result = fn();
+  return { result, ms: Number(process.hrtime.bigint() - start) / 1e6 };
+}
+
+test('masking is linear on long runs followed by a bare at-sign', () => {
+  const run = `${'x'.repeat(590)} @`;
+  const messages = [];
+  for (let i = 0; i < 1000; i += 1) {
+    messages.push({ id: `m${i}`, kind: run, toMasked: run, ref: run, siteId: run, error: run, status: 'failed' });
+  }
+  const a = timed(() => messageTable({ messages, query: { pageSize: 100 } }));
+  assert.ok(a.ms < 1000, `messageTable took ${a.ms} ms`);
+  const rows = Array.from({ length: 5000 }, () => ({ a: run }));
+  const b = timed(() => csvForTable(rows, ['a']));
+  assert.ok(b.ms < 1000, `csvForTable took ${b.ms} ms`);
+  const big = `${'x'.repeat(19000)} @`;
+  const c = timed(() => messageTable({ messages: [{ id: 'm', error: big }] }));
+  assert.ok(c.ms < 1000, `long value took ${c.ms} ms`);
+});
+
+test('masking handles every at-sign in a token, quoted parts and bare at-signs', () => {
+  const err = (error) => messageTable({ messages: [{ id: 'm', error, status: 'failed' }] }).rows[0].error;
+  assert.equal(err('ann@a.example.invalid,bob@b.example.invalid;cy@c.example.invalid'), 'a***@a.example.invalid,b***@b.example.invalid;c***@c.example.invalid');
+  assert.equal(err('ann@bob@x.example.invalid'), 'a***@b***@x.example.invalid');
+  assert.equal(err('"john doe"@x.example.invalid'), '"***"@x.example.invalid');
+  assert.equal(err('to "john doe"@x.example.invalid now').includes('john'), false);
+  assert.equal(err('to "john doe"@x.example.invalid now').includes('doe'), false);
+  assert.equal(err('\uFF20'), '\uFF20');
+  assert.equal(err('carl\uFF20x.example.invalid').includes('carl'), false);
+  assert.equal(err('@'), '@');
+  assert.equal(err('a @ b'), 'a @ b');
+  assert.equal(err('(dee@x.example.invalid)'), '(d***@x.example.invalid)');
+  assert.equal(err('[eve@x.example.invalid]'), '[e***@x.example.invalid]');
+  const cell = csvForTable([{ a: '"john doe"@x.example.invalid' }], ['a']).split('\r\n')[1];
+  assert.equal(cell.includes('john'), false);
+});
+
+test('a long local part is masked before the cut, and a huge value with an at-sign is hidden', () => {
+  const long = `${'a'.repeat(700)}@x.example.invalid`;
+  const table = messageTable({ messages: [{ id: 'm', error: long, kind: long, status: 'failed' }] });
+  assert.equal(table.rows[0].error, 'a***@x.example.invalid');
+  assert.equal(/aaaa/.test(JSON.stringify(table)), false);
+  const cell = csvForTable([{ a: long }], ['a']).split('\r\n')[1];
+  assert.equal(/aaaa/.test(cell), false);
+  const huge = `${'a'.repeat(30000)}@x.example.invalid`;
+  assert.equal(messageTable({ messages: [{ id: 'm', error: huge }] }).rows[0].error, '[hidden]');
+  assert.equal(csvForTable([{ a: huge }], ['a']).split('\r\n')[1], '[hidden]');
+  const plain = 'b'.repeat(700);
+  assert.equal(messageTable({ messages: [{ id: 'm', error: plain }] }).rows[0].error, 'b'.repeat(200));
+});
+
+test('a site with no health entry is unknown, and silence with bounces is watch', () => {
+  const rows = siteTable({
+    sites: [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd' }],
+    healthBySite: { b: { sent: 0 }, c: { sent: 0, bounced: 1 }, d: { sent: 0, complaints: 1 } },
+  });
+  assert.deepEqual(rows.map((row) => row.status), ['unknown', 'ok', 'watch', 'watch']);
+  assert.equal(siteTable({ sites: [{ id: 'a' }] })[0].status, 'unknown');
+});
+
+test('an unreadable from or to fails closed', () => {
+  const messages = [{ id: 'a', createdAt: at(5), status: 'accepted' }];
+  for (const query of [{ from: 'garbage' }, { to: 'garbage' }, { from: at(0), to: 'garbage' }, { from: '   ' }]) {
+    const out = messageTable({ messages, query });
+    assert.deepEqual(out.rows, [], JSON.stringify(query));
+    assert.equal(out.total, 0);
+    assert.equal(out.pages, 0);
+    assert.equal(typeof out.filterError, 'string');
+  }
+  assert.equal(messageTable({ messages, query: { from: at(0) } }).filterError, undefined);
+  assert.equal(messageTable({ messages, query: { from: '' } }).total, 1);
+});
+
+test('csv keeps at most 50 columns', () => {
+  const cols = Array.from({ length: 80 }, (_, i) => `c${i}`);
+  const row = Object.fromEntries(cols.map((c) => [c, 'v']));
+  const lines = csvForTable([row], cols).split('\r\n');
+  assert.equal(lines[0].split(',').length, 50);
+  assert.equal(lines[1].split(',').length, 50);
 });
