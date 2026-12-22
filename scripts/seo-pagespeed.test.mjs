@@ -660,3 +660,44 @@ test('repeated opportunity ids are kept once', () => {
     ['other-id', 10, 'Other'],
   ]);
 });
+
+test('a timeout is clamped to a timer range and a zero, negative or non-number falls back to the default', async () => {
+  const warnings = [];
+  const onWarning = (w) => warnings.push(w.name);
+  process.on('warning', onWarning);
+  const seenTimeouts = [];
+  const run = async (timeoutMs) => {
+    await runPagespeed({
+      url: 'https://harbor-lantern.example.invalid/',
+      strategy: 'mobile',
+      timeoutMs,
+      fetchFn: async (_url, init) => {
+        seenTimeouts.push(init.timeoutMs);
+        return { ok: true, status: 200, json: async () => ({ lighthouseResult: { categories: {} } }) };
+      },
+    });
+  };
+  for (const value of [1e12, Infinity, 0, -5, NaN, 'abc', 0.2]) await run(value);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  process.off('warning', onWarning);
+  assert.deepEqual(seenTimeouts, [2147483647, 60_000, 60_000, 60_000, 60_000, 60_000, 1]);
+  assert.deepEqual(warnings.filter((name) => name === 'TimeoutOverflowWarning'), []);
+});
+
+test('a lighthouse result with neither categories nor audits as objects is a bad response', async () => {
+  const body = (lighthouseResult) => async () => ({ ok: true, status: 200, json: async () => ({ lighthouseResult }) });
+  for (const lighthouseResult of [{}, { categories: [], audits: 'x' }, { categories: null }]) {
+    const out = await runPagespeed({ url: 'https://harbor-lantern.example.invalid/', strategy: 'mobile', fetchFn: body(lighthouseResult) });
+    assert.deepEqual(out, { ok: false, reason: 'bad_response' });
+  }
+  const ok = await runPagespeed({ url: 'https://harbor-lantern.example.invalid/', strategy: 'mobile', fetchFn: body({ audits: {} }) });
+  assert.equal(ok.ok, true);
+});
+
+test('a numeric site id is kept as text and a negative request cap plans nothing', () => {
+  const sites = [{ id: 5, homeUrl: 'https://harbor-lantern.example.invalid/' }];
+  const plan = planPagespeedRuns({ sites, now: 0 });
+  assert.deepEqual(plan.requests.map((row) => row.siteKey), ['5', '5']);
+  assert.deepEqual(planPagespeedRuns({ sites, now: 0, maxRequests: -1 }).requests, []);
+  assert.deepEqual(planPagespeedRuns({ sites, now: 0, maxRequests: 0 }).requests, []);
+});
