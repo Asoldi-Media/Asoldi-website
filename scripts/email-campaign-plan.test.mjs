@@ -841,7 +841,7 @@ test('a zone-less text in another shape is refused instead of read in the host z
     });
     assert.equal(out.code, 'bad_deadline', text);
   }
-  assert.equal(estimateFinish({ pending: 1, dailyShare: 5, now: 'Mon, 01 Jun 2026 06:00:00 GMT' }).finishAt, '2026-06-01T06:00:00.000Z');
+  assert.deepEqual(estimateFinish({ pending: 1, dailyShare: 5, now: 'Mon, 01 Jun 2026 06:00:00 GMT' }), { finishAt: null, days: null });
 });
 
 test('loose addresses are refused', () => {
@@ -918,4 +918,154 @@ test('the cursor follows the campaign id when other campaigns finish', () => {
     now, perTickMax: 1, shareBySite: { ...share, d: 9 }, cursor: second.cursor,
   });
   assert.deepEqual(third.send.map((row) => row.campaignId), ['cd']);
+});
+
+const STRICT_ESTIMATE = { finishAt: '2026-06-01T08:00:00.000Z', days: 1 };
+
+function createCode(text) {
+  const out = checkCreate({ recipientCount: 1, mustFinishBy: text, estimate: STRICT_ESTIMATE, campaignsAllowed: true });
+  return out.ok ? 'ok' : out.code;
+}
+
+function pickReason(text) {
+  const batch = pickSendBatch({
+    campaigns: [campaign('strict', 'site-strict', 1, { mustFinishBy: text })],
+    now: Date.parse('2026-06-01T06:00:00.000Z'),
+    perTickMax: 5,
+    shareBySite: { 'site-strict': 5 },
+  });
+  return batch.send.length ? 'sent' : batch.skipped[0]?.reason;
+}
+
+test('only strict date shapes are read; a trailing year is not a zone', () => {
+  for (const text of ['12-22-2026', '1-1-2026', '12/21/2026', 'Dec 21 2026', '2026-06-01+02:00', '2026-06-01T08:00 GMT',
+    'Mon, 01 Jun 2026 06:00:00 GMT', '2026-06-01T08:00:00+2', '2026-06-01T08:00:00+25:00', '2026-06-01T08:00:00+02:60']) {
+    assert.equal(createCode(text), 'bad_deadline', text);
+    assert.equal(pickReason(text), 'invalid-deadline', text);
+    assert.deepEqual(estimateFinish({ pending: 1, dailyShare: 5, now: text }), { finishAt: null, days: null }, text);
+  }
+  for (const text of ['2026-06-01T08:00:00Z', '2026-06-01T10:00:00+02:00', '2026-06-01T10:00:00+0200', '2026-06-01 08:00:00.000Z', '2026-06-01T08:00Z']) {
+    assert.equal(createCode(text), 'ok', text);
+  }
+  assert.equal(estimateFinish({ pending: 1, dailyShare: 5, now: '2026-06-01T10:00:00+0200' }).finishAt, '2026-06-01T08:00:00.000Z');
+  assert.equal(estimateFinish({ pending: 1, dailyShare: 5, now: '2026-06-01T08:30-02:30' }).finishAt, '2026-06-01T11:00:00.000Z');
+});
+
+test('a deadline that is present but unreadable sends nothing and refuses a create', () => {
+  for (const bad of ['not-a-date', '', '   ', {}, [], true, NaN, 8.64e15 + 1, '2026-02-31', Symbol('x')]) {
+    assert.equal(pickReason(bad), 'invalid-deadline', String(typeof bad));
+    assert.equal(createCode(bad), 'bad_deadline', String(typeof bad));
+  }
+  for (const absent of [undefined, null]) {
+    const batch = pickSendBatch({
+      campaigns: [{ id: 'nodl', siteId: 'site-nodl', recipients: recipients('nodl', 1) }],
+      now: Date.parse('2026-06-01T06:00:00.000Z'), perTickMax: 5, shareBySite: { 'site-nodl': 5 },
+    });
+    assert.equal(batch.send.length, 1);
+    void absent;
+  }
+  const other = pickSendBatch({
+    campaigns: [campaign('bad-dl', 'site-a', 2, { mustFinishBy: 'soon' }), campaign('ok-dl', 'site-b', 1)],
+    now: Date.parse('2026-06-01T06:00:00.000Z'), perTickMax: 5, shareBySite: { 'site-a': 5, 'site-b': 5 },
+  });
+  assert.deepEqual(other.send.map((row) => row.campaignId), ['ok-dl']);
+  assert.equal(other.skipped.filter((row) => row.reason === 'invalid-deadline').length, 2);
+});
+
+function caseVariants(address, total) {
+  const letters = [];
+  for (let i = 0; i < address.length; i += 1) if (address[i].toLowerCase() !== address[i].toUpperCase()) letters.push(i);
+  const keys = [];
+  for (let n = 0; n < total; n += 1) {
+    const chars = address.split('');
+    letters.forEach((pos, bit) => { if ((n >> bit) & 1) chars[pos] = chars[pos].toUpperCase(); });
+    keys.push(' '.repeat(Math.floor(n / 32768)) + chars.join(''));
+  }
+  return keys;
+}
+
+test('262144 case variants of one address in the ledger do not throw', () => {
+  const keys = caseVariants('v-0@example.invalid', 262144);
+  assert.equal(new Set(keys).size, 262144);
+  const bag = {};
+  const byEmail = {};
+  for (const key of keys) { bag[key] = '2026-06-03'; byEmail[key] = '2026-06-03'; }
+  const now = Date.parse('2026-06-04T08:00:00.000Z');
+  for (const extra of [{ recentBySite: { 'site-v': bag } }, { lastSentByEmail: byEmail }]) {
+    const batch = pickSendBatch({
+      campaigns: [campaign('v', 'site-v', 1)], now, perTickMax: 5, shareBySite: { 'site-v': 5 }, ...extra,
+    });
+    assert.equal(batch.skipped[0].reason, 'deferred');
+  }
+});
+
+test('a Symbol in a count or a share does not throw', () => {
+  const sym = Symbol('n');
+  assert.doesNotThrow(() => estimateFinish({ pending: sym, dailyShare: 5, now: Date.parse('2026-06-01T08:00:00.000Z') }));
+  assert.doesNotThrow(() => estimateFinish({ pending: 5, dailyShare: sym, now: Date.parse('2026-06-01T08:00:00.000Z') }));
+  assert.doesNotThrow(() => estimateFinish({ pending: 5, dailyShare: 5, now: sym }));
+  assert.doesNotThrow(() => estimateFinish({ pending: 5, dailyShare: 5, now: 1, sendingHours: { start: sym, end: sym } }));
+  assert.equal(estimateFinish({ pending: sym, dailyShare: 5, now: Date.parse('2026-06-01T08:00:00.000Z') }).finishAt, null);
+  assert.doesNotThrow(() => checkCreate({ recipientCount: sym, mustFinishBy: '2026-06-02', estimate: STRICT_ESTIMATE, campaignsAllowed: true }));
+  assert.equal(checkCreate({ recipientCount: sym, mustFinishBy: '2026-06-02', estimate: STRICT_ESTIMATE, campaignsAllowed: true }).ok, false);
+  const now = Date.parse('2026-06-01T08:00:00.000Z');
+  let batch;
+  assert.doesNotThrow(() => { batch = pickSendBatch({ campaigns: [campaign('sy', 'site-sy', 1)], now, perTickMax: sym, shareBySite: { 'site-sy': 5 } }); });
+  assert.deepEqual(batch.send, []);
+  assert.doesNotThrow(() => { batch = pickSendBatch({ campaigns: [campaign('sy', 'site-sy', 1)], now, perTickMax: 5, shareBySite: { 'site-sy': sym } }); });
+  assert.deepEqual(batch.send, []);
+  assert.doesNotThrow(() => pickSendBatch({ campaigns: [campaign('sy', 'site-sy', 1)], now, perTickMax: 5, shareBySite: { 'site-sy': 5 }, recentBySite: { 'site-sy': { 'sy-0@example.invalid': sym } } }));
+  assert.doesNotThrow(() => pickSendBatch({ campaigns: [campaign('sy', 'site-sy', 1)], now: sym, perTickMax: 5 }));
+});
+
+test('a clock near the end of time returns instead of throwing', () => {
+  for (const now of [8.64e15, 8.64e15 - 1, 8.64e15 - 86400000 * 3, 8.64e15 - 86400000 * 200, -8.64e15, -8.64e15 + 1]) {
+    let out;
+    assert.doesNotThrow(() => { out = estimateFinish({ pending: 1000, dailyShare: 1, now }); }, String(now));
+    assert.equal(out.finishAt === null || typeof out.finishAt === 'string', true);
+    assert.doesNotThrow(() => estimateFinish({ pending: 1, dailyShare: 1, now }), String(now));
+    assert.doesNotThrow(() => pickSendBatch({ campaigns: [campaign('end', 'site-end', 2)], now, perTickMax: 5, shareBySite: { 'site-end': 5 } }), String(now));
+  }
+  const out = estimateFinish({ pending: 1000, dailyShare: 1, now: 8.64e15 - 86400000 * 200 });
+  assert.ok(['too_far', 'invalid'].includes(out.reason), JSON.stringify(out));
+  assert.doesNotThrow(() => checkCreate({ recipientCount: 1, mustFinishBy: '9999-12-31', estimate: STRICT_ESTIMATE, campaignsAllowed: true }));
+});
+
+test('5000 colliding ledger keys with 5000 recipients stay fast', () => {
+  const collide = {};
+  for (let i = 0; i < 5000; i += 1) {
+    const name = 'site-x'.split('').map((ch, pos) => (pos < 4 && (i >> pos) & 1 ? ch.toUpperCase() : ch)).join('');
+    collide[`${' '.repeat(Math.floor(i / 16))}${name}`] = { [`other-${i}@example.invalid`]: '2026-05-01' };
+  }
+  assert.equal(Object.keys(collide).length, 5000);
+  const started = Date.now();
+  const batch = pickSendBatch({
+    campaigns: [campaign('coll', 'site-x', 5000)],
+    now: Date.parse('2026-06-04T08:00:00.000Z'),
+    perTickMax: 5000,
+    shareBySite: { 'site-x': 5000 },
+    recentBySite: collide,
+  });
+  const took = Date.now() - started;
+  assert.ok(took < 500, `took ${took} ms`);
+  assert.equal(batch.send.length, 5000);
+});
+
+test('a date-shaped sent time that is not a date counts as sent today', () => {
+  const now = Date.parse('2026-06-04T08:00:00.000Z');
+  for (const at of ['9999-99-99', '2026-02-31', '2026-13-01', '0000-00-00']) {
+    const batch = pickSendBatch({
+      campaigns: [{
+        id: 'td', siteId: 'site-td', status: 'running',
+        recipients: [{ id: 's1', email: 's1@example.invalid', state: 'sent', sentAt: at }, { id: 'p1', email: 'p1@example.invalid', state: 'pending' }],
+      }],
+      now, perTickMax: 5, shareBySite: { 'site-td': 1 },
+    });
+    assert.deepEqual(batch.send, [], at);
+    const ledger = pickSendBatch({
+      campaigns: [campaign('td2', 'site-td2', 1)], now, perTickMax: 5, shareBySite: { 'site-td2': 5 },
+      recentBySite: { 'site-td2': { 'td2-0@example.invalid': at } },
+    });
+    assert.equal(ledger.skipped[0].reason, 'deferred', at);
+  }
 });
