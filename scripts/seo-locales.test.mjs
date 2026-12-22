@@ -185,19 +185,23 @@ test('hreflang sets are reciprocal, carry x-default, and report a duplicate loca
     { group: 'only', code: 'single_member' },
     { group: 'dup', code: 'duplicate_locale' },
   ]);
-  // Every member of a set publishes the same links as every other member.
+  // Each member's link view is rebuilt from the input rows, not from the set.
   for (const set of built.sets) {
-    const members = set.links.filter((link) => link.hreflang !== 'x-default');
-    assert.ok(members.length >= 2);
-    const linkKeys = (links) => links.map((link) => `${link.hreflang} ${link.href}`).sort();
+    const rows = variants.filter((row) => row.group === set.group);
+    const members = rows.map((row) => {
+      const path = String(row.path).startsWith('/') ? String(row.path) : `/${row.path}`;
+      return { hreflang: normalizeLocaleTag(row.locale), href: `${ORIGIN}${path}` };
+    });
+    const exact = normalizeLocaleTag('nb');
+    const chosen = members.find((member) => member.hreflang === exact)
+      ?? members.find((member) => member.hreflang.split('-')[0] === exact.split('-')[0])
+      ?? members[0];
+    const view = [...members, { hreflang: 'x-default', href: chosen.href }];
     for (const member of members) {
-      const mine = linkKeys(set.links);
-      assert.ok(mine.includes(`${member.hreflang} ${member.href}`));
-      for (const other of members) {
-        assert.deepEqual(mine, linkKeys(set.links));
-        assert.ok(mine.includes(`${other.hreflang} ${other.href}`));
-      }
+      assert.deepEqual(set.links, view, member.hreflang);
     }
+    const dropped = set.links.filter((link) => link.hreflang !== members[0].hreflang);
+    assert.notDeepEqual(dropped, view);
   }
   const insecure = buildHreflangSets({ variants, defaultLocale: 'nb', origin: 'http://example.invalid' });
   assert.deepEqual(insecure.sets, []);
@@ -243,8 +247,6 @@ test('an invalid variant withholds the whole hreflang group', () => {
     { group: 'home', locale: 'xx', path: '/xx' },
     { group: 'climb', locale: 'nb', path: '/a/../b' },
     { group: 'climb', locale: 'en', path: '/en' },
-    { group: 'dots', locale: 'nb', path: '/foo..bar' },
-    { group: 'dots', locale: 'en', path: '/en' },
     { group: 'ctrl', locale: 'nb', path: '/ba\u0001d' },
     { group: 'ctrl', locale: 'en', path: '/en' },
   ];
@@ -253,7 +255,6 @@ test('an invalid variant withholds the whole hreflang group', () => {
   assert.deepEqual(built.problems, [
     { group: 'home', code: 'bad_variant' },
     { group: 'climb', code: 'bad_variant' },
-    { group: 'dots', code: 'bad_variant' },
     { group: 'ctrl', code: 'bad_variant' },
   ]);
 });
@@ -387,9 +388,165 @@ test('rows past 500 are ignored', () => {
   }
   variants.push({ group: 'g0', locale: 'de', path: '/de/extra' });
   const links = buildHreflangSets({ variants, defaultLocale: 'nb', origin: ORIGIN });
-  assert.equal(links.sets.length, 250);
-  assert.equal(links.sets.find((set) => set.group === 'g0').links.some((link) => link.hreflang === 'de'), false);
-  assert.equal(links.problems.some((problem) => problem.code === 'too_many_rows'), true);
+  assert.equal(links.sets.length, 249);
+  assert.equal(links.sets.some((set) => set.group === 'g0'), false);
+  assert.equal(links.sets.every((set) => set.links.filter((link) => link.hreflang !== 'x-default').length === 2), true);
+  assert.equal(links.problems.filter((problem) => problem.code === 'too_many_rows').length, 1);
+});
+
+test('a group split by the row cap is withheld and the other groups stay whole', () => {
+  const variants = [];
+  for (let index = 0; index < 249; index += 1) {
+    variants.push({ group: `g${index}`, locale: 'nb', path: `/nb/${index}` });
+    variants.push({ group: `g${index}`, locale: 'en', path: `/en/${index}` });
+  }
+  variants.push({ group: 'cut', locale: 'nb', path: '/cut/nb' });
+  variants.push({ group: 'cut', locale: 'en', path: '/cut/en' });
+  variants.push({ group: 'cut', locale: 'de', path: '/cut/de' });
+  const links = buildHreflangSets({ variants, defaultLocale: 'nb', origin: ORIGIN });
+  assert.deepEqual(links.sets.map((set) => set.group), Array.from({ length: 249 }, (_, index) => `g${index}`));
+  for (const set of links.sets) {
+    const members = set.links.filter((link) => link.hreflang !== 'x-default');
+    assert.deepEqual(members.map((link) => link.hreflang), ['nb', 'en']);
+  }
+  assert.equal(links.sets.some((set) => set.group === 'cut'), false);
+  assert.deepEqual(links.problems, [{ code: 'too_many_rows' }]);
+});
+
+test('an already encoded segment is not encoded again', () => {
+  const built = buildHreflangSets({
+    variants: [
+      { group: 'home', locale: 'nb', path: '/r%C3%B8r' },
+      { group: 'home', locale: 'en', path: '/en/r%C3%B8r' },
+      { group: 'space', locale: 'nb', path: 'https://example.invalid/r ør' },
+      { group: 'space', locale: 'en', path: '/en' },
+      { group: 'broken', locale: 'nb', path: '/r%ZZr' },
+      { group: 'broken', locale: 'en', path: '/en' },
+    ],
+    defaultLocale: 'nb',
+    origin: ORIGIN,
+  });
+  const home = built.sets.find((set) => set.group === 'home');
+  const space = built.sets.find((set) => set.group === 'space');
+  const broken = built.sets.find((set) => set.group === 'broken');
+  assert.equal(home.links.find((link) => link.hreflang === 'nb').href, `${ORIGIN}/r%C3%B8r`);
+  assert.equal(home.links.find((link) => link.hreflang === 'en').href, `${ORIGIN}/en/r%C3%B8r`);
+  assert.equal(space.links.find((link) => link.hreflang === 'nb').href, `${ORIGIN}/r%20%C3%B8r`);
+  assert.equal(broken.links.find((link) => link.hreflang === 'nb').href, `${ORIGIN}/r%25ZZr`);
+  assert.equal(built.problems.length, 0);
+});
+
+test('only a whole dot-dot segment is a traversal', () => {
+  const built = buildHreflangSets({
+    variants: [
+      { group: 'dots', locale: 'nb', path: '/a..b' },
+      { group: 'dots', locale: 'en', path: '/en/a..b' },
+      { group: 'climb', locale: 'nb', path: '/a/../b' },
+      { group: 'climb', locale: 'en', path: '/en' },
+      { group: 'lead', locale: 'nb', path: '../secret' },
+      { group: 'lead', locale: 'en', path: '/en' },
+    ],
+    defaultLocale: 'nb',
+    origin: ORIGIN,
+  });
+  const dots = built.sets.find((set) => set.group === 'dots');
+  assert.ok(dots);
+  assert.equal(dots.links.find((link) => link.hreflang === 'nb').href, `${ORIGIN}/a..b`);
+  assert.equal(dots.links.find((link) => link.hreflang === 'en').href, `${ORIGIN}/en/a..b`);
+  assert.equal(built.sets.some((set) => set.group === 'climb' || set.group === 'lead'), false);
+  assert.deepEqual(built.problems, [
+    { group: 'climb', code: 'bad_variant' },
+    { group: 'lead', code: 'bad_variant' },
+  ]);
+});
+
+function scriptLetters(index) {
+  let n = index;
+  let script = '';
+  for (let step = 0; step < 4; step += 1) {
+    script = String.fromCharCode(97 + (n % 26)) + script;
+    n = Math.floor(n / 26);
+  }
+  return script;
+}
+
+test('locales cap at 200 and a long tag list finishes quickly', () => {
+  const twoHundred = ['nb'];
+  for (let index = 0; index < 199; index += 1) {
+    const script = scriptLetters(index);
+    twoHundred.push(`en-${script[0].toUpperCase()}${script.slice(1)}`);
+  }
+  const exact = buildLocalePlans({
+    defaultLocale: 'nb',
+    locales: twoHundred,
+    candidatesByLocale: {},
+    pageMapByLocale: {},
+  });
+  assert.equal(Object.keys(exact.locales).length, 200);
+  assert.equal(exact.problems.some((problem) => problem.code === 'too_many_locales'), false);
+
+  const many = ['nb'];
+  const candidatesByLocale = { nb: ['rørlegger og bad'] };
+  for (let index = 0; index < 40000; index += 1) {
+    const script = scriptLetters(index);
+    many.push(`en-${script[0].toUpperCase()}${script.slice(1)}`);
+  }
+  candidatesByLocale[many[1]] = ['pipe bath'];
+  const started = Date.now();
+  const plans = buildLocalePlans({
+    defaultLocale: 'nb',
+    locales: many,
+    candidatesByLocale,
+    pageMapByLocale: {},
+  });
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed < 500, `locale tags took ${elapsed}ms`);
+  assert.equal(Object.keys(plans.locales).length, 200);
+  assert.equal(Object.keys(plans.locales)[0], 'nb');
+  assert.equal(plans.locales.nb.isDefault, true);
+  assert.deepEqual(plans.locales.nb.candidates, ['rørlegger og bad']);
+  assert.equal(plans.locales[many[1]].candidates[0], 'pipe bath');
+  assert.equal(plans.problems.filter((problem) => problem.code === 'too_many_locales').length, 1);
+});
+
+test('alias rows for many locales are read from one index', () => {
+  const locales = ['nb'];
+  const candidatesByLocale = { NB: ['rørlegger og bad'] };
+  for (let index = 0; index < 40000; index += 1) {
+    const script = scriptLetters(index);
+    if (index < 199) locales.push(`en-${script[0].toUpperCase()}${script.slice(1)}`);
+    candidatesByLocale[`en_${script}`] = ['pipe bath'];
+  }
+  const started = Date.now();
+  const plans = buildLocalePlans({
+    defaultLocale: 'nb',
+    locales,
+    candidatesByLocale,
+    pageMapByLocale: {},
+  });
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed < 500, `alias rows took ${elapsed}ms`);
+  assert.equal(Object.keys(plans.locales).length, 200);
+  assert.equal(plans.problems.some((problem) => problem.code === 'too_many_locales'), false);
+  assert.deepEqual(plans.locales.nb.candidates, ['rørlegger og bad']);
+  const firstEn = Object.keys(plans.locales).find((tag) => tag.startsWith('en-'));
+  assert.equal(plans.locales[firstEn].candidates[0], 'pipe bath');
+});
+
+test('an exact locale key wins over an earlier alias', () => {
+  const built = buildLocalePlans({
+    defaultLocale: 'en-GB',
+    locales: ['en_GB', 'nb'],
+    candidatesByLocale: {
+      en_GB: ['shop with us'],
+      'en-GB': ['kitchen with us'],
+      NB: ['rørlegger og bad'],
+    },
+    pageMapByLocale: {},
+  });
+  assert.deepEqual(Object.keys(built.locales), ['en-GB', 'nb']);
+  assert.deepEqual(built.locales['en-GB'].candidates, ['kitchen with us']);
+  assert.deepEqual(built.locales.nb.candidates, ['rørlegger og bad']);
 });
 
 test('copied text is cut before whitespace is collapsed', () => {
