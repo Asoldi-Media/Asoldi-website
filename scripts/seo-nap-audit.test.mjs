@@ -441,7 +441,120 @@ test('a node with address and phone beats a name-only node, and a graph root bea
       },
     ],
   });
-  assert.equal(aboutWins.name, 'Full Bakery');
+  // A graph root outranks a nested about item, even a thinner one.
+  assert.equal(aboutWins.name, 'Name Only Bakery');
+});
+
+const FULL_ADDRESS = { '@type': 'PostalAddress', streetAddress: 'Storgata 5', postalCode: '9999', addressLocality: 'Kvitelv' };
+
+test('a hostile @type made of slashes is read in linear time', () => {
+  const started = Date.now();
+  const hostileTypes = ['/'.repeat(200000), `${'/'.repeat(200000)}x`, '/#:'.repeat(70000), ':'.repeat(200000)];
+  for (const type of hostileTypes) {
+    assert.equal(extractNapFromJsonLd({ '@type': type, name: 'A', telephone: '99 91 10 01', address: FULL_ADDRESS }), null);
+    assert.equal(extractNapFromJsonLd({ '@type': [type, 'Plumber'], name: 'A' }).name, 'A');
+  }
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed < 500, `took ${elapsed}ms`);
+  assert.equal(extractNapFromJsonLd({ '@type': 'https://schema.org/Plumber//', name: 'Slashed' }).name, 'Slashed');
+});
+
+test('line breaks and tabs act as spaces', () => {
+  assert.equal(normalizeAddress('Storgata 5\n0150 Oslo'), normalizeAddress('Storgata 5 0150 Oslo'));
+  assert.equal(normalizeAddress('Storgata\t5\r\n'), normalizeAddress('Storgata 5'));
+  assert.equal(normalizeName('Foo\nBar'), 'foo bar');
+  assert.equal(normalizeName('Foo\u000b\u000cBar\tBaz'), 'foo bar baz');
+  const found = extractNapFromJsonLd({ '@type': 'Store', name: 'Foo\nBar', telephone: '1', address: { streetAddress: 'Storgata 5\n0150 Oslo' } });
+  assert.equal(found.name, 'Foo Bar');
+  assert.equal(found.street, 'Storgata 5 0150 Oslo');
+});
+
+test('a slash inside a house number separates the numbers, and a slash between letters is dropped', () => {
+  assert.equal(normalizeAddress('Storgata 5/7'), normalizeAddress('Storgata 5-7'));
+  assert.equal(normalizeAddress('Storgata 5/7'), 'storgate 5 7');
+  assert.equal(normalizeName('Fjord A/S'), normalizeName('Fjord AS'));
+  assert.equal(normalizeName('Fjord A/S'), 'fjord');
+});
+
+test('a street name and a house number split at the letter and digit boundary', () => {
+  const stem = normalizeAddress('Storgata 5');
+  assert.equal(normalizeAddress('Storgt.5'), stem);
+  assert.equal(normalizeAddress('Storgata5'), stem);
+  assert.equal(normalizeAddress('Storgata 5B'), normalizeAddress('Storgata5B'));
+  assert.equal(normalizeAddress('Storgata 2. etasje'), normalizeAddress('Storgata 2'));
+  assert.equal(normalizeAddress('Storgata 2 etasje'), normalizeAddress('Storgata 2'));
+});
+
+test('any leading label is skipped before a phone number', () => {
+  assert.equal(normalizePhoneE164('Mobil: 91 23 45 67'), '+4791234567');
+  assert.equal(normalizePhoneE164('Phone: +47 22 33 44 55'), '+4722334455');
+  assert.equal(normalizePhoneE164('Tlf. nr: 22 33 44 55'), '+4722334455');
+  assert.equal(normalizePhoneE164('T: 22 33 44 55'), '+4722334455');
+  assert.equal(normalizePhoneE164('ikke et nummer'), null);
+  assert.equal(normalizePhoneE164('Mobil: 12345678'), null);
+  assert.equal(normalizePhoneE164('Ring oss 22 33 44 55'), null);
+});
+
+test('a trunk zero is dropped for +46 and +45, and a bare 00 prefix needs a real country code', () => {
+  assert.equal(normalizePhoneE164('+46 (0)70 000 00 01'), '+46700000001');
+  assert.equal(normalizePhoneE164('+46 070 000 00 01'), '+46700000001');
+  assert.equal(normalizePhoneE164('+45 (0)22 33 44 55'), '+4522334455');
+  assert.equal(normalizePhoneE164('0046 70 000 00 01'), '+46700000001');
+  assert.equal(normalizePhoneE164('0022334455'), null);
+  assert.equal(normalizePhoneE164('00 22 33 44 55'), null);
+  assert.equal(normalizePhoneE164('0099911001'), null);
+});
+
+test('online store types are not local, and common local subtypes are', () => {
+  for (const type of ['OnlineStore', 'OnlineBusiness', 'https://schema.org/OnlineStore']) {
+    assert.equal(extractNapFromJsonLd({ '@type': type, name: 'Nettbutikk', telephone: '99 91 10 01', address: FULL_ADDRESS }), null, type);
+  }
+  for (const type of ['Attorney', 'Notary', 'TravelAgency', 'InsuranceAgency', 'BarberShop', 'DaySpa', 'NailSalon', 'Optician',
+    'Pharmacy', 'VeterinaryCare', 'HealthClub', 'BarOrPub', 'Winery', 'Library', 'Dentist', 'Physician']) {
+    const found = extractNapFromJsonLd({ '@type': type, name: 'Lokal', telephone: '99 91 10 01', address: FULL_ADDRESS });
+    assert.equal(found && found.name, 'Lokal', type);
+  }
+});
+
+test('a node nested under a related-entity key loses to a graph root', () => {
+  const full = { telephone: '44 55 66 77', address: { '@type': 'PostalAddress', streetAddress: 'Annenveien 1', postalCode: '9996', addressLocality: 'Kvitelv' } };
+  const rootAddressOnly = { '@type': 'LocalBusiness', name: 'Root Shop', address: FULL_ADDRESS };
+  for (const key of ['itemReviewed', 'publisher', 'author', 'seller', 'member', 'review', 'provider']) {
+    const found = extractNapFromJsonLd({
+      '@graph': [
+        { '@type': 'WebPage', [key]: { '@type': 'Plumber', name: 'Nested Rival', ...full } },
+        rootAddressOnly,
+      ],
+    });
+    assert.equal(found.name, 'Root Shop', key);
+  }
+  const deeper = extractNapFromJsonLd({
+    '@graph': [
+      { '@type': 'Review', itemReviewed: { '@type': 'Plumber', name: 'Nested Rival', ...full } },
+      rootAddressOnly,
+    ],
+  });
+  assert.equal(deeper.name, 'Root Shop');
+});
+
+test('Swedish and Danish street words fold to the same stem as the Norwegian ones', () => {
+  assert.equal(normalizeAddress('Storgatan 5'), normalizeAddress('Storgata 5'));
+  assert.equal(normalizeAddress('Storgade 5'), normalizeAddress('Storgata 5'));
+  assert.equal(normalizeAddress('Storegade 5'), normalizeAddress('Storegata 5'));
+  assert.equal(normalizeAddress('Kvitelvvägen 2'), normalizeAddress('Kvitelvveien 2'));
+  assert.equal(normalizeAddress('Kvitelvvagen 2'), normalizeAddress('Kvitelvveien 2'));
+  assert.equal(normalizeAddress('Kvitelvväg 2'), normalizeAddress('Kvitelvvei 2'));
+  assert.equal(normalizeAddress('Kvitelvvej 2'), normalizeAddress('Kvitelvvei 2'));
+  assert.equal(normalizeAddress('Torvplads 3'), normalizeAddress('Torvplass 3'));
+});
+
+test('a postal code followed by a place name is read as the code', () => {
+  const same = compareNap([
+    { source: 'bank', name: 'Fjordbrygg', phone: '99 91 10 01', street: 'Storgata 5', postalCode: '0150', city: 'Oslo' },
+    { source: 'site', name: 'Fjordbrygg', phone: '99 91 10 01', street: 'Storgata 5', postalCode: '0150 Oslo', city: 'Oslo' },
+  ]);
+  assert.equal(same.fields.postalCode, 'consistent');
+  assert.equal(same.status, 'consistent');
 });
 
 test('a public address keeps a local or regional shop eligible when it also sells online', () => {
