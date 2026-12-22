@@ -662,3 +662,57 @@ test('a lint result whose then getter throws is blocked', () => {
   assert.equal(queue.waiting.length, 0);
   assert.equal(JSON.stringify(queue).includes('then-secret-marker'), false);
 });
+
+test('reviewQueue never throws on a draft or lint result with a throwing getter', () => {
+  const idThrows = {};
+  Object.defineProperty(idThrows, 'id', { get() { throw new Error('id-secret-marker'); } });
+  const okThrows = { checked: true };
+  Object.defineProperty(okThrows, 'ok', { get() { throw new Error('ok-secret-marker'); } });
+  const termsThrow = { ok: false };
+  Object.defineProperty(termsThrow, 'terms', { get() { throw new Error('terms-secret-marker'); } });
+  const catchThrows = { ok: false, terms: [] };
+  Object.defineProperty(catchThrows, 'catch', { get() { throw new Error('catch-secret-marker'); } });
+  const results = { draft_ok: okThrows, draft_terms: termsThrow, draft_catch: catchThrows };
+  let queue;
+  assert.doesNotThrow(() => {
+    queue = reviewQueue({
+      drafts: [draft({ id: 'draft_ok' }), draft({ id: 'draft_terms' }), draft({ id: 'draft_catch' }), idThrows, draft({ id: 'draft_fine' })],
+      lint(item) {
+        if (results[item.id]) return results[item.id];
+        return { checked: true, ok: true };
+      },
+    });
+  });
+  assert.deepEqual(queue.blocked.map((item) => item.reason), ['lint-failed', 'lint-failed', 'lint-failed']);
+  assert.deepEqual(queue.blocked.map((item) => item.id), ['draft_ok', 'draft_terms', '']);
+  assert.deepEqual(queue.passed.map((item) => item.id), ['draft_fine']);
+  assert.deepEqual(queue.waiting.map((item) => item.id), ['draft_catch']);
+  assert.equal(JSON.stringify(queue).includes('secret-marker'), false);
+});
+
+test('an unterminated quote does not swallow the addresses after it', () => {
+  const ms = Date.UTC(2026, 8, 8, 9, 0, 0);
+  const at = new Date(ms).toISOString();
+  const count = (to, n) => outboxPanel({ entries: [entry(1, { id: entryId(ms, n), at, to, bcc: [] })] }).rows[0];
+  const open = count('"john@x.invalid, b@y.invalid, c@z.invalid', 1);
+  assert.equal(open.recipientCount, 3);
+  assert.equal(open.recipient, 'j***@x.invalid');
+  assert.equal(count('a@x.invalid, "Doe b@y.invalid; c@z.invalid', 2).recipientCount, 3);
+  assert.equal(count(['"a@x.invalid', 'b@y.invalid'], 3).recipientCount, 2);
+});
+
+test('a quoted local part is masked by its first letter, and space-separated addresses count each', () => {
+  const ms = Date.UTC(2026, 8, 8, 10, 0, 0);
+  const at = new Date(ms).toISOString();
+  const row = (to, n) => outboxPanel({ entries: [entry(1, { id: entryId(ms, n), at, to, bcc: [] })] }).rows[0];
+  const quoted = row('"john doe"@x.invalid', 1);
+  assert.equal(quoted.recipient, 'j***@x.invalid');
+  assert.equal(quoted.recipientCount, 1);
+  const two = row('"john doe"@x.invalid, b@y.invalid', 2);
+  assert.equal(two.recipient, 'j***@x.invalid');
+  assert.equal(two.recipientCount, 2);
+  const spaced = row('a@x.invalid b@y.invalid', 3);
+  assert.equal(spaced.recipientCount, 2);
+  assert.equal(spaced.recipient, 'a***@x.invalid');
+  assert.equal(row('"Doe, John" j@x.invalid', 4).recipientCount, 1);
+});
