@@ -363,11 +363,12 @@ test('a numeric at is kept and an out-of-range at or service end is not thrown',
       nasty,
     ],
   });
-  assert.equal(summary.skipped, 2);
+  // The out-of-range at is skipped, and so is the ended row whose service end cannot be read.
+  assert.equal(summary.skipped, 3);
   assert.equal(summary.clients[0].events[0].at, iso(NOW - 14 * DAY));
-  const ended = summary.clients[0].events.find((event) => event.event === 'subscription-ended');
-  assert.equal(ended.serviceEndsAt, '');
-  assert.equal(summary.clients[0].events.length, 3);
+  assert.equal(summary.clients[0].events.some((event) => event.event === 'subscription-ended'), false);
+  assert.equal(summary.clients[0].unexpected.some((item) => item.code === 'unreadable-service-end' && item.detail === '9000000000000000'), true);
+  assert.equal(summary.clients[0].events.length, 2);
 });
 
 test('null, blank or zero days use the default, and a huge sinceDays is clamped', () => {
@@ -702,8 +703,85 @@ test('the verdict line keeps the further-id count', () => {
   const verdict = lines.at(-1);
   assert.equal(lines.every((line) => line.length <= 200), true);
   assert.equal(verdict.startsWith('Ikke klar:'), true);
-  assert.equal(verdict.endsWith('og 3 til.'), true);
   assert.ok(verdict.length <= 200);
+  assertIdCount(verdict, stem, 8);
+});
+
+// Ids shown on a line plus the count after "og" must add up to the number of ids.
+function assertIdCount(line, stem, total) {
+  const shown = (line.match(new RegExp(stem, 'g')) || []).length;
+  const more = /og (\d+) til\.$/.exec(line);
+  assert.ok(more, line);
+  assert.equal(shown + Number(more[1]), total, line);
+}
+
+test('three ids of 190 characters: one is shown cut with an ellipsis and two are counted as left out', () => {
+  const stem = 'q'.repeat(190);
+  const clients = Array.from({ length: 3 }, (_, index) => ({
+    clientId: `${stem}${index}`.slice(0, 190),
+    firstAt: iso(NOW - 20 * DAY),
+    lastAt: iso(NOW),
+    events: [{ event: 'payment-failed', at: iso(NOW - 20 * DAY), serviceEndsAt: '' }],
+    counts: { 'payment-failed': 1 },
+    expected: true,
+    unexpected: [],
+  }));
+  clients[1].clientId = `${'r'.repeat(189)}1`;
+  clients[2].clientId = `${'s'.repeat(189)}2`;
+  const lines = shadowReportNb({
+    now: iso(NOW), since: iso(NOW - 30 * DAY), sinceDays: 30, skipped: 0, clients, testClients: [],
+  }).split('\n');
+  const verdict = lines.at(-1);
+  assert.equal(lines.every((line) => line.length <= 200), true);
+  assert.match(verdict, /\u2026 og 2 til\.$/);
+  assert.equal((verdict.match(/q{100,}/g) || []).length, 1);
+  assert.equal(/r{20}|s{20}/.test(verdict), false);
+  const reasons = readyForAuto({ clients, skipped: 0 }).reasons.join(' ');
+  assert.match(reasons, /\u2026 og 2 til$/);
+});
+
+test('test clients with long ids keep a right count on the head line', () => {
+  const stem = 'z'.repeat(60);
+  const testClients = Array.from({ length: 8 }, (_, index) => ({
+    clientId: `${stem}-${index}`, firstAt: '', lastAt: '', events: [], counts: {}, expected: true, unexpected: [],
+  }));
+  const lines = shadowReportNb({
+    now: iso(NOW), since: iso(NOW - 30 * DAY), sinceDays: 30, skipped: 0, clients: [], testClients,
+  }).split('\n');
+  const head = lines.find((line) => line.startsWith('Kunder:'));
+  assert.ok(head.length <= 200);
+  assertIdCount(head, stem, 8);
+});
+
+test('a service end that is present but not a readable time is unreadable', () => {
+  const bad = [Number.NaN, new Date(Number.NaN), 9e15, Infinity, {}, [], true];
+  const rows = bad.map((value, index) => row('cli-end', 'subscription-ended', NOW - (index + 1) * DAY, { serviceEndsAt: value }));
+  const summary = summarizeShadow({ now: NOW, clients: [client('cli-end')], rows });
+  assert.equal(summary.skipped, bad.length);
+  const found = summary.clients[0].unexpected.filter((item) => item.code === 'unreadable-service-end');
+  assert.equal(found.length, bad.length);
+  assert.deepEqual(summary.clients[0].events, []);
+  const other = summarizeShadow({
+    now: NOW,
+    clients: [client('cli-a')],
+    rows: [row('cli-a', 'payment-failed', NOW - DAY, { serviceEndsAt: {} }), row('cli-a', 'payment-failed', NOW - 2 * DAY, { serviceEndsAt: null })],
+  });
+  assert.equal(other.skipped, 1);
+  assert.equal(other.clients[0].events.length, 1);
+});
+
+test('a service end detail drops every control character and the line separators', () => {
+  const dirty = `ab\u0000c\u0007d\re\nf\u2028g\u2029h\u0085i\u007fj`;
+  const summary = summarizeShadow({
+    now: NOW,
+    clients: [client('cli-end')],
+    rows: [row('cli-end', 'subscription-ended', NOW - DAY, { serviceEndsAt: dirty })],
+  });
+  const detail = summary.clients[0].unexpected.find((item) => item.code === 'unreadable-service-end').detail;
+  assert.equal(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(detail), false);
+  assert.equal(detail, 'ab c d e f g h i j');
+  const text = shadowReportNb(summary);
+  assert.equal(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]/.test(text), false);
 });
 
 test('an unreadable service end is skipped and an ended row reports it', () => {
