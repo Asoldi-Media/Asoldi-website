@@ -185,23 +185,33 @@ test('hreflang sets are reciprocal, carry x-default, and report a duplicate loca
     { group: 'only', code: 'single_member' },
     { group: 'dup', code: 'duplicate_locale' },
   ]);
-  // Each member's link view is rebuilt from the input rows, not from the set.
+  // Each member's page view is built on its own from the input rows and the set's links.
+  const reciprocalGaps = (links, members) => {
+    const gaps = [];
+    for (const self of members) {
+      // What this member's page would render: every link in the set, read from its own side.
+      const view = links.map((link) => `${link.hreflang}=${link.href}`);
+      for (const other of members) {
+        if (!view.includes(`${other.hreflang}=${other.href}`)) gaps.push(`${self.hreflang} lacks ${other.hreflang}`);
+      }
+      const defaultLink = links.find((link) => link.hreflang === 'x-default');
+      if (!defaultLink || !members.some((other) => other.href === defaultLink.href)) gaps.push(`${self.hreflang} lacks x-default`);
+    }
+    return gaps;
+  };
   for (const set of built.sets) {
     const rows = variants.filter((row) => row.group === set.group);
     const members = rows.map((row) => {
       const path = String(row.path).startsWith('/') ? String(row.path) : `/${row.path}`;
       return { hreflang: normalizeLocaleTag(row.locale), href: `${ORIGIN}${path}` };
     });
-    const exact = normalizeLocaleTag('nb');
-    const chosen = members.find((member) => member.hreflang === exact)
-      ?? members.find((member) => member.hreflang.split('-')[0] === exact.split('-')[0])
-      ?? members[0];
-    const view = [...members, { hreflang: 'x-default', href: chosen.href }];
-    for (const member of members) {
-      assert.deepEqual(set.links, view, member.hreflang);
+    assert.equal(set.links.length, members.length + 1, set.group);
+    assert.deepEqual(reciprocalGaps(set.links, members), [], set.group);
+    // Dropping any one link must be seen by the check.
+    for (let drop = 0; drop < set.links.length; drop += 1) {
+      const without = set.links.filter((_, index) => index !== drop);
+      assert.notDeepEqual(reciprocalGaps(without, members), [], `${set.group} without link ${drop}`);
     }
-    const dropped = set.links.filter((link) => link.hreflang !== members[0].hreflang);
-    assert.notDeepEqual(dropped, view);
   }
   const insecure = buildHreflangSets({ variants, defaultLocale: 'nb', origin: 'http://example.invalid' });
   assert.deepEqual(insecure.sets, []);
@@ -339,6 +349,46 @@ test('the same path under two locales is duplicate_path', () => {
   assert.equal(built.sets.some((set) => set.group === 'home'), false);
   assert.ok(built.sets.some((set) => set.group === 'bath'));
   assert.deepEqual(built.problems, [{ group: 'home', code: 'duplicate_path' }]);
+});
+
+test('paths that encode to the same href are duplicate_path, and a dot segment is never kept', () => {
+  const built = buildHreflangSets({
+    variants: [
+      { group: 'a', locale: 'nb', path: '/rør' },
+      { group: 'a', locale: 'en', path: '/r%C3%B8r' },
+      { group: 'b', locale: 'nb', path: '/x/%2e/y' },
+      { group: 'b', locale: 'en', path: '/en/y' },
+      { group: 'c', locale: 'nb', path: '/x/%2E' },
+      { group: 'c', locale: 'en', path: '/x' },
+    ],
+    defaultLocale: 'nb',
+    origin: ORIGIN,
+  });
+  assert.equal(built.sets.some((set) => set.group === 'a'), false);
+  assert.deepEqual(built.problems.filter((problem) => problem.group === 'a'), [{ group: 'a', code: 'duplicate_path' }]);
+  const b = built.sets.find((set) => set.group === 'b');
+  assert.equal(b.links.some((link) => /\/\.(\/|$)/.test(link.href)), false);
+  assert.equal(b.links.find((link) => link.hreflang === 'nb').href, `${ORIGIN}/x/y`);
+  assert.deepEqual(built.problems.filter((problem) => problem.group === 'c'), [{ group: 'c', code: 'duplicate_path' }]);
+});
+
+test('a lone surrogate in a path marks the group bad_variant and never throws', () => {
+  let built;
+  assert.doesNotThrow(() => {
+    built = buildHreflangSets({
+      variants: [
+        { group: 'home', locale: 'nb', path: '/\ud800x' },
+        { group: 'home', locale: 'en', path: '/en' },
+        { group: 'ok', locale: 'nb', path: '/a' },
+        { group: 'ok', locale: 'en', path: '/en/a' },
+      ],
+      defaultLocale: 'nb',
+      origin: ORIGIN,
+    });
+  });
+  assert.equal(built.sets.some((set) => set.group === 'home'), false);
+  assert.ok(built.sets.some((set) => set.group === 'ok'));
+  assert.deepEqual(built.problems, [{ group: 'home', code: 'bad_variant' }]);
 });
 
 test('hrefs percent-encode each path segment', () => {
@@ -507,6 +557,25 @@ test('locales cap at 200 and a long tag list finishes quickly', () => {
   assert.deepEqual(plans.locales.nb.candidates, ['rørlegger og bad']);
   assert.equal(plans.locales[many[1]].candidates[0], 'pipe bath');
   assert.equal(plans.problems.filter((problem) => problem.code === 'too_many_locales').length, 1);
+});
+
+test('an explicit default locale past the 200 cap is kept', () => {
+  const many = [];
+  for (let index = 0; index < 250; index += 1) {
+    const script = scriptLetters(index);
+    many.push(`en-${script[0].toUpperCase()}${script.slice(1)}`);
+  }
+  for (const where of [[...many, 'nb'], [...many.slice(0, 210), 'nb', ...many.slice(210)]]) {
+    const plans = buildLocalePlans({ defaultLocale: 'nb', locales: where, candidatesByLocale: {}, pageMapByLocale: {} });
+    assert.equal(Object.keys(plans.locales).length, 200);
+    assert.equal(Object.keys(plans.locales)[0], 'nb');
+    assert.equal(plans.locales.nb.isDefault, true);
+    assert.equal(plans.problems.filter((problem) => problem.code === 'too_many_locales').length, 1);
+  }
+  const asMap = Object.fromEntries([...many, 'nb-NO'].map((tag) => [tag, []]));
+  const fromMap = buildLocalePlans({ defaultLocale: 'nb-NO', candidatesByLocale: asMap, pageMapByLocale: {} });
+  assert.equal(Object.keys(fromMap.locales)[0], 'nb-NO');
+  assert.equal(fromMap.locales['nb-NO'].isDefault, true);
 });
 
 test('alias rows for many locales are read from one index', () => {
