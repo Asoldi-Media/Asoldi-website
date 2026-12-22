@@ -585,7 +585,7 @@ test('a public address keeps a local or regional shop eligible when it also sell
   assert.equal(unknown.reason, 'public-address');
 });
 
-// ---- Third fix round ----
+// ---- Address folding limits, graph demotion and phone labels ----
 
 test('letter and digit runs of 100000 pairs fold in linear time', () => {
   for (const unit of ['a1', '1a', 'ö1']) {
@@ -723,7 +723,7 @@ test('any Online type in a type array makes the node non-local', () => {
   assert.equal(extractNapFromJsonLd({ '@type': ['Store', 'Plumber'], name: 'Fysisk', telephone: '99 91 10 01', address: FULL_ADDRESS }).name, 'Fysisk');
 });
 
-// ---- Fourth fix round ----
+// ---- Floors, top-level rank, label separators and padding ----
 
 test('a floor phrase is dropped only after a house number', () => {
   assert.equal(normalizeAddress('Storgata 5, Etasje 2'), normalizeAddress('Storgata 5'));
@@ -781,7 +781,7 @@ test('a padded name is not lost to the raw input cap', () => {
   assert.equal(normalizeAddress(`${'\n'.repeat(5000)}Storgata 5`), 'storgate 5');
 });
 
-// ---- Fifth fix round ----
+// ---- Whole-word phone labels, top-level rank and padding ----
 
 test('only whole fax, registry and account words deny a phone label', () => {
   for (const label of ['Kontor', 'Kontortlf', 'Konsernkontor', 'Orgel']) {
@@ -838,12 +838,98 @@ test('only publisher and provider are the last-resort fallback', () => {
 });
 
 test('zero-width, combining and punctuation padding does not hide the name', () => {
-  assert.equal(normalizeName(`${'​'.repeat(5000)}Fjordbrygg`), 'fjordbrygg');
-  assert.equal(normalizeName(`${'́'.repeat(5000)}Fjordbrygg`), 'fjordbrygg');
-  assert.equal(normalizeName(`${'́ '.repeat(5000)}Fjordbrygg`), 'fjordbrygg');
+  assert.equal(normalizeName(`${'\u200b'.repeat(5000)}Fjordbrygg`), 'fjordbrygg');
+  assert.equal(normalizeName(`${'\u0301'.repeat(5000)}Fjordbrygg`), 'fjordbrygg');
+  assert.equal(normalizeName(`${'\u0301 '.repeat(5000)}Fjordbrygg`), 'fjordbrygg');
   assert.equal(normalizeName(`${'!?-*'.repeat(2000)}Fjordbrygg`), 'fjordbrygg');
   assert.equal(normalizeName(`${'. , '.repeat(3000)}Fjordbrygg`), 'fjordbrygg');
-  assert.equal(normalizeName(`Fjord${'­'.repeat(5000)}brygg`), 'fjordbrygg');
+  assert.equal(normalizeName(`Fjord${'\u00ad'.repeat(5000)}brygg`), 'fjordbrygg');
   assert.equal(normalizeName(`${'x'.repeat(3000)}`).length, 200);
-  assert.equal(normalizeName(`${'båt '.repeat(10)}${' '.repeat(3000)}`), normalizeName('båt '.repeat(10)));
+  assert.equal(normalizeName(`${'ba\u030at '.repeat(10)}${' '.repeat(3000)}`), normalizeName('båt '.repeat(10)));
+});
+
+// ---- Denied label words, joined numbers, padding combinations, related keys and throwing input ----
+
+test('every fax, registry, box, account and payment label spelling denies its number', () => {
+  const labels = [
+    'Telefaksnummer', 'Telefaxnummer', 'Organisasjonsnr', 'Organisasjonsnummer', 'Postboksnr', 'Postboksnummer',
+    'Bankgironr', 'Faxnumber', 'Faxno', 'Orgno', 'Orgnumber', 'Telefaxno', 'Fakse', 'Faxline', 'Faksnr', 'Kontonr',
+    'Vippsnummer', 'Telefaxnr',
+  ];
+  for (const label of labels) {
+    for (const sep of [': ', '. ', ' - ', ' ']) {
+      assert.equal(normalizePhoneE164(`${label}${sep}22 00 00 02`), null, `${label}${sep}`);
+    }
+  }
+  for (const label of ['Kontor', 'Konsernkontor', 'Orgel', 'Kontortlf']) {
+    assert.equal(normalizePhoneE164(`${label}: 22 00 00 01`), '+4722000001', label);
+  }
+});
+
+test('a number joined to a denied value by og or eller is skipped too', () => {
+  assert.equal(normalizePhoneE164('Fax 22 00 00 02 og 22 00 00 03'), null);
+  assert.equal(normalizePhoneE164('Fax 22 00 00 02 eller 22 00 00 03'), null);
+  assert.equal(normalizePhoneE164('Fax: 22 00 00 02 og Tlf 22 00 00 01'), '+4722000001');
+  assert.equal(normalizePhoneE164('Fax: 22 00 00 02 eller Tlf: 22 00 00 01'), '+4722000001');
+});
+
+test('padding made of mixed marks, spacing marks and invisible fillers does not hide the name', () => {
+  const pads = {
+    spacingMark: '\u0903',
+    enclosingMark: '\u20dd',
+    mixedMarks: '\u0903\u0301',
+    zeroWidthMarkSpaceDot: '\u200b\u0301 .',
+    hangulFiller: '\u3164',
+    hangulFillerPair: '\u115f\u1160',
+    halfwidthFiller: '\uffa0',
+    brailleBlank: '\u2800',
+  };
+  for (const [label, pad] of Object.entries(pads)) {
+    assert.equal(normalizeName(`${pad.repeat(5000)}Fjordbrygg`), 'fjordbrygg', label);
+  }
+  assert.equal(normalizeName(`${'\u3164'.repeat(5000)}Fjord${'\u3164'.repeat(5000)}brygg`).startsWith('fjord'), true);
+  // One mark on a letter is kept, so a decomposed letter still folds.
+  assert.equal(normalizeName(`${' '.repeat(3000)}A\u030arne`), normalizeName('\u00c5rne'));
+});
+
+test('a vendor, franchisor, branch parent or availability place is a related entity', () => {
+  const full = { '@type': 'Plumber', name: 'Other Shop', telephone: '22 00 00 21', address: FULL_ADDRESS };
+  const own = { '@type': 'Plumber', name: 'Own Name' };
+  for (const key of ['vendor', 'franchisor', 'branchOf', 'availableAtOrFrom']) {
+    const found = extractNapFromJsonLd([own, { '@type': 'Product', [key]: full }]);
+    assert.equal(found && found.name, 'Own Name', key);
+    assert.equal(extractNapFromJsonLd({ '@type': 'Product', [key]: full }), null, key);
+  }
+});
+
+test('hostile objects never throw, they fail closed', () => {
+  const boom = () => { throw new Error('boom'); };
+  const full = { '@type': 'Plumber', name: 'Safe Name', telephone: '22 00 00 31', address: FULL_ADDRESS };
+  const graphGetter = { '@type': 'WebSite' };
+  Object.defineProperty(graphGetter, '@graph', { enumerable: true, get: boom });
+  assert.doesNotThrow(() => extractNapFromJsonLd(graphGetter));
+  assert.equal(extractNapFromJsonLd(graphGetter), null);
+  const nameGetter = { '@type': 'Plumber', telephone: '22 00 00 32', address: FULL_ADDRESS };
+  Object.defineProperty(nameGetter, 'name', { enumerable: true, get: boom });
+  assert.doesNotThrow(() => extractNapFromJsonLd([nameGetter]));
+  assert.equal(extractNapFromJsonLd([nameGetter, full]).name, 'Safe Name');
+  const proxy = new Proxy({}, { get: boom, ownKeys: boom, getOwnPropertyDescriptor: boom, has: boom });
+  assert.doesNotThrow(() => extractNapFromJsonLd(proxy));
+  assert.equal(extractNapFromJsonLd([proxy]), null);
+  assert.equal(extractNapFromJsonLd([proxy, full]).name, 'Safe Name');
+  const row = { source: 'site' };
+  Object.defineProperty(row, 'name', { enumerable: true, get: boom });
+  const truth = { source: 'bank', name: 'Fjordbrygg', phone: '22 00 00 01', street: 'Storgata 5', postalCode: '9999', city: 'Kvitelv' };
+  assert.doesNotThrow(() => compareNap([truth, row]));
+  assert.equal(compareNap([truth, row]).status, 'insufficient');
+  assert.doesNotThrow(() => compareNap(proxy));
+  const input = {};
+  Object.defineProperty(input, 'scope', { enumerable: true, get: boom });
+  assert.doesNotThrow(() => localPackEligibility(input));
+  assert.equal(localPackEligibility(input).eligible, false);
+  assert.equal(localPackEligibility(proxy).eligible, false);
+  const text = { toString: boom, valueOf: boom };
+  assert.doesNotThrow(() => normalizeName(text));
+  assert.doesNotThrow(() => normalizePhoneE164(text));
+  assert.doesNotThrow(() => reviewLink(text));
 });
