@@ -751,3 +751,11 @@ test('a numeric site id is kept as text and a negative request cap plans nothing
   assert.deepEqual(planPagespeedRuns({ sites, now: 0, maxRequests: -1 }).requests, []);
   assert.deepEqual(planPagespeedRuns({ sites, now: 0, maxRequests: 0 }).requests, []);
 });
+
+test('a gap that cannot be read falls back to the default and never throws', () => {
+  const sites = [{ siteKey: 'alpha', homeUrl: 'https://harbor-lantern.example.invalid/' }];
+  for (const minGapMs of [Symbol('gap'), { valueOf() { throw new Error('boom'); } }]) {
+    const plan = planPagespeedRuns({ sites, now: 0, minGapMs });
+    assert.equal(plan.requests.length, 2);
+  }
+});
