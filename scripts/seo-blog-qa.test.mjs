@@ -524,3 +524,17 @@ test('unreadable places and links never throw and are refused', async () => {
   assert.equal(refused.ok, false);
   assert.equal(refused.reason, 'brief-invalid');
 });
+
+test('lists that claim a huge length are read up to a cap and finish fast', async () => {
+  for (const field of ['allowLinks', 'networkLinks', 'places']) {
+    const built = draft({ hrefs: ['/kontakt'] });
+    const cpu = process.cpuUsage();
+    const out = await acceptDraft(
+      { title: built.title, html: built.html },
+      { brief: brief({ [field]: new Array(5e7) }), extract: cleanExtract },
+    );
+    const used = (process.cpuUsage(cpu).user + process.cpuUsage(cpu).system) / 1000;
+    assert.equal(out.ok, true, `${field}: ${out.reason}`);
+    assert.ok(used < 1500, `${field} took ${used} ms CPU`);
+  }
+});

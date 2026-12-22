@@ -992,3 +992,149 @@ test('an html given as a String object is read as its text, an array is unreadab
   const arr = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract, networkPosts: [{ title: 'x', html: [draft.html] }] });
   assert.equal(arr.reason, 'similar-unchecked');
 });
+
+// Round 5: hostile options, nested brief fields, expanding text, sparse lists, post-call reads.
+
+test('settings, profile and canSpend that throw never throw the generator and never spend', async () => {
+  const boom = () => { throw new Error('boom'); };
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+  const hostileSettings = [
+    { get blog() { return boom(); } },
+    revoked.proxy,
+    { blog: { similarityMax: { get site() { return boom(); }, get network() { return boom(); } } } },
+    { blog: { get similarityMax() { return boom(); } } },
+  ];
+  for (const settings of hostileSettings) {
+    const { llm } = stubLlm(() => ({ data: goodDraft(), usd: 0 }));
+    let out;
+    await assert.doesNotReject(async () => { out = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract, settings }); });
+    assert.equal(out.ok, true, 'unreadable settings keep the default limits');
+  }
+  const { llm, calls } = stubLlm(() => ({ data: goodDraft(), usd: 0 }));
+  const profile = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract, profile: { toString: boom } });
+  assert.deepEqual([profile.ok, profile.reason], [false, 'brief-invalid']);
+  const capped = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract, canSpend: boom });
+  assert.deepEqual([capped.ok, capped.reason, capped.attempts, capped.costUsd], [false, 'spend-cap', 0, 0]);
+  assert.equal(calls.length, 0);
+});
+
+test('nested brief fields that cannot be read are refused before any model call', async () => {
+  const revoked = () => {
+    const handle = Proxy.revocable({}, {});
+    handle.revoke();
+    return handle.proxy;
+  };
+  const boom = () => { throw new Error('boom'); };
+  const { llm, calls } = stubLlm(() => ({ data: goodDraft(), usd: 0.01 }));
+  const cases = {
+    claimsPolicy: { claimsPolicy: revoked() },
+    wrapper: { version: 2, brief: revoked() },
+    productFacts: { productFacts: revoked() },
+    regulatedGetter: Object.defineProperty({ ...baseBrief }, 'regulated', { get: boom, enumerable: true }),
+    claimsPolicyGetter: Object.defineProperty({ ...baseBrief }, 'claimsPolicy', { get: boom, enumerable: true }),
+  };
+  for (const [name, extra] of Object.entries(cases)) {
+    const brief = name.endsWith('Getter') ? extra : { ...baseBrief, ...extra };
+    const out = await generateBlogPost({ brief, llm, extract: cleanExtract });
+    assert.deepEqual([name, out.ok, out.reason, out.costUsd], [name, false, 'brief-invalid', 0]);
+  }
+  assert.equal(calls.length, 0);
+  // Unused or harmless values do not stop a post and are not read again after the call.
+  for (const extra of [{ approval: revoked() }, { version: revoked() }, { claimsPolicy: [] }]) {
+    await assert.doesNotReject(() => generateBlogPost({ brief: { ...baseBrief, ...extra }, llm, extract: cleanExtract }));
+  }
+});
+
+test('earlier posts that expand under NFKC cost bounded CPU time', async () => {
+  const text = 'ﷺ '.repeat(51200);
+  const { llm } = stubLlm(() => ({ data: goodDraft(), usd: 0 }));
+  for (const count of [3, 300]) {
+    const rows = Array.from({ length: count }, (_, i) => ({ title: `Tittel ${i}`, html: `<p>${text}</p>` }));
+    const start = process.cpuUsage();
+    const out = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract, sitePosts: rows, networkPosts: rows });
+    const used = cpuMs(start);
+    assert.equal(typeof out.ok, 'boolean');
+    assert.ok(used < 3000, `${count} rows took ${used} ms CPU`);
+  }
+});
+
+test('lists that claim a huge length are read up to a cap and finish fast', async () => {
+  const sparse = () => new Array(5e7);
+  const { llm, calls } = stubLlm(() => ({ data: goodDraft(), usd: 0 }));
+  for (const field of ['allowLinks', 'networkLinks', 'places', 'media']) {
+    const brief = { ...baseBrief, [field]: sparse() };
+    const start = process.cpuUsage();
+    assert.doesNotThrow(() => buildBlogPrompt(brief), field);
+    const out = await generateBlogPost({ brief, llm, extract: cleanExtract });
+    assert.equal(typeof out.ok, 'boolean', field);
+    assert.ok(cpuMs(start) < 1500, `${field} took ${cpuMs(start)} ms CPU`);
+  }
+  const viaOption = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract, media: sparse() });
+  assert.equal(viaOption.ok, true);
+  assert.equal(featuredImage(sparse()), null);
+  const start = process.cpuUsage();
+  buildBlogPrompt(baseBrief, { failures: sparse() });
+  assert.ok(cpuMs(start) < 1500, 'a huge failures list is capped');
+  assert.ok(calls.length > 0);
+});
+
+test('services objects are copied with a size budget, never stringified whole', () => {
+  let dag = { name: 'x' };
+  for (let i = 0; i < 22; i += 1) dag = { left: dag, right: dag };
+  const start = process.cpuUsage();
+  const shared = JSON.parse(buildBlogPrompt({ ...baseBrief, services: ['Hjulbytte', dag, { navn: 'Service', pris: 100 }] }).user);
+  assert.ok(cpuMs(start) < 1000, 'a shared-reference graph is dropped quickly');
+  assert.equal(shared.services[0], 'Hjulbytte');
+  assert.deepEqual(shared.services.at(-1), { navn: 'Service', pris: 100 });
+  const big = Array.from({ length: 100 }, () => Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`k${i}`, 'x'.repeat(5000)])));
+  const user = buildBlogPrompt({ ...baseBrief, services: big }).user;
+  assert.ok(user.length < 80000, `services serialised to ${user.length} characters`);
+  const many = Array.from({ length: 100 }, () => 'y'.repeat(5000));
+  assert.ok(buildBlogPrompt({ ...baseBrief, services: many }).user.length < 80000, 'all services together stay within one budget');
+});
+
+test('a model answer, stop reason, cost or ledger that cannot be read never throws after the call', async () => {
+  const boom = () => { throw new Error('boom'); };
+  const answers = [
+    () => ({ get data() { return boom(); } }),
+    () => ({ data: goodDraft(), get stopReason() { return boom(); } }),
+    () => ({ data: { title: { toString: boom }, html: goodHtml() }, usd: 0 }),
+    () => ({ data: { title: 'x', html: { toString: boom } }, usd: 0 }),
+    () => ({ data: goodDraft(), get usd() { return boom(); } }),
+    () => ({ data: goodDraft(), usd: { valueOf: boom } }),
+    () => ({ get text() { return boom(); } }),
+  ];
+  for (const [index, answer] of answers.entries()) {
+    const { llm, calls } = stubLlm(answer);
+    let out;
+    await assert.doesNotReject(async () => { out = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract }); }, `answer ${index}`);
+    assert.equal(typeof out.ok, 'boolean', `answer ${index}`);
+    assert.ok(calls.length >= 1);
+  }
+  const ledgers = [{ get append() { return boom(); } }, { append: boom }, { append: 'no' }];
+  for (const ledger of ledgers) {
+    const { llm } = stubLlm(() => ({ data: goodDraft(), usd: 0 }));
+    let out;
+    await assert.doesNotReject(async () => { out = await generateBlogPost({ brief: baseBrief, llm, ledger, extract: cleanExtract }); });
+    assert.equal(out.ok, true);
+  }
+  const { llm } = stubLlm(() => ({ data: goodDraft(), usd: 0.01 }));
+  let noted;
+  await assert.doesNotReject(async () => { noted = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract, noteSpend: boom }); });
+  assert.equal(noted.ok, true);
+});
+
+test('null arguments and failure reasons that cannot be read never throw', async () => {
+  assert.doesNotThrow(() => buildBlogPrompt(baseBrief, null));
+  assert.doesNotThrow(() => buildBlogPrompt(null, null));
+  assert.doesNotThrow(() => buildBlogPrompt(baseBrief, { failures: null }));
+  assert.doesNotThrow(() => buildBlogPrompt(baseBrief, { failures: [null, { reason: { toString() { throw 1; } } }, { reason: 'length' }] }));
+  const prompt = JSON.parse(buildBlogPrompt(baseBrief, { failures: [{ reason: { toString() { throw 1; } } }, { reason: 'length' }] }).user);
+  assert.deepEqual(prompt.rejected, ['length']);
+  for (const input of [null, 5, 'x', []]) {
+    let out;
+    await assert.doesNotReject(async () => { out = await generateBlogPost(input); });
+    assert.deepEqual([out.ok, out.reason, out.costUsd], [false, 'brief-invalid', 0]);
+  }
+});
