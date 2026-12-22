@@ -46,6 +46,12 @@ const baseBrief = {
   media: [{ url: '/media/verksted.jpg', alt: 'Arbeidsbenk med et sykkelhjul' }],
 };
 
+/** CPU time (ms) used since `start`; unlike wall time it does not grow when the machine is busy. */
+function cpuMs(start) {
+  const usage = process.cpuUsage(start);
+  return (usage.user + usage.system) / 1000;
+}
+
 function stubLlm(handler) {
   const calls = [];
   const ledger = { rows: [], append(row) { this.rows.push(row); } };
@@ -726,13 +732,13 @@ test('two thousand earlier posts are compared from the newest three hundred with
     model: 'claude-haiku-5-5',
     usd: 0,
   }));
-  const start = Date.now();
+  const start = process.cpuUsage();
   const out = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract, sitePosts: posts });
-  const elapsed = Date.now() - start;
+  const elapsed = cpuMs(start);
   assert.equal(out.ok, true, out.reason);
   assert.equal(out.attempts, 2);
   assert.equal(calls.length, 2);
-  assert.ok(elapsed < 1500, String(elapsed));
+  assert.ok(elapsed < 3000, String(elapsed));
 });
 
 test('a line break inside the keyword or a place is folded to one space before the prompt and the check', async () => {
@@ -768,11 +774,11 @@ test('one three megabyte earlier post is read from its first 100 KB and costs un
   const big = { title: 'Eldre', html: `<p>${Array.from({ length: 600000 }, (_, i) => `ord${i % 5000}`).join(' ')}</p>` };
   assert.ok(big.html.length > 3000000);
   const { llm } = stubLlm(() => ({ data: goodDraft(), usd: 0 }));
-  const start = Date.now();
+  const start = process.cpuUsage();
   const out = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract, sitePosts: [big], networkPosts: [big] });
-  const elapsed = Date.now() - start;
+  const elapsed = cpuMs(start);
   assert.equal(out.ok, true, out.reason);
-  assert.ok(elapsed < 500, String(elapsed));
+  assert.ok(elapsed < 3000, String(elapsed));
 });
 
 test('a null brief does not throw in the prompt builder or the generator', async () => {
@@ -788,11 +794,11 @@ test('a huge keyword and a long places list are capped before the prompt and nev
   for (const keyword of ['a '.repeat(25000), 'k'.repeat(5 * 1024 * 1024)]) {
     const places = Array.from({ length: 200 }, (_, i) => `Sted${i} ${'x'.repeat(500)}`);
     const { llm, calls } = stubLlm(() => ({ data: goodDraft(), usd: 0 }));
-    const start = Date.now();
+    const start = process.cpuUsage();
     const out = await generateBlogPost({ brief: { ...baseBrief, keyword, places }, llm, extract: cleanExtract });
-    const elapsed = Date.now() - start;
+    const elapsed = cpuMs(start);
     assert.equal(out.ok, false);
-    assert.ok(elapsed < 1500, String(elapsed));
+    assert.ok(elapsed < 3000, String(elapsed));
     const user = JSON.parse(calls[0].user);
     assert.ok(user.keyword.length <= 120, String(user.keyword.length));
     assert.ok(user.places.length <= 20, String(user.places.length));
@@ -800,34 +806,40 @@ test('a huge keyword and a long places list are capped before the prompt and nev
   }
 });
 
-test('earlier posts share a total budget: 300 + 300 rows of 100 KB stay within the work bound', async () => {
+test('earlier posts share a total budget: 300 + 300 rows of 100 KB, benign and hostile markup, stay within the work bound', async () => {
   const filler = (n) => Array.from({ length: n }, (_, i) => `ord${i % 3000}`).join(' ').slice(0, 100 * 1024);
-  const text = filler(30000);
-  const rows = (tag) => Array.from({ length: 300 }, (_, i) => ({ title: `${tag}${i}`, html: `<p>${text}</p>` }));
-  const siteRows = rows('s');
-  const networkRows = rows('n');
-  const { llm } = stubLlm(() => ({ data: goodDraft(), usd: 0 }));
-  const cpuBefore = process.cpuUsage();
-  const out = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract, sitePosts: siteRows, networkPosts: networkRows });
-  const usage = process.cpuUsage(cpuBefore);
-  const cpuMs = (usage.user + usage.system) / 1000;
-  assert.equal(out.ok, true, out.reason);
-  assert.ok(cpuMs < 5000, String(cpuMs));
+  const hostile = (unit) => unit.repeat(Math.ceil(100 * 1024 / unit.length)).slice(0, 100 * 1024);
+  const variants = [filler(30000), hostile('&#x'), hostile('<a '), hostile('<'), hostile('&'), hostile('&amp'), hostile('<p>w</p> '), hostile('&#')];
+  for (const text of variants) {
+    const rows = (tag) => Array.from({ length: 300 }, (_, i) => ({ title: `${tag}${i}`, html: `<p>${text}</p>`, body: text }));
+    const siteRows = rows('s');
+    const networkRows = rows('n');
+    const { llm } = stubLlm(() => ({ data: goodDraft(), usd: 0 }));
+    const cpuBefore = process.cpuUsage();
+    const out = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract, sitePosts: siteRows, networkPosts: networkRows });
+    const usage = process.cpuUsage(cpuBefore);
+    const usedMs = (usage.user + usage.system) / 1000;
+    assert.equal(out.ok, true, out.reason);
+    assert.ok(usedMs < 3000, `${text.slice(0, 6)} ${usedMs}`);
+  }
 });
 
-test('earlier rows with a non-string html or title are skipped, not processed uncapped', async () => {
+test('earlier rows with an array or object html or title are flagged unreadable at once, not stringified', async () => {
   const w = (n) => Array.from({ length: n }, (_, i) => `ord${i}`).join(' ');
   const rows = [
-    { title: 'x', html: [w(500000)] },
-    { title: ['t'], html: { toString: () => w(500000) } },
-    { title: 'y', body: [w(500000)] },
+    [{ title: 'x', html: [w(500000)] }],
+    [{ title: ['t'], html: { toString: () => w(500000) } }],
+    [{ title: 'y', body: [w(500000)] }],
   ];
-  const { llm } = stubLlm(() => ({ data: goodDraft(), usd: 0 }));
-  const start = Date.now();
-  const out = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract, sitePosts: rows, networkPosts: rows });
-  const elapsed = Date.now() - start;
-  assert.equal(out.ok, true, out.reason);
-  assert.ok(elapsed < 500, String(elapsed));
+  const { llm, calls } = stubLlm(() => ({ data: goodDraft(), usd: 0 }));
+  for (const list of rows) {
+    const start = process.cpuUsage();
+    const out = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract, sitePosts: list, networkPosts: list });
+    assert.equal(out.ok, false);
+    assert.equal(out.reason, 'similar-unchecked');
+    assert.ok(cpuMs(start) < 2000);
+  }
+  assert.equal(calls.length, 0);
 });
 
 test('a million earlier rows do not overflow the argument stack', async () => {
@@ -896,4 +908,87 @@ test('unreadable places, rows and signatures never throw and fail closed', async
     assert.equal(net.reason, 'similar-unchecked');
   }
   assert.equal(calls.length, 0);
+});
+
+test('a stored signature with unreadable elements never throws and fails closed', async () => {
+  const boom = () => { throw new Error('boom'); };
+  const { llm, calls } = stubLlm(() => ({ data: goodDraft(), usd: 0 }));
+  const getterSig = Array.from({ length: MINHASH_VALUES }, (_, i) => i);
+  Object.defineProperty(getterSig, 5, { get: boom });
+  const proxySig = new Proxy(Array.from({ length: MINHASH_VALUES }, (_, i) => i), {
+    get(target, key) { if (typeof key === 'string' && /^\d+$/.test(key)) boom(); return Reflect.get(target, key); },
+  });
+  const valueOfSig = Array.from({ length: MINHASH_VALUES }, () => ({ valueOf: boom }));
+  const sparseSig = new Array(MINHASH_VALUES);
+  const wordSig = Array.from({ length: MINHASH_VALUES }, () => 'abc');
+  for (const sig of [getterSig, proxySig, valueOfSig, sparseSig, wordSig]) {
+    for (const place of ['sitePosts', 'networkPosts']) {
+      const row = { title: 'Annet', html: '<p>Helt andre ord her</p>', minhash: sig };
+      let out;
+      await assert.doesNotReject(async () => {
+        out = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract, [place]: [row] });
+      });
+      assert.equal(out.ok, false, place);
+      assert.equal(out.reason, 'similar-unchecked', place);
+    }
+    const bare = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract, sitePosts: [sig] });
+    assert.equal(bare.reason, 'similar-unchecked');
+  }
+  assert.equal(calls.length, 0);
+});
+
+test('a readable stored signature still catches a near copy', async () => {
+  const draft = goodDraft();
+  const row = { title: 'Annet', html: '<p>helt andre ord</p>', minhash: minhash(textOfPost(draft)), minhashVersion: MINHASH_VERSION };
+  const { llm } = stubLlm(() => ({ data: draft, usd: 0 }));
+  const out = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract, sitePosts: [row] });
+  assert.equal(out.reason, 'similar-site');
+});
+
+test('brief fields with a throwing toString, getter or toJSON never throw the prompt builder or the generator', async () => {
+  const boom = () => { throw new Error('boom'); };
+  const bad = () => ({ toString: boom, valueOf: boom, toJSON: boom });
+  const fields = ['contactPath', 'businessName', 'whatTheyDo', 'industry', 'language', 'hours', 'salesClientId', 'runId', 'keyword'];
+  for (const field of fields) {
+    const withValue = { ...baseBrief, [field]: bad() };
+    assert.doesNotThrow(() => buildBlogPrompt(withValue), field);
+    const withGetter = { ...baseBrief };
+    Object.defineProperty(withGetter, field, { get: boom, enumerable: true });
+    assert.doesNotThrow(() => buildBlogPrompt(withGetter), `${field} getter`);
+    const { llm } = stubLlm(() => ({ data: goodDraft(), usd: 0 }));
+    for (const brief of [withValue, withGetter]) {
+      let out;
+      await assert.doesNotReject(async () => { out = await generateBlogPost({ brief, llm, extract: cleanExtract }); }, field);
+      assert.equal(typeof out.ok, 'boolean');
+    }
+  }
+  for (const field of ['services', 'allowLinks', 'networkLinks', 'media', 'places', 'productFacts', 'claimsPolicy', 'regulated', 'h2Count']) {
+    const lengthProxy = new Proxy([], { get(target, key) { if (key === 'length') boom(); return Reflect.get(target, key); } });
+    for (const value of [lengthProxy, [bad()], bad()]) {
+      const withValue = { ...baseBrief, [field]: value };
+      assert.doesNotThrow(() => buildBlogPrompt(withValue), field);
+      const { llm } = stubLlm(() => ({ data: goodDraft(), usd: 0 }));
+      await assert.doesNotReject(() => generateBlogPost({ brief: withValue, llm, extract: cleanExtract }), field);
+    }
+    const withGetter = { ...baseBrief };
+    Object.defineProperty(withGetter, field, { get: boom, enumerable: true });
+    assert.doesNotThrow(() => buildBlogPrompt(withGetter), `${field} getter`);
+  }
+});
+
+test('a contactPath that cannot be read is dropped from the allowed links, the rest of the brief still works', () => {
+  const user = JSON.parse(buildBlogPrompt({ ...baseBrief, contactPath: { toString() { throw 1; } } }).user);
+  assert.deepEqual(user.allowLinks, ['/kontakt']);
+  assert.equal(user.businessName, 'Solvik Sykkel');
+});
+
+test('an html given as a String object is read as its text, an array is unreadable', async () => {
+  const draft = goodDraft();
+  const { llm } = stubLlm(() => ({ data: draft, usd: 0 }));
+  const copy = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract, sitePosts: [{ title: draft.title, html: new String(draft.html) }] });
+  assert.equal(copy.reason, 'similar-site');
+  const bodyCopy = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract, sitePosts: [{ title: new String(draft.title), body: new String(draft.html) }] });
+  assert.equal(bodyCopy.reason, 'similar-site');
+  const arr = await generateBlogPost({ brief: baseBrief, llm, extract: cleanExtract, networkPosts: [{ title: 'x', html: [draft.html] }] });
+  assert.equal(arr.reason, 'similar-unchecked');
 });

@@ -506,5 +506,21 @@ test('unreadable places and links never throw and are refused', async () => {
   const out = await acceptDraft(draft(), { brief: brief({ places }), extract });
   assert.equal(out.ok, false);
   const odd = await acceptDraft(draft(), { brief: brief({ places: [{ toString: boom }], allowLinks: [{ toString: boom }] }), extract });
-  assert.equal(typeof odd.ok, 'boolean');
+  // An item that cannot be read is dropped: the draft is still judged on the rest of the brief.
+  assert.equal(odd.ok, true, odd.reason);
+  const noLinks = await acceptDraft(draft({ hrefs: ['/kontakt'] }), { brief: brief({ allowLinks: [{ toString: boom }], contactPath: '' }), extract });
+  assert.equal(noLinks.ok, false);
+  assert.equal(noLinks.reason, 'link');
+  const contact = await acceptDraft(draft(), { brief: brief({ contactPath: { toString: boom } }), extract });
+  assert.equal(contact.ok, true, contact.reason);
+  const getter = brief();
+  Object.defineProperty(getter, 'industry', { get: boom });
+  const read = await acceptDraft(draft(), { brief: getter, extract });
+  assert.equal(read.ok, false);
+  assert.equal(read.reason, 'extractor-error');
+  const regulatedGetter = brief();
+  Object.defineProperty(regulatedGetter, 'regulated', { get: boom });
+  const refused = await acceptDraft(draft(), { brief: regulatedGetter, extract });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.reason, 'brief-invalid');
 });
