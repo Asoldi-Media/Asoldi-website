@@ -538,3 +538,67 @@ test('the same input gives the same output', () => {
   assert.deepEqual(siteTable(), []);
   assert.equal(typeof csvForTable(), 'string');
 });
+
+test('id and createdAt copies are masked, while events still match the raw id', () => {
+  const table = messageTable({
+    messages: [{ id: 'bob@example.invalid', createdAt: 'carol@example.invalid', status: 'accepted' }],
+    events: [{ messageId: 'bob@example.invalid', t: 'delivered', at: at(1) }],
+  });
+  const text = JSON.stringify(table);
+  assert.equal(text.includes('bob@'), false);
+  assert.equal(text.includes('carol@'), false);
+  assert.equal(table.rows[0].status, 'delivered');
+});
+
+test('an address crossing the 200 character cut leaks no local part', () => {
+  const error = `${'x'.repeat(190)} bobsmith@example.invalid`;
+  const table = messageTable({ messages: [{ id: 'm1', error, status: 'failed' }] });
+  assert.equal(table.rows[0].error.includes('bobsmith'), false);
+  assert.ok(table.rows[0].error.length <= 200);
+  const cell = csvForTable([{ error }], ['error']).split('\r\n')[1];
+  assert.equal(cell.includes('bobsmith'), false);
+  assert.ok(cell.length <= 200);
+  const half = messageTable({ messages: [{ id: 'm2', error: `${'x'.repeat(190)} bobsmith@exa`, status: 'failed' }] });
+  assert.equal(half.rows[0].error.includes('bobsmith'), false);
+});
+
+test('date bounds drop rows with an unreadable date, whichever bound is set', () => {
+  const messages = [
+    { id: 'a', createdAt: at(5), status: 'accepted' },
+    { id: 'b', createdAt: 'not a date', status: 'accepted' },
+  ];
+  assert.deepEqual(ids(messageTable({ messages, query: { from: at(0) } })), ['a']);
+  assert.deepEqual(ids(messageTable({ messages, query: { to: at(10) } })), ['a']);
+  assert.equal(messageTable({ messages, query: {} }).total, 2);
+});
+
+test('displayed rates stop at 100 percent', () => {
+  const [row] = siteTable({ sites: [{ id: 's1' }], healthBySite: { s1: { sent: 2, bounces: 5, complaints: 9 } } });
+  assert.equal(row.bounceRate, 1000);
+  assert.equal(row.complaintRate, 1000);
+  assert.equal(row.status, 'bad');
+});
+
+test('health is looked up by the original id, and an empty id falls back to siteId', () => {
+  const rows = siteTable({
+    sites: [{ id: 'a\u0001b' }, { id: '', siteId: 's2' }, { id: null, siteId: 's3' }],
+    healthBySite: {
+      'a\u0001b': { sent: 10, bounces: 1 },
+      s2: { sent: 20, bounces: 2 },
+      s3: { sent: 30, bounces: 3 },
+    },
+  });
+  assert.deepEqual(rows.map((row) => [row.siteId, row.sent, row.bounced]), [['ab', 10, 1], ['s2', 20, 2], ['s3', 30, 3]]);
+});
+
+test('a null bounced count falls through to bounces', () => {
+  const [row] = siteTable({ sites: [{ id: 's1' }], healthBySite: { s1: { sent: 10, bounced: null, bounces: 4 } } });
+  assert.equal(row.bounced, 4);
+});
+
+test('csv with no usable columns is a single header line', () => {
+  const rows = [{ a: 1 }, { a: 2 }];
+  assert.equal(csvForTable(rows, []), '\r\n');
+  assert.equal(csvForTable(rows, 'a'), '\r\n');
+  assert.equal(csvForTable(rows), '\r\n');
+});
