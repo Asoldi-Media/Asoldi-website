@@ -3,7 +3,7 @@
  *
  *   node scripts/seo-blog-live.mjs
  *
- * Twenty runs across four invented briefs (one regulated), on the production Claude route,
+ * Twenty runs across four invented briefs (one regulated), on the production route,
  * spending at most USD 5. The run stops before a call that the per-call estimate would push
  * over the cap. A single provider bill larger than the estimate can still land above it.
  * Exit 0 when at least 90% are accepted within two attempts, none of the accepted posts
@@ -13,6 +13,7 @@
 import { pathToFileURL } from 'node:url';
 import { BLOG_TASK, generateBlogPost } from '../lib/seo-ops/blog-generator.js';
 import { blockedWording, draftClaimsText, linkFindings, hrefAllowed } from '../lib/seo-ops/blog-qa.js';
+import { isSafeModeActive } from '../lib/safe-mode.js';
 
 export const LIVE_RUNS = 20;
 export const LIVE_SPEND_CAP_USD = 5;
@@ -159,6 +160,7 @@ export async function runBlogLive({
       extract,
       synthetic: SYNTHETIC_BRIEFS.includes(brief),
       profile: 'prod',
+      safeMode: isSafeModeActive(),
       canSpend: () => spent + estimateUsd <= capUsd + 1e-9,
       noteSpend: (usd) => { spent += Number(usd) || 0; },
     });
@@ -178,7 +180,13 @@ function isDirectRun() {
   }
 }
 
-async function main() {
+export async function main() {
+  if (process.env.BLOG_LIVE_RUN !== 'yes' || process.env.NODE_TEST_CONTEXT) {
+    console.error(`Refusing to start: this run spends real money, capped at USD ${LIVE_SPEND_CAP_USD}. Opt in by setting BLOG_LIVE_RUN to yes.`);
+    process.exitCode = 2;
+    process.exit(2);
+    return;
+  }
   const { getHubLlm } = await import('../lib/llm/index.js');
   const llm = getHubLlm();
   let ready = false;

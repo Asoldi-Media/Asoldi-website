@@ -1,7 +1,7 @@
 // Draft checks for a generated post (lib/seo-ops/blog-qa.js). Invented businesses only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { acceptDraft, countPhrase, countWords, h2Count, isRegulatedBrief, linkFindings } from '../lib/seo-ops/blog-qa.js';
+import { acceptDraft, countPhrase, countWords, firstParagraph, h2Count, isRegulatedBrief, linkFindings } from '../lib/seo-ops/blog-qa.js';
 
 const cleanExtract = async () => ({ claims: [] });
 
@@ -158,13 +158,13 @@ test('an h2Count outside 2..3 is clamped, so a one-heading post still fails', as
 });
 
 test('only an attribute named href counts, and markup outside the allow-list is rejected', async () => {
-  const disguised = await verdict({ tail: '<p><a data-href="/kontakt" href="https://evil.example/">Les</a></p>' });
+  const disguised = await verdict({ tail: '<p><a data-href="/kontakt" href="https://example.invalid/">Les</a></p>' });
   assert.equal(disguised.reason, 'link');
-  const titleAttr = await verdict({ tail: `<p><a title='se href="/kontakt"' href="https://evil.example/">Les</a></p>` });
+  const titleAttr = await verdict({ tail: `<p><a title='se href="/kontakt"' href="https://example.invalid/">Les</a></p>` });
   assert.equal(titleAttr.reason, 'link');
-  const image = await verdict({ tail: '<p><img src="https://evil.example/pixel.png" alt="x"></p>' });
+  const image = await verdict({ tail: '<p><img src="https://example.invalid/pixel.png" alt="x"></p>' });
   assert.equal(image.reason, 'link');
-  const click = await verdict({ tail: '<p><a href="/kontakt" onclick="location=\'https://evil.example/\'">Les</a></p>' });
+  const click = await verdict({ tail: '<p><a href="/kontakt" onclick="location=\'https://example.invalid/\'">Les</a></p>' });
   assert.equal(click.reason, 'link');
 });
 
@@ -410,6 +410,42 @@ test('an href must be a site path or an http(s) url', async () => {
   assert.equal(https.ok, true, https.reason);
 });
 
+test('invisible and control characters in the title or the text are refused', async () => {
+  for (const ch of ['\u200B', '\uFEFF', '\u202E', '\u2028', '\uFFFD']) {
+    const inTitle = await verdict({ title: `sykkelverksted for hverdagen${ch}` });
+    assert.equal(inTitle.reason, 'control', `title U+${ch.codePointAt(0).toString(16)}`);
+    const inText = await verdict({ tail: `<p>Vanlig${ch}tekst.</p>` });
+    assert.equal(inText.reason, 'control', `text U+${ch.codePointAt(0).toString(16)}`);
+  }
+  const spaced = await verdict({ tail: '<p>Linje en.\nLinje\tto.\rSlutt.</p>' });
+  assert.equal(spaced.ok, true, spaced.reason);
+});
+
+test('an entity that decodes to the replacement character is refused', async () => {
+  for (const entity of ['&#0;', '&#9999999;', '&#x110000;']) {
+    const result = await verdict({ tail: `<p>Kode ${entity} i teksten.</p>` });
+    assert.equal(result.reason, 'entity', entity);
+    assert.equal(result.detail, entity);
+  }
+});
+
+test('a very long draft is refused quickly, and an unclosed paragraph is read quickly', async () => {
+  const huge = '<p>'.repeat(100000);
+  assert.equal(huge.length, 300000);
+  const start = Date.now();
+  const result = await acceptDraft(
+    { title: 'sykkelverksted for hverdagen', html: huge },
+    { brief: brief(), extract: cleanExtract },
+  );
+  assert.equal(result.reason, 'too_long');
+  assert.ok(Date.now() - start < 200, String(Date.now() - start));
+  const under = '<p>'.repeat(30000);
+  assert.ok(under.length <= 100000);
+  const startRead = Date.now();
+  assert.equal(firstParagraph(under).includes('<p>'), false);
+  assert.ok(Date.now() - startRead < 200, String(Date.now() - startRead));
+});
+
 test('a v2 brief wrapper is regulated the same way as a flat brief', () => {
   assert.equal(isRegulatedBrief({ version: 2, brief: { industry: 'klinikk' } }), true);
   assert.equal(isRegulatedBrief({ version: 2, brief: { industry: 'verksted', regulated: true } }), true);
@@ -418,4 +454,87 @@ test('a v2 brief wrapper is regulated the same way as a flat brief', () => {
   assert.equal(isRegulatedBrief({ version: 2, brief: { industry: 'bakeri' } }), false);
   assert.equal(isRegulatedBrief({ industry: 'klinikk' }), true);
   assert.equal(isRegulatedBrief({ industry: 'verksted' }), false);
+});
+
+test('a null brief and a prototype-less html are refused without throwing', async () => {
+  const extract = async () => ({ claims: [] });
+  const draft = { title: 'sykkelverksted for hverdagen', html: '<p>sykkelverksted</p>' };
+  const noBrief = await acceptDraft(draft, { brief: null, extract });
+  assert.equal(noBrief.ok, false);
+  const bare = await acceptDraft({ title: 'x', html: Object.create(null) }, { brief: { keyword: 'x' }, extract });
+  assert.equal(bare.ok, false);
+  const bareTitle = await acceptDraft({ title: Object.create(null), html: '<p>x</p>' }, { brief: { keyword: 'x' }, extract });
+  assert.equal(bareTitle.ok, false);
+  const bareKeyword = await acceptDraft(draft, { brief: { keyword: Object.create(null) }, extract });
+  assert.equal(bareKeyword.ok, false);
+  assert.doesNotThrow(() => isRegulatedBrief(null));
+});
+
+test('a huge keyword or place list is refused or capped without throwing', async () => {
+  const extract = async () => ({ claims: [] });
+  const d = draft();
+  for (const keyword of ['a '.repeat(25000), 'k'.repeat(5 * 1024 * 1024)]) {
+    const start = Date.now();
+    const out = await acceptDraft(d, { brief: brief({ keyword }), extract });
+    assert.equal(out.ok, false);
+    assert.ok(Date.now() - start < 1000, String(Date.now() - start));
+  }
+  const places = Array.from({ length: 5000 }, (_, i) => `Sted${i}`);
+  const start = Date.now();
+  const out = await acceptDraft(d, { brief: brief({ places }), extract });
+  assert.ok(Date.now() - start < 1000);
+  assert.equal(typeof out.ok, 'boolean');
+});
+
+test('a keyword that cannot be matched is keyword-invalid', async () => {
+  const extract = async () => ({ claims: [] });
+  const out = await acceptDraft(draft(), { brief: brief({ keyword: 'a '.repeat(25000) }), extract });
+  assert.equal(out.reason, 'keyword-invalid');
+});
+
+test('the keyword cap reads the trimmed keyword the same way the phrase count does', async () => {
+  const keyword = 'a'.repeat(120);
+  assert.equal(countPhrase(keyword, `${' '.repeat(10)}${keyword}`), 1);
+  const padded = await acceptDraft(draft({ keyword }), { brief: brief({ keyword: `  ${keyword}  ` }), extract: async () => ({ claims: [] }) });
+  assert.notEqual(padded.reason, 'keyword-invalid');
+});
+
+test('unreadable places and links never throw and are refused', async () => {
+  const boom = () => { throw new Error('boom'); };
+  const places = new Proxy([], { get(target, key) { if (key === 'length') boom(); return Reflect.get(target, key); } });
+  const extract = async () => ({ claims: [] });
+  const out = await acceptDraft(draft(), { brief: brief({ places }), extract });
+  assert.equal(out.ok, false);
+  const odd = await acceptDraft(draft(), { brief: brief({ places: [{ toString: boom }], allowLinks: [{ toString: boom }] }), extract });
+  // An item that cannot be read is dropped: the draft is still judged on the rest of the brief.
+  assert.equal(odd.ok, true, odd.reason);
+  const noLinks = await acceptDraft(draft({ hrefs: ['/kontakt'] }), { brief: brief({ allowLinks: [{ toString: boom }], contactPath: '' }), extract });
+  assert.equal(noLinks.ok, false);
+  assert.equal(noLinks.reason, 'link');
+  const contact = await acceptDraft(draft(), { brief: brief({ contactPath: { toString: boom } }), extract });
+  assert.equal(contact.ok, true, contact.reason);
+  const getter = brief();
+  Object.defineProperty(getter, 'industry', { get: boom });
+  const read = await acceptDraft(draft(), { brief: getter, extract });
+  assert.equal(read.ok, false);
+  assert.equal(read.reason, 'extractor-error');
+  const regulatedGetter = brief();
+  Object.defineProperty(regulatedGetter, 'regulated', { get: boom });
+  const refused = await acceptDraft(draft(), { brief: regulatedGetter, extract });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.reason, 'brief-invalid');
+});
+
+test('lists that claim a huge length are read up to a cap and finish fast', async () => {
+  for (const field of ['allowLinks', 'networkLinks', 'places']) {
+    const built = draft({ hrefs: ['/kontakt'] });
+    const cpu = process.cpuUsage();
+    const out = await acceptDraft(
+      { title: built.title, html: built.html },
+      { brief: brief({ [field]: new Array(5e7) }), extract: cleanExtract },
+    );
+    const used = (process.cpuUsage(cpu).user + process.cpuUsage(cpu).system) / 1000;
+    assert.equal(out.ok, true, `${field}: ${out.reason}`);
+    assert.ok(used < 1500, `${field} took ${used} ms CPU`);
+  }
 });
