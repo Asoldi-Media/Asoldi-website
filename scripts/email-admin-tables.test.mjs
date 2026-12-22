@@ -98,7 +98,7 @@ test('filtering and paging on 120 rows, with sort, page size and page clamps', (
   const failed = messageTable({ messages: input.messages, events: [], query: { status: 'failed' } });
   assert.equal(failed.total, 24);
   assert.equal(failed.counts.failed, 24);
-  assert.equal(failed.counts.accepted, 0);
+  assert.equal(failed.counts.accepted, 96);
 
   const window = messageTable({
     messages: input.messages,
@@ -199,6 +199,8 @@ test('a later bounce, block or complaint moves the row; a later delivery moves i
   const bounced = messageTable({ messages, events, query: { status: 'bounced', sort: 'id', dir: 'asc', pageSize: 50 } });
   assert.deepEqual(ids(bounced), ['m-bounce', 'm-invalid', 'm-same', 'm-soft']);
   assert.equal(bounced.counts.bounced, 4);
+  assert.equal(bounced.counts.delivered, 2);
+  assert.equal(bounced.counts.blocked, 1);
   assert.equal(bounced.total, 4);
 });
 
@@ -215,8 +217,9 @@ test('site rates use tenths of a percent and the fixed status boundaries', () =>
     { sent: 1000, bounced: 0, complaints: 2, bounceRate: 0, complaintRate: 2, status: 'watch' },
     { sent: 1000, bounced: 0, complaints: 3, bounceRate: 0, complaintRate: 3, status: 'bad' },
     { sent: 0, bounced: 10, complaints: 4, bounceRate: 0, complaintRate: 0, status: 'ok' },
-    { sent: 2000, bounced: 39, complaints: 0, bounceRate: 20, complaintRate: 0, status: 'watch' },
-    { sent: 6, bounced: 1, complaints: 0, bounceRate: 167, complaintRate: 0, status: 'bad' },
+    { sent: 2000, bounced: 39, complaints: 0, bounceRate: 19, complaintRate: 0, status: 'ok' },
+    { sent: 2000, bounced: 0, complaints: 1, bounceRate: 0, complaintRate: 0, status: 'ok' },
+    { sent: 6, bounced: 1, complaints: 0, bounceRate: 166, complaintRate: 0, status: 'bad' },
     { sent: 1000, bounced: 20, complaints: 3, bounceRate: 20, complaintRate: 3, status: 'bad' },
     { sent: 1000, bounced: 19, complaints: 1, bounceRate: 19, complaintRate: 1, status: 'watch' },
   ];
@@ -276,7 +279,7 @@ test('site rates use tenths of a percent and the fixed status boundaries', () =>
   assert.equal(fromHealth[1].name, undefined);
 });
 
-test('CSV quotes commas, quotes and newlines, and prefixes formula cells', () => {
+test('CSV quotes commas and quotes, strips control characters, and prefixes formula cells', () => {
   const rows = [
     { note: 'x,"y"', value: '=SUM(A1)' },
     { note: 'line\nbreak', value: null },
@@ -291,8 +294,8 @@ test('CSV quotes commas, quotes and newlines, and prefixes formula cells', () =>
   assert.equal(csv, [
     'note,value',
     '"x,""y""",\'=SUM(A1)',
-    '"line\nbreak",',
-    '"line\r\nbreak",plain',
+    'linebreak,',
+    'linebreak,plain',
     "'+cmd,'-cmd",
     "'@SUM(1),ok",
     "'+47,'-2",
@@ -362,6 +365,157 @@ test('hostile rows never throw, and copied strings lose controls and stay within
   assert.equal(csv.includes(huge), false);
   assert.equal(csv.includes('<script>alert(1)</script>'), true);
   assert.equal(csv.split('\r\n')[1].startsWith('Z'.repeat(200)), true);
+});
+
+test('csv prefixes a trimmed formula lead, strips controls, and stays within 200 characters', () => {
+  const rows = [
+    { note: ' =SUM(1)', value: '\thello' },
+    { note: '\r-1', value: '\n+2' },
+    { note: 'a\u0001b\u0085c\u2028d\u2029e', value: '\u0001=2' },
+  ];
+  const csv = csvForTable(rows, ['note', 'value']);
+  assert.equal(csv, [
+    'note,value',
+    "' =SUM(1),'hello",
+    "'-1,'+2",
+    "abcde,'=2",
+    '',
+  ].join('\r\n'));
+
+  const cell = csvForTable([{ a: `=${'A'.repeat(250)}` }], ['a']).split('\r\n')[1];
+  assert.equal(cell.length, 200);
+  assert.equal(cell.startsWith("'="), true);
+  assert.equal(csvForTable([{ a: '\u00A0=1' }], ['a']).split('\r\n')[1], "'\u00A0=1");
+});
+
+test('copied strings mask an address, and csv keeps only named columns', () => {
+  const messages = [{
+    id: 'em_addr',
+    createdAt: at(1),
+    siteId: 'desk@lumen-kiosk.example.invalid',
+    kind: 'note ada@lumen-kiosk.example.invalid',
+    ref: 'bo@brass-finch.example.invalid',
+    toMasked: 'cy@brass-finch.example.invalid',
+    error: 'failed <dee@lumen-kiosk.example.invalid>',
+    status: 'failed',
+  }];
+  const table = messageTable({ messages, events: [], query: { search: 'note' } });
+  const row = table.rows[0];
+  assert.equal(row.siteId, 'd***@lumen-kiosk.example.invalid');
+  assert.equal(row.kind, 'note a***@lumen-kiosk.example.invalid');
+  assert.equal(row.toMasked, 'c***@brass-finch.example.invalid');
+  assert.equal(row.error, 'failed <d***@lumen-kiosk.example.invalid>');
+  const packed = JSON.stringify(table);
+  assert.equal(packed.includes('desk@'), false);
+  assert.equal(packed.includes('ada@'), false);
+  assert.equal(packed.includes('bo@'), false);
+  assert.equal(packed.includes('cy@'), false);
+  assert.equal(packed.includes('dee@'), false);
+  assert.equal(messageTable({ messages, events: [], query: { search: 'bo@brass-finch.example.invalid' } }).total, 0);
+  assert.equal(messageTable({ messages, events: [], query: { search: 'b***@brass-finch.example.invalid' } }).rows[0].id, 'em_addr');
+
+  const csv = csvForTable([{
+    note: 'see ada@shop.example.invalid',
+    secret: 'bea@shop.example.invalid',
+    nest: { to: 'bea@shop.example.invalid' },
+  }], ['note', 'nest']);
+  assert.equal(csv.includes('ada@'), false);
+  assert.equal(csv.includes('bea@'), false);
+  assert.equal(csv.includes('secret'), false);
+  assert.equal(csv.includes('{'), false);
+  assert.equal(csv.includes('a***@shop.example.invalid'), true);
+  assert.equal(csv.split('\r\n')[1], 'see a***@shop.example.invalid,');
+
+  const linked = siteTable({
+    sites: [{ id: 'desk@lumen-kiosk.example.invalid' }],
+    healthBySite: {
+      'desk@lumen-kiosk.example.invalid': { sent: 100, bounced: 5, complaints: 0 },
+    },
+    alerts: [{ siteId: 'desk@lumen-kiosk.example.invalid' }],
+  });
+  assert.equal(linked[0].siteId, 'd***@lumen-kiosk.example.invalid');
+  assert.equal(linked[0].bounced, 5);
+  assert.equal(linked[0].status, 'bad');
+  assert.equal(linked[0].alertCount, 1);
+  assert.equal(JSON.stringify(linked).includes('desk@'), false);
+});
+
+test('rows with an unreadable date sort last in both directions', () => {
+  const messages = [
+    { id: 'm-b', createdAt: 'not-a-date', kind: 'note', status: 'accepted' },
+    { id: 'm-c', createdAt: at(30), kind: 'note', status: 'accepted' },
+    { id: 'm-a', createdAt: '', kind: 'note', status: 'accepted' },
+    { id: 'm-e', createdAt: at(10), kind: 'note', status: 'accepted' },
+    { id: 'm-d', createdAt: at(20), kind: 'note', status: 'accepted' },
+  ];
+  const asc = messageTable({ messages, events: [], query: { sort: 'createdAt', dir: 'asc', pageSize: 10 } });
+  const desc = messageTable({ messages, events: [], query: { sort: 'createdAt', dir: 'desc', pageSize: 10 } });
+  assert.deepEqual(ids(asc), ['m-e', 'm-d', 'm-c', 'm-a', 'm-b']);
+  assert.deepEqual(ids(desc), ['m-c', 'm-d', 'm-e', 'm-b', 'm-a']);
+});
+
+test('odd values do not throw', () => {
+  const kind = Object.create(null);
+  const created = new Date('2026-03-04T05:06:07.000Z');
+  const boom = { id: 'g', createdAt: created };
+  Object.defineProperty(boom, 'kind', { get() { throw new Error('no'); }, enumerable: true });
+  Object.defineProperty(boom, 'error', { get() { throw new Error('no'); }, enumerable: true });
+  const emoji = `${'A'.repeat(199)}\uD83D\uDE00tail`;
+  const table = messageTable({
+    messages: [
+      { id: 'n', kind, createdAt: created, status: 'accepted' },
+      boom,
+      { id: 'e', kind: emoji, createdAt: at(1), status: 'accepted' },
+      { id: 'lone', kind: `\uD800${'B'.repeat(20)}`, createdAt: at(2), status: 'accepted' },
+    ],
+    events: [Object.create(null)],
+    query: {},
+  });
+  assert.equal(table.rows.length, 4);
+  const byId = Object.fromEntries(table.rows.map((row) => [row.id, row]));
+  assert.equal(byId.n.kind, '');
+  assert.equal(byId.n.createdAt, '2026-03-04T05:06:07.000Z');
+  assert.equal(byId.g.kind, '');
+  assert.equal(byId.g.error, '');
+  assert.equal(byId.g.createdAt, '2026-03-04T05:06:07.000Z');
+  assert.equal(byId.e.kind, `${'A'.repeat(199)}\uD83D\uDE00`);
+  assert.equal([...byId.e.kind].length, 200);
+  assert.equal(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(byId.e.kind), false);
+  assert.equal(byId.lone.kind.startsWith('\uD800B'), true);
+
+  assert.equal(csvForTable([{ name: 'kept' }], ['__proto__']).split('\r\n')[1], '');
+  const owned = {};
+  Object.defineProperty(owned, '__proto__', { value: 'visible', enumerable: true });
+  assert.equal(csvForTable([owned], ['__proto__']).split('\r\n')[1], 'visible');
+  assert.equal(csvForTable([{ at: created }], ['at']).split('\r\n')[1], '2026-03-04T05:06:07.000Z');
+
+  const sites = siteTable({
+    sites: [{ id: 'site_lumen' }],
+    healthBySite: { site_lumen: { sent: 100, bounced: undefined, bounces: 5, complaints: 0 } },
+  });
+  assert.equal(sites[0].bounced, 5);
+  assert.equal(sites[0].bounceRate, 50);
+  assert.equal(sites[0].status, 'bad');
+
+  const health = { bounced: 0, complaints: 0 };
+  Object.defineProperty(health, 'sent', { get() { throw new Error('no'); } });
+  const safe = siteTable({ sites: [{ id: 'site_lumen' }], healthBySite: { site_lumen: health } });
+  assert.equal(safe[0].sent, 0);
+  assert.equal(safe[0].status, 'ok');
+});
+
+test('a long kind is shortened before it is cleaned', () => {
+  const blob = 'K'.repeat(1024 * 1024);
+  const messages = [];
+  for (let i = 0; i < 1000; i += 1) {
+    messages.push({ id: `em_${i}`, kind: blob, createdAt: at(1), status: 'accepted' });
+  }
+  const started = Date.now();
+  const table = messageTable({ messages, events: [], query: { pageSize: 1 } });
+  const elapsed = Date.now() - started;
+  assert.equal(table.rows[0].kind.length, 200);
+  assert.equal(table.rows[0].kind, 'K'.repeat(200));
+  assert.ok(elapsed < 1000, String(elapsed));
 });
 
 test('the same input gives the same output', () => {
