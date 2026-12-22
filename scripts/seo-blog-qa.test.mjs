@@ -1,7 +1,7 @@
 // Draft checks for a generated post (lib/seo-ops/blog-qa.js). Invented businesses only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { acceptDraft, countPhrase, countWords, h2Count, isRegulatedBrief, linkFindings } from '../lib/seo-ops/blog-qa.js';
+import { acceptDraft, countPhrase, countWords, firstParagraph, h2Count, isRegulatedBrief, linkFindings } from '../lib/seo-ops/blog-qa.js';
 
 const cleanExtract = async () => ({ claims: [] });
 
@@ -158,13 +158,13 @@ test('an h2Count outside 2..3 is clamped, so a one-heading post still fails', as
 });
 
 test('only an attribute named href counts, and markup outside the allow-list is rejected', async () => {
-  const disguised = await verdict({ tail: '<p><a data-href="/kontakt" href="https://evil.example/">Les</a></p>' });
+  const disguised = await verdict({ tail: '<p><a data-href="/kontakt" href="https://example.invalid/">Les</a></p>' });
   assert.equal(disguised.reason, 'link');
-  const titleAttr = await verdict({ tail: `<p><a title='se href="/kontakt"' href="https://evil.example/">Les</a></p>` });
+  const titleAttr = await verdict({ tail: `<p><a title='se href="/kontakt"' href="https://example.invalid/">Les</a></p>` });
   assert.equal(titleAttr.reason, 'link');
-  const image = await verdict({ tail: '<p><img src="https://evil.example/pixel.png" alt="x"></p>' });
+  const image = await verdict({ tail: '<p><img src="https://example.invalid/pixel.png" alt="x"></p>' });
   assert.equal(image.reason, 'link');
-  const click = await verdict({ tail: '<p><a href="/kontakt" onclick="location=\'https://evil.example/\'">Les</a></p>' });
+  const click = await verdict({ tail: '<p><a href="/kontakt" onclick="location=\'https://example.invalid/\'">Les</a></p>' });
   assert.equal(click.reason, 'link');
 });
 
@@ -408,6 +408,42 @@ test('an href must be a site path or an http(s) url', async () => {
     { allowLinks: ['https://partner.example.invalid/side'] },
   );
   assert.equal(https.ok, true, https.reason);
+});
+
+test('invisible and control characters in the title or the text are refused', async () => {
+  for (const ch of ['\u200B', '\uFEFF', '\u202E', '\u2028', '\uFFFD']) {
+    const inTitle = await verdict({ title: `sykkelverksted for hverdagen${ch}` });
+    assert.equal(inTitle.reason, 'control', `title U+${ch.codePointAt(0).toString(16)}`);
+    const inText = await verdict({ tail: `<p>Vanlig${ch}tekst.</p>` });
+    assert.equal(inText.reason, 'control', `text U+${ch.codePointAt(0).toString(16)}`);
+  }
+  const spaced = await verdict({ tail: '<p>Linje en.\nLinje\tto.\rSlutt.</p>' });
+  assert.equal(spaced.ok, true, spaced.reason);
+});
+
+test('an entity that decodes to the replacement character is refused', async () => {
+  for (const entity of ['&#0;', '&#9999999;', '&#x110000;']) {
+    const result = await verdict({ tail: `<p>Kode ${entity} i teksten.</p>` });
+    assert.equal(result.reason, 'entity', entity);
+    assert.equal(result.detail, entity);
+  }
+});
+
+test('a very long draft is refused quickly, and an unclosed paragraph is read quickly', async () => {
+  const huge = '<p>'.repeat(100000);
+  assert.equal(huge.length, 300000);
+  const start = Date.now();
+  const result = await acceptDraft(
+    { title: 'sykkelverksted for hverdagen', html: huge },
+    { brief: brief(), extract: cleanExtract },
+  );
+  assert.equal(result.reason, 'too_long');
+  assert.ok(Date.now() - start < 200, String(Date.now() - start));
+  const under = '<p>'.repeat(30000);
+  assert.ok(under.length <= 100000);
+  const startRead = Date.now();
+  assert.equal(firstParagraph(under).includes('<p>'), false);
+  assert.ok(Date.now() - startRead < 200, String(Date.now() - startRead));
 });
 
 test('a v2 brief wrapper is regulated the same way as a flat brief', () => {
