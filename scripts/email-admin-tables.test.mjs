@@ -606,9 +606,11 @@ test('csv with no usable columns is a single header line', () => {
 });
 
 function timed(fn) {
-  const start = process.hrtime.bigint();
+  // CPU time, not wall time: a loaded machine must not fail a linear-time test.
+  const start = process.cpuUsage();
   const result = fn();
-  return { result, ms: Number(process.hrtime.bigint() - start) / 1e6 };
+  const used = process.cpuUsage(start);
+  return { result, ms: (used.user + used.system) / 1000 };
 }
 
 test('masking is linear on long runs followed by a bare at-sign', () => {
@@ -638,10 +640,55 @@ test('masking handles every at-sign in a token, quoted parts and bare at-signs',
   assert.equal(err('carl\uFF20x.example.invalid').includes('carl'), false);
   assert.equal(err('@'), '@');
   assert.equal(err('a @ b'), 'a @ b');
-  assert.equal(err('(dee@x.example.invalid)'), '(d***@x.example.invalid)');
-  assert.equal(err('[eve@x.example.invalid]'), '[e***@x.example.invalid]');
+  assert.equal(err('(dee@x.example.invalid)'), '(***@x.example.invalid)');
+  assert.equal(err('[eve@x.example.invalid]'), '[***@x.example.invalid]');
   const cell = csvForTable([{ a: '"john doe"@x.example.invalid' }], ['a']).split('\r\n')[1];
   assert.equal(cell.includes('john'), false);
+});
+
+test('masking stays linear on hostile quote runs', () => {
+  const inputs = ['"\\'.repeat(9990) + '@x', '"'.repeat(19990) + '@x', '"a\\'.repeat(6000) + '@x'];
+  for (const run of inputs) {
+    const messages = [];
+    for (let i = 0; i < 1000; i += 1) {
+      messages.push({ id: `m${i}`, kind: run, toMasked: run, ref: run, siteId: run, error: run, status: 'failed' });
+    }
+    // Best of three, so a busy machine does not fail a linear run; a quadratic one takes many seconds.
+    const best = Math.min(...[0, 1, 2].map(() => timed(() => messageTable({ messages, query: { pageSize: 100 } })).ms));
+    assert.ok(best < 3000, `messageTable took ${best} ms for ${run.slice(0, 6)}`);
+  }
+  const rows = Array.from({ length: 1000 }, () => ({ a: inputs[0], b: inputs[2], c: inputs[1], d: inputs[0], e: inputs[2] }));
+  const bestCsv = Math.min(...[0, 1, 2].map(() => timed(() => csvForTable(rows, ['a', 'b', 'c', 'd', 'e'])).ms));
+  assert.ok(bestCsv < 3000, `csvForTable took ${bestCsv} ms`);
+});
+
+test('apostrophes, brackets, quotes and lists in a local part are masked', () => {
+  const err = (error) => messageTable({ messages: [{ id: 'm', error, status: 'failed' }] }).rows[0].error;
+  assert.equal(err("o'brien@x.invalid"), 'o***@x.invalid');
+  assert.equal(err('a,b@x.invalid'), 'a***@x.invalid');
+  assert.equal(err('a;b@x.invalid'), 'a***@x.invalid');
+  assert.equal(err('a[b]@x.invalid'), 'a***@x.invalid');
+  assert.equal(err('joe"smith@x.invalid'), 'j***@x.invalid');
+  assert.equal(err('a(b)c@x.invalid'), 'a***@x.invalid');
+  assert.equal(err('a@x.invalid,bob@y.invalid;carol@z.invalid'), 'a***@x.invalid,b***@y.invalid;c***@z.invalid');
+  assert.equal(err('to: bob@y.invalid, carol@z.invalid.'), 'to: b***@y.invalid, c***@z.invalid.');
+  const cell = csvForTable([{ a: "o'brien@x.invalid a[b]@x.invalid a,b@x.invalid" }], ['a']).split('\r\n')[1];
+  assert.equal(cell.includes('brien'), false);
+  assert.equal(cell.includes('b]'), false);
+  assert.equal(cell.includes('b@'), false);
+});
+
+test('U+FE6B and U+FF20 count as an at-sign', () => {
+  const err = (error) => messageTable({ messages: [{ id: 'm', error, status: 'failed' }] }).rows[0].error;
+  assert.equal(err('carl﹫x.invalid'), 'c***﹫x.invalid');
+  assert.equal(err('carl＠x.invalid'), 'c***＠x.invalid');
+  assert.equal(err('﹫'), '﹫');
+  const long = `${'a'.repeat(700)}﹫x.invalid`;
+  assert.equal(/aaaa/.test(err(long)), false);
+  assert.equal(/aaaa/.test(csvForTable([{ a: long }], ['a'])), false);
+  const huge = `${'a'.repeat(30000)}﹫x.invalid`;
+  assert.equal(err(huge), '[hidden]');
+  assert.equal(csvForTable([{ a: huge }], ['a']).split('\r\n')[1], '[hidden]');
 });
 
 test('a long local part is masked before the cut, and a huge value with an at-sign is hidden', () => {
