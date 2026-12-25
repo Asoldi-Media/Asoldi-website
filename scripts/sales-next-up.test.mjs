@@ -132,6 +132,29 @@ test('a viewer without overdue work gets the soonest upcoming action as next', (
   assert.equal(result.counts.pastDue, 0);
 });
 
+test('entriesByClient lists every open action per client, not only the top four', () => {
+  const result = pickNextUp(fixture(), { now: NOW, isAdmin: true });
+  assert.deepEqual(Object.keys(result.entriesByClient).sort(), ['a', 'b', 'c', 'd', 'e']);
+  const top = new Set([result.next, ...result.upNext].map((item) => item.clientId));
+  assert.equal(top.has('d'), false);
+  assert.equal(result.entriesByClient.d.length >= 1, true);
+  assert.equal(result.entriesByClient.d[0].clientId, 'd');
+  assert.deepEqual(result.entriesByClient.a[0], result.next);
+  const all = Object.values(result.entriesByClient).flat();
+  assert.equal(all.length, result.counts.confirm + result.counts.reminders + result.counts.meetingsToday + result.counts.offer + result.counts.signature + result.counts.won);
+});
+
+test('entriesByClient follows the viewer: a rep gets only their own clients', () => {
+  const rep = pickNextUp(fixture(), { now: NOW, repKey: 'abc' });
+  assert.equal('b' in rep.entriesByClient, false);
+  assert.equal('a' in rep.entriesByClient, true);
+});
+
+test('a visible client without open actions has an empty list', () => {
+  const result = pickNextUp([client({ id: 'z' })], { now: NOW, isAdmin: true, entriesFor: () => [] });
+  assert.deepEqual(result.entriesByClient.z, []);
+});
+
 test('ties on the due time are ordered by client id, whatever the input order', () => {
   const rows = ['z', 'm', 'q', 'a'].map((id) => unscheduled(id, '2026-10-17T08:00:00.000Z'));
   const forward = pickNextUp(rows, { now: NOW, isAdmin: true });
@@ -261,6 +284,7 @@ test('bad input returns the empty result and never throws', () => {
     pastDue: [],
     counts: { confirm: 0, reminders: 0, meetingsToday: 0, offer: 0, signature: 0, won: 0, pastDue: 0 },
     toAssign: [],
+    entriesByClient: {},
   });
   const badNow = [undefined, null, 'ikke en dato', NaN, Infinity, {}, [], true];
   for (const now of badNow) assert.deepEqual(pickNextUp(fixture(), { now, isAdmin: true }), empty(), String(now));

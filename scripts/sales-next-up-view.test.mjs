@@ -2,7 +2,7 @@
 // each rep only their own clients. Pure helpers, no browser.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { afterPinVanished, itemKey, pinnedOrNext, upNextRows } from '../lib/sales-next-up-view.js';
+import { GONE_NOTE, itemKey, resolvePin, upNextRows } from '../lib/sales-next-up-view.js';
 import { availableOutcomes, pickNextUp } from '../lib/sales-next-up.js';
 
 /** Tue 20 Oct 2026 12:00 Oslo (CEST). */
@@ -46,59 +46,151 @@ test('itemKey is stable and empty without an item', () => {
   assert.equal(itemKey(undefined), '');
 });
 
+const none = { next: null, upNext: [], pastDue: [] };
+const listOf = (...items) => {
+  const byClient = {};
+  for (const item of items) (byClient[item.clientId] ||= []).push(item);
+  return byClient;
+};
+const resolve = (overrides) => resolvePin({ picked: none, entriesByClient: {}, ...overrides });
+
+test('without a pin the picked next item is pinned straight away', () => {
+  const a = row('a');
+  const out = resolve({ picked: { next: a }, entriesByClient: listOf(a) });
+  assert.equal(out.shown, a);
+  assert.equal(out.pinnedKey, itemKey(a));
+  assert.equal(out.held, null);
+  assert.equal(out.notice, '');
+  assert.equal(resolve({}).shown, null);
+});
+
 test('the pinned item stays on the card when another action becomes the picked next', () => {
   const a = row('a');
   const b = row('b');
-  // Tick one: b is overdue and now the picked next, but the card keeps a.
-  const shown = pinnedOrNext([b, a], itemKey(a), b);
-  assert.equal(shown.pinned, true);
-  assert.equal(shown.item, a);
+  const out = resolve({ pinnedKey: itemKey(a), lastItem: a, picked: { next: b, upNext: [a] }, entriesByClient: listOf(b, a) });
+  assert.equal(out.shown, a);
+  assert.equal(out.pinnedKey, itemKey(a));
 });
 
-test('the pinned item survives a reload that gives new objects with the same key', () => {
+test('a reload gives new objects with the same key: the card shows the fresh one', () => {
   const before = row('a');
   const reloaded = { ...row('a'), overdueMs: 5 * 60 * 1000 };
-  const shown = pinnedOrNext([row('b'), reloaded], itemKey(before), row('b'));
-  assert.equal(shown.item, reloaded);
+  const out = resolve({ pinnedKey: itemKey(before), lastItem: before, picked: { next: row('b') }, entriesByClient: listOf(row('b'), reloaded) });
+  assert.equal(out.shown, reloaded);
 });
 
-test('the card falls to the picked next only when the pinned item is gone', () => {
-  const b = row('b');
-  const shown = pinnedOrNext([b], itemKey(row('a')), b);
-  assert.equal(shown.pinned, false);
-  assert.equal(shown.item, b);
+test('a pinned action outside the top four keeps its pin (real picker output)', () => {
+  const clients = [
+    client('a1', 'sales:abc', { agreedTime: false, meetingAt: '', createdAt: '2026-10-10T08:00:00.000Z', myphoner: { leadId: 'l1' } }),
+    client('a2', 'sales:abc', { agreedTime: false, meetingAt: '', createdAt: '2026-10-11T08:00:00.000Z', myphoner: { leadId: 'l2' } }),
+    client('a3', 'sales:abc', { agreedTime: false, meetingAt: '', createdAt: '2026-10-12T08:00:00.000Z', myphoner: { leadId: 'l3' } }),
+    client('a4', 'sales:abc', { agreedTime: false, meetingAt: '', createdAt: '2026-10-13T08:00:00.000Z', myphoner: { leadId: 'l4' } }),
+    client('late', 'sales:abc', { meetingAt: '2026-10-23T12:00:00.000Z' }),
+  ];
+  const picked = pickNextUp(clients, { now: NOW, repKey: ['abc'] });
+  const top = [picked.next, ...picked.upNext, ...picked.pastDue].map((item) => item.clientId);
+  assert.equal(top.includes('late'), false);
+  const pinned = picked.entriesByClient.late[0];
+  assert.ok(pinned);
+  const out = resolvePin({ pinnedKey: itemKey(pinned), lastItem: pinned, picked, entriesByClient: picked.entriesByClient });
+  assert.equal(out.shown.clientId, 'late');
+  assert.equal(out.pinnedKey, itemKey(pinned));
+  assert.equal(out.held, null);
+  assert.equal(out.notice, '');
 });
 
-test('unpinning shows the picked next, and nothing listed gives no card', () => {
+test('a tick on the pinned item leaves a finished card for that exact item', () => {
+  const a = { ...row('a'), actionLabel: 'Send tilbud' };
+  const out = resolve({ pinnedKey: itemKey(a), lastItem: a, tickedKeys: [itemKey(a)], picked: { next: row('b') }, entriesByClient: { a: [], b: [row('b')] } });
+  assert.equal(out.shown, null);
+  assert.equal(out.pinnedKey, '');
+  assert.equal(out.held.item, a);
+  assert.equal(out.held.note, 'Kunde a: Send tilbud er ferdig.');
+});
+
+test('a key that changes with time re-pins to the same client and shows no finished card', () => {
+  // The reminder row turns into the meeting row at the meeting start; nothing was ticked.
+  const reminder = row('a', 'reminder', 'reminders');
+  const meeting = row('a', 'meeting', 'meetingsToday');
+  const out = resolve({ pinnedKey: itemKey(reminder), lastItem: reminder, picked: { next: row('b') }, entriesByClient: listOf(row('b'), meeting) });
+  assert.equal(out.shown, meeting);
+  assert.equal(out.pinnedKey, itemKey(meeting));
+  assert.equal(out.held, null);
+  assert.equal(out.notice, '');
+});
+
+test('a tick for another key does not hold this item when it changes key', () => {
+  const reminder = row('a', 'reminder', 'reminders');
+  const meeting = row('a', 'meeting', 'meetingsToday');
+  const out = resolve({ pinnedKey: itemKey(reminder), lastItem: reminder, tickedKeys: ['b:meetingsToday:meeting'], picked: { next: row('b') }, entriesByClient: listOf(row('b'), meeting) });
+  assert.equal(out.held, null);
+  assert.equal(out.shown, meeting);
+});
+
+test('an unticked action that vanishes with no open action left moves to the picked next, silently', () => {
+  // For example an automatic missed-meeting mark: the client is still listed, with nothing open.
   const a = row('a');
   const b = row('b');
-  assert.equal(pinnedOrNext([b, a], '', b).item, b);
-  assert.equal(pinnedOrNext([], '', null).item, null);
-  assert.equal(pinnedOrNext(undefined, 'a:meetingsToday:meeting', null).item, null);
+  const out = resolve({ pinnedKey: itemKey(a), lastItem: a, picked: { next: b }, entriesByClient: { a: [], b: [b] } });
+  assert.equal(out.shown, b);
+  assert.equal(out.pinnedKey, itemKey(b));
+  assert.equal(out.held, null);
+  assert.equal(out.notice, '');
 });
 
-test('a ticked client stays on screen as a finished card', () => {
-  const after = afterPinVanished({ client: client('a', 'sales:abc'), item: { ...row('a'), actionLabel: 'Send tilbud' }, nowMs: NOW });
-  assert.equal(after.hold, true);
-  assert.equal(after.note, 'Kunde a: Send tilbud er ferdig.');
+test('a reassigned or removed client re-pins to the picked next with a note', () => {
+  const a = row('a');
+  const b = row('b');
+  const out = resolve({ pinnedKey: itemKey(a), lastItem: a, picked: { next: b }, entriesByClient: listOf(b) });
+  assert.equal(out.shown, b);
+  assert.equal(out.pinnedKey, itemKey(b));
+  assert.equal(out.notice, GONE_NOTE);
+  assert.equal(GONE_NOTE, 'Kunden er ikke lenger i listen.');
+  // Even a ticked item is not held once its client left the list.
+  const ticked = resolve({ pinnedKey: itemKey(a), lastItem: a, tickedKeys: [itemKey(a)], picked: { next: b }, entriesByClient: listOf(b) });
+  assert.equal(ticked.held, null);
+  assert.equal(ticked.notice, GONE_NOTE);
 });
 
-test('a missed meeting that can be undone is not held; the undo strip covers it', () => {
-  const missed = client('a', 'sales:abc', {
-    meetingAt: '2026-10-20T07:00:00.000Z',
-    salesPlaybook: { missedKind: 'noShow', missedAt: '2026-10-20T09:30:00.000Z', missedMeetingAt: '2026-10-20T07:00:00.000Z' },
-  });
-  const after = afterPinVanished({ client: missed, item: row('a'), nowMs: NOW });
-  assert.equal(after.hold, false);
-  assert.equal(after.note, '');
+test('a client list that is empty or still loading keeps the pin untouched', () => {
+  const a = row('a');
+  const out = resolve({ pinnedKey: itemKey(a), lastItem: a, tickedKeys: [itemKey(a)], ready: false, picked: none, entriesByClient: {} });
+  assert.equal(out.shown, a);
+  assert.equal(out.pinnedKey, itemKey(a));
+  assert.equal(out.held, null);
+  assert.equal(out.notice, '');
+  const heldOut = resolve({ pinnedKey: '', held: { item: a, note: 'x' }, ready: false });
+  assert.equal(heldOut.shown, null);
+  assert.equal(heldOut.held.item, a);
 });
 
-test('a client moved to Ikke solgt, or gone from the list, is not held', () => {
-  const lost = afterPinVanished({ client: client('a', 'sales:abc', { status: 'not-sold' }), item: row('a'), nowMs: NOW });
-  assert.deepEqual(lost, { hold: false, note: 'Kunde a er flyttet til Ikke solgt.' });
-  const gone = afterPinVanished({ client: null, item: row('a'), nowMs: NOW });
-  assert.equal(gone.hold, false);
-  assert.match(gone.note, /Kunde a/);
+test('a finished card stays while its client is listed and goes away when the client leaves', () => {
+  const a = row('a');
+  const held = { item: a, note: 'Kunde a: Møte er ferdig.' };
+  const stays = resolve({ held, picked: { next: row('b') }, entriesByClient: { a: [row('a', 'other', 'offer')], b: [row('b')] } });
+  assert.equal(stays.held, held);
+  assert.equal(stays.shown, null);
+  const gone = resolve({ held, picked: { next: row('b') }, entriesByClient: listOf(row('b')) });
+  assert.equal(gone.held, null);
+  assert.equal(gone.shown.clientId, 'b');
+  assert.equal(gone.notice, GONE_NOTE);
+});
+
+test('an undo brings the ticked item back as a normal pinned card', () => {
+  const a = row('a');
+  const held = { item: a, note: 'x' };
+  const back = { ...a, overdueMs: 60000 };
+  const out = resolve({ held, picked: { next: back }, entriesByClient: listOf(back) });
+  assert.equal(out.held, null);
+  assert.equal(out.shown, back);
+  assert.equal(out.pinnedKey, itemKey(a));
+});
+
+test('after the rep moves on from a finished card the picked next is pinned', () => {
+  const b = row('b');
+  const out = resolve({ pinnedKey: '', held: null, picked: { next: b }, entriesByClient: listOf(b) });
+  assert.equal(out.shown, b);
+  assert.equal(out.pinnedKey, itemKey(b));
 });
 
 test('Neste rows leave out the item on the card and keep the order', () => {

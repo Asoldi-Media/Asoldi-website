@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { SALES_PIPELINE_STATES } from '../lib/sales-next-actions.js';
-import { SALES_FOCUS_CATEGORIES } from '../lib/sales-playbook.js';
+import { SALES_FOCUS_CATEGORIES, salesFocusCategoriesFor } from '../lib/sales-playbook.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (path) => readFileSync(join(root, path), 'utf8');
@@ -77,30 +77,52 @@ test('the Rediger button is called Steg', () => {
   assert.equal(board.includes('Rediger'), false);
 });
 
+test('the rep board keeps exactly six categories and Tildel selger stays admin only', () => {
+  const rep = SALES_FOCUS_CATEGORIES.filter((category) => !category.adminOnly);
+  assert.equal(rep.length, 6);
+  assert.deepEqual(SALES_FOCUS_CATEGORIES.filter((category) => category.adminOnly).map((category) => category.id), ['assign']);
+  assert.deepEqual(salesFocusCategoriesFor({ isAdmin: false }).map((category) => category.id), rep.map((category) => category.id));
+  assert.equal(salesFocusCategoriesFor({ isAdmin: true }).length, 7);
+});
+
 test('one label means one thing: the pipeline state and the board tab differ', () => {
   const tabLabels = SALES_FOCUS_CATEGORIES.map((category) => category.label);
   const pipeline = SALES_PIPELINE_STATES.find((state) => state.id === 'awaitingMeetingConfirm');
   assert.equal(pipeline.label, 'Ikke bekreftet av kunde');
   assert.equal(tabLabels.includes(pipeline.label), false);
+  // The board tab keeps its own name and it names exactly one tab.
+  assert.equal(tabLabels.filter((label) => label === 'Venter møtebekreftelse').length, 1);
   // Only Solgt may repeat a tab label: both mean the signed set.
   for (const state of SALES_PIPELINE_STATES.filter((entry) => entry.id !== 'win')) {
     assert.equal(tabLabels.includes(state.label), false, state.id);
   }
 });
 
-test('the card is pinned by item key and only an explicit action unpins it', () => {
-  assert.match(nextUp, /import \{[^}]*pinnedOrNext[^}]*\} from '\.\.\/\.\.\/\.\.\/\.\.\/lib\/sales-next-up-view\.js';/);
-  assert.match(nextUp, /pinnedOrNext\(everything, pinnedKey, picked\.next\)/);
-  assert.match(nextUp, /if \(!pinnedKey && picked\.next\) setPinnedKey\(itemKey\(picked\.next\)\);/);
+test('the card is resolved from the pin helper during render, not patched in an effect', () => {
+  assert.match(nextUp, /import \{[^}]*resolvePin[^}]*\} from '\.\.\/\.\.\/\.\.\/\.\.\/lib\/sales-next-up-view\.js';/);
+  assert.match(nextUp, /const resolved = resolvePin\(\{/);
+  assert.match(nextUp, /entriesByClient: picked\.entriesByClient/);
+  assert.match(nextUp, /ready: clients\.length > 0/);
+  assert.match(nextUp, /const shownItem = resolved\.shown;/);
+  assert.equal(nextUp.includes('pinnedOrNext'), false);
+  assert.equal(nextUp.includes('afterPinVanished'), false);
   assert.match(nextUp, /Tilbake til neste handling/);
-  assert.match(nextUp, /afterPinVanished\(/);
+});
+
+test('only a tick the rep made in this session can leave a finished card', () => {
+  assert.match(nextUp, /const tickedRef = useRef<Set<string>>\(new Set\(\)\);/);
+  assert.match(nextUp, /tickedKeys: \[\.\.\.tickedRef\.current\]/);
+  assert.match(nextUp, /const ticking = /);
+  for (const name of ['onReadUp', 'onToggleGoal', 'onMutateAction', 'onSendConfirmation', 'onApproveLetter']) {
+    assert.match(nextUp, new RegExp(`${name}: ticking\\(`), name);
+  }
   assert.match(nextUp, /Angre med haken under\./);
   assert.match(nextUp, /Neste: \{picked\.next\.clientName/);
 });
 
 test('the undo strip waits for the saved step and clears only on a saved undo', () => {
   assert.match(nextUp, /const handleMissedStep = async \(/);
-  assert.match(nextUp, /const saved = await onMissedStep\(client, step, done, note\);\s*if \(saved === false\) return false;/);
+  assert.match(nextUp, /const saved = await onMissedStep\(client, step, done, note\);\s*if \(saved === false\) \{[^}]*return false;/);
   assert.match(nextUp, /disabled=\{undoBusy\}/);
   assert.match(board, /\) => void \| Promise<boolean>;/);
   assert.match(section, /async function setPlaybookStep\([^)]*\): Promise<boolean> \{/);

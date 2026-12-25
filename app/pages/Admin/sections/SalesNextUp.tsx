@@ -5,7 +5,7 @@ import { FocusCard, ModeChip, since, when } from './SalesFocusBoard';
 import type { FocusEntry, SalesFocusBoardProps } from './SalesFocusBoard';
 import { salesFocusCategoriesFor, salesFocusEntries } from '../../../../lib/sales-playbook.js';
 import { pickNextUp } from '../../../../lib/sales-next-up.js';
-import { afterPinVanished, itemKey, pinnedOrNext, upNextRows as rowsBelow } from '../../../../lib/sales-next-up-view.js';
+import { itemKey, resolvePin, upNextRows as rowsBelow } from '../../../../lib/sales-next-up-view.js';
 
 type NextItem = {
   clientId: string;
@@ -25,7 +25,11 @@ type Picked = {
   pastDue: NextItem[];
   counts: Record<string, number>;
   toAssign: NextItem[];
+  entriesByClient: Record<string, NextItem[]>;
 };
+
+type Held = { item: NextItem; note: string };
+type Resolved = { pinnedKey: string; shown: NextItem | null; held: Held | null; notice: string };
 
 export type SalesNextUpProps = Omit<SalesFocusBoardProps, 'category' | 'onCategory'> & {
   /** Login key(s) of the rep. Ignored for an admin, who sees every client. */
@@ -85,8 +89,10 @@ export function SalesNextUp(props: SalesNextUpProps) {
   /** The card keeps this item until it leaves the list or the rep moves on. */
   const [pinnedKey, setPinnedKey] = useState('');
   /** A ticked item stays on screen as a finished card until the rep moves on. */
-  const [held, setHeld] = useState<{ item: NextItem; note: string } | null>(null);
-  const lastShownRef = useRef<NextItem | null>(null);
+  const [held, setHeld] = useState<Held | null>(null);
+  /** The pinned item as last seen, and the keys the rep ticked on the card in this session. */
+  const lastItemRef = useRef<NextItem | null>(null);
+  const tickedRef = useRef<Set<string>>(new Set());
   const [undoBusy, setUndoBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [pastDueOpen, setPastDueOpen] = useState(false);
@@ -98,50 +104,37 @@ export function SalesNextUp(props: SalesNextUpProps) {
     () => pickNextUp(clients, { now: nowMs, repKey: repKeys, isAdmin }) as unknown as Picked,
     [clients, nowMs, repKeys, isAdmin],
   );
-  const everything = useMemo(
-    () => [...(picked.next ? [picked.next] : []), ...picked.upNext, ...picked.pastDue],
-    [picked],
-  );
-  const candidate = pinnedOrNext(everything, pinnedKey, picked.next).item as NextItem | null;
-  const shownItem = held ? null : candidate;
-  const heldClient = held ? clients.find((row) => row.id === held.item.clientId) || null : null;
+  // Resolved from the current lists on every render, so a vanished pin never flashes another card.
+  const resolved = resolvePin({
+    pinnedKey,
+    lastItem: lastItemRef.current,
+    held,
+    tickedKeys: [...tickedRef.current],
+    entriesByClient: picked.entriesByClient,
+    picked,
+    ready: clients.length > 0,
+  }) as Resolved;
+  const shownItem = resolved.shown;
+  const heldNow = resolved.held;
+  const heldClient = heldNow ? clients.find((row) => row.id === heldNow.item.clientId) || null : null;
   const boardCategories = useMemo(
     () => salesFocusCategoriesFor({ isAdmin: false }) as Array<{ id: string; label: string }>,
     [],
   );
-  const upNextRows = rowsBelow(picked.next, picked.upNext, shownItem || held?.item || null) as NextItem[];
+  const upNextRows = rowsBelow(picked.next, picked.upNext, shownItem || heldNow?.item || null) as NextItem[];
   const listed = new Set([...(shownItem ? [itemKey(shownItem)] : []), ...upNextRows.map(itemKey)]);
   /** Forfalt lists the late ones that are not already on screen above. */
   const pastDueRows = picked.pastDue.filter((item) => !listed.has(itemKey(item)));
 
   useEffect(() => {
-    if (held) {
-      // An undo brings the item back into the list: show it as a normal card again.
-      if (everything.some((item) => itemKey(item) === itemKey(held.item))) {
-        setPinnedKey(itemKey(held.item));
-        setHeld(null);
-      } else if (!heldClient) {
-        setHeld(null);
-      }
-      return;
+    if (resolved.pinnedKey !== pinnedKey) {
+      tickedRef.current = new Set();
+      setPinnedKey(resolved.pinnedKey);
     }
-    const present = pinnedKey ? everything.find((item) => itemKey(item) === pinnedKey) || null : null;
-    if (present) {
-      lastShownRef.current = present;
-      return;
-    }
-    if (pinnedKey) {
-      const gone = lastShownRef.current && itemKey(lastShownRef.current) === pinnedKey ? lastShownRef.current : null;
-      setPinnedKey('');
-      if (!gone) return;
-      const client = clients.find((row) => row.id === gone.clientId) || null;
-      const after = afterPinVanished({ client, item: gone, nowMs }) as { hold: boolean; note: string };
-      if (after.hold && client) setHeld({ item: gone, note: after.note });
-      else if (after.note) setNotice(after.note);
-      return;
-    }
-    if (!pinnedKey && picked.next) setPinnedKey(itemKey(picked.next));
-  }, [held, heldClient, pinnedKey, everything, picked.next, clients, nowMs]);
+    if ((resolved.held ? itemKey(resolved.held.item) : '') !== (held ? itemKey(held.item) : '')) setHeld(resolved.held);
+    if (resolved.notice) setNotice(resolved.notice);
+    if (resolved.shown && resolved.pinnedKey === itemKey(resolved.shown)) lastItemRef.current = resolved.shown;
+  });
 
   useEffect(() => {
     if (!notice) return undefined;
@@ -151,6 +144,7 @@ export function SalesNextUp(props: SalesNextUpProps) {
 
   /** Opening a row is an explicit choice: it replaces the pinned card and any finished card. */
   const openItem = (item: NextItem) => {
+    tickedRef.current = new Set();
     setHeld(null);
     setNotice('');
     setPinnedKey(itemKey(item));
@@ -174,8 +168,13 @@ export function SalesNextUp(props: SalesNextUpProps) {
 
   /** The undo strip appears only once the step was saved, and goes away only once the undo was saved. */
   const handleMissedStep = async (client: SalesClient, step: 'noShow' | 'skip' | 'missedCall', done: boolean, note?: string) => {
+    const markKey = step === 'missedCall' && done ? shownKey : '';
+    if (markKey) tickedRef.current.add(markKey);
     const saved = await onMissedStep(client, step, done, note);
-    if (saved === false) return false;
+    if (saved === false) {
+      if (markKey) tickedRef.current.delete(markKey);
+      return false;
+    }
     if (step === 'missedCall') return true;
     if (done) {
       setUndo({ client, step, text: `${client.businessName || 'Kunden'}: ${step === 'skip' ? 'Hoppet over' : 'Møtte ikke opp'}.` });
@@ -194,9 +193,39 @@ export function SalesNextUp(props: SalesNextUpProps) {
     }
   };
 
+  /**
+   * A tick on the shown card counts as done for that exact item, so it can stay as a finished card.
+   * The mark is set before the save so a quick reload sees it, and removed again if the save fails.
+   */
+  const shownKey = shownItem ? itemKey(shownItem) : '';
+  const ticking = <A extends unknown[], R>(fn: ((...args: A) => R) | undefined) => (...args: A): R => {
+    if (shownKey) tickedRef.current.add(shownKey);
+    const out = fn ? fn(...args) : (undefined as R);
+    if (out && typeof (out as unknown as Promise<unknown>).then === 'function') {
+      return (out as unknown as Promise<unknown>).then(
+        (result) => {
+          if (result === false) tickedRef.current.delete(shownKey);
+          return result;
+        },
+        (error) => {
+          tickedRef.current.delete(shownKey);
+          throw error;
+        },
+      ) as unknown as R;
+    }
+    return out;
+  };
+  const tickProps = {
+    onReadUp: ticking(cardProps.onReadUp),
+    onToggleGoal: ticking(cardProps.onToggleGoal),
+    onMutateAction: ticking(cardProps.onMutateAction),
+    onSendConfirmation: ticking(cardProps.onSendConfirmation),
+    onApproveLetter: ticking(cardProps.onApproveLetter),
+  };
+
   const due = shownItem ? dueText(shownItem, nowMs) : '';
-  const heldEntry: FocusEntry | null = held && heldClient
-    ? { client: heldClient, category: held.item.categoryId as FocusEntry['category'], stepId: '', focusRowId: '', state: 'done', dueAt: '', overdue: false }
+  const heldEntry: FocusEntry | null = heldNow && heldClient
+    ? { client: heldClient, category: heldNow.item.categoryId as FocusEntry['category'], stepId: '', focusRowId: '', state: 'done', dueAt: '', overdue: false }
     : null;
 
   return (
@@ -273,16 +302,16 @@ export function SalesNextUp(props: SalesNextUpProps) {
         </div>
       ) : null}
 
-      {notice && !held ? (
+      {notice && !heldNow ? (
         <div role="status" className="rounded-xl border border-green-600/40 bg-green-900/40 px-3 py-2 text-sm text-green-300">
           {notice}
         </div>
       ) : null}
 
-      {held && heldEntry ? (
+      {heldNow && heldEntry ? (
         <div className="space-y-2">
           <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-green-600/40 bg-green-900/40 px-3 py-2 text-sm text-green-300">
-            <span>{held.note} Angre med haken under.</span>
+            <span>{heldNow.note} Angre med haken under.</span>
             <button
               type="button"
               onClick={() => { setHeld(null); setPinnedKey(''); }}
@@ -294,13 +323,14 @@ export function SalesNextUp(props: SalesNextUpProps) {
           </div>
           <FocusCard
             {...cardProps}
+            {...tickProps}
             category={heldEntry.category}
             onCategory={() => {}}
             onMissedStep={handleMissedStep}
             entry={heldEntry}
             pager={null}
-            eyebrow={held.item.categoryLabel}
-            lead={<span className="font-medium text-white">{held.item.actionLabel}</span>}
+            eyebrow={heldNow.item.categoryLabel}
+            lead={<span className="font-medium text-white">{heldNow.item.actionLabel}</span>}
           />
         </div>
       ) : shownItem && shownEntry ? (
@@ -317,6 +347,7 @@ export function SalesNextUp(props: SalesNextUpProps) {
           <React.Fragment key={itemKey(shownItem)}>
             <FocusCard
               {...cardProps}
+              {...tickProps}
               category={shownEntry.category}
               onCategory={() => {}}
               onMissedStep={handleMissedStep}
