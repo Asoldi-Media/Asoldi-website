@@ -20,7 +20,7 @@ import { DeveloperClientIdentityLine, type KundekortDraft } from './DeveloperKun
 import { enqueueMakerQueue, ensureLocalMaker, fetchMakerRunStatus, findMakerRunBySalesClientId, saveMakerRunDomain } from './makerQueue';
 import { createSalesMakerRun } from './MakerRunTools';
 import { summarizeMaterialDots } from '../../../lib/client-material-dots.js';
-import { devProgressHeadline, devProgressView } from '../../../lib/dev-progress-view.js';
+import { devProgressHeadline, devProgressView, devThreadPlacement } from '../../../lib/dev-progress-view.js';
 import { WEBSITE_TIERS } from '../../../lib/website-tiers.js';
 import {
   DEVELOPER_PROGRESS_CHIPS,
@@ -200,6 +200,9 @@ export function DeveloperClientCard({
   const liveRunId = String(liveStatus?.runId || makerRunId).trim();
   const [chipMenu, setChipMenu] = useState('');
   const [threadOpen, setThreadOpen] = useState(false);
+  // The request thread is mounted once per layout: always on development-list cards, or behind the button on other cards. Focus layout shows it in the notes feed.
+  const threadPlacement = devThreadPlacement({ isFocus, isDevelopmentList, threadOpen });
+  const notesFeedRef = useRef<HTMLDivElement | null>(null);
   const [langOpen, setLangOpen] = useState(false);
   const [pagesOpen, setPagesOpen] = useState(false);
   const [domainDraft, setDomainDraft] = useState('');
@@ -239,7 +242,7 @@ export function DeveloperClientCard({
   const status = mergeDeveloperPipelineStatus(persistedStatus, liveStatus);
   // Build state for the header and the progress block: the live run when Maker answered, else the saved run record.
   const progressSource = liveStatus?.run && typeof liveStatus.run === 'object' ? liveStatus.run : item.makerRun;
-  const progressView = useMemo(() => devProgressView(progressSource), [progressSource]);
+  const progressView = useMemo(() => devProgressView(progressSource, item.makerRun), [progressSource, item.makerRun]);
   const draft = draftPhaseView({
     makerRun: item.makerRun || {},
     liveRun: (liveStatus?.run && typeof liveStatus.run === 'object' ? liveStatus.run : null) as Record<string, unknown> | null,
@@ -1373,25 +1376,30 @@ export function DeveloperClientCard({
               </>
             )}
           </div>
-          <div className="flex flex-wrap items-center gap-2" onClick={(event) => event.stopPropagation()}>
-            <button
-              type="button"
-              onClick={() => setThreadOpen((value) => !value)}
-              aria-expanded={threadOpen}
-              data-open-thread
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 text-white text-xs hover:bg-white/15"
-            >
-              <MessageSquare size={13} />
-              Meldinger
-              <span
-                data-thread-unread={unreadRequests > 0 ? unreadRequests : undefined}
-                className={`px-1.5 rounded-full text-[10px] tabular-nums ${unreadRequests > 0 ? 'bg-[#FF5B00] text-white' : 'bg-black/30 text-gray-400'}`}
+          {threadPlacement.showButton ? (
+            <div className="flex flex-wrap items-center gap-2" onClick={(event) => event.stopPropagation()}>
+              <button
+                type="button"
+                onClick={() => {
+                  if (threadPlacement.buttonAction === 'scroll') notesFeedRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+                  else setThreadOpen((value) => !value);
+                }}
+                aria-expanded={threadPlacement.buttonAction === 'toggle' ? threadOpen : undefined}
+                data-open-thread
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 text-white text-xs hover:bg-white/15"
               >
-                {unreadRequests > 0 ? `${unreadRequests} uleste` : '0'}
-              </span>
-            </button>
-          </div>
-          {threadOpen ? (
+                <MessageSquare size={13} />
+                Meldinger
+                <span
+                  data-thread-unread={unreadRequests > 0 ? unreadRequests : undefined}
+                  className={`px-1.5 rounded-full text-[10px] tabular-nums ${unreadRequests > 0 ? 'bg-[#FF5B00] text-white' : 'bg-black/30 text-gray-400'}`}
+                >
+                  {unreadRequests > 0 ? `${unreadRequests} uleste` : '0'}
+                </span>
+              </button>
+            </div>
+          ) : null}
+          {threadPlacement.mountInCard ? (
             <div onClick={(event) => event.stopPropagation()}>
               <DeveloperRequestThread
                 salesClientId={salesClientId}
@@ -1573,15 +1581,17 @@ export function DeveloperClientCard({
       <div className="min-w-0 space-y-3">
         {salesClientId ? <DeveloperSeoPanel salesClientId={salesClientId} authHeaders={developmentAuthHeaders()} canEdit={canWork || isAdmin} /> : null}
         {salesClientId ? (
-          <ClientNotesFeed
-            salesClientId={salesClientId}
-            authHeaders={developmentAuthHeaders()}
-            messages={feedMessages}
-            unread={unreadRequests}
-            makerRunId={liveRunId}
-            websiteMakerBaseUrl={websiteMakerBaseUrl}
-            allowCommit
-          />
+          <div ref={notesFeedRef} data-notes-feed>
+            <ClientNotesFeed
+              salesClientId={salesClientId}
+              authHeaders={developmentAuthHeaders()}
+              messages={feedMessages}
+              unread={unreadRequests}
+              makerRunId={liveRunId}
+              websiteMakerBaseUrl={websiteMakerBaseUrl}
+              allowCommit
+            />
+          </div>
         ) : (
           <p className="text-xs text-gray-500">Ingen salgskunde koblet — forespørsler trenger en salgskunde.</p>
         )}

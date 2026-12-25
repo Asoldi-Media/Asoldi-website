@@ -1,5 +1,5 @@
 import React from 'react';
-import { devProgressStatusLabel, devProgressStepLabel } from '../../../lib/dev-progress-view.js';
+import { devProgressDisplayLabel, devProgressStatusLabel } from '../../../lib/dev-progress-view.js';
 
 export type DevProgressViewResult = {
   steps: { key: string; status: string; updatedAt: string; error: string }[];
@@ -40,8 +40,7 @@ export function DeveloperProgressBlock({ view }: { view: DevProgressViewResult }
             data-status={step.status}
             className={`px-2 py-1 rounded-md text-[11px] border ${STATUS_TONE[step.status] || STATUS_TONE.idle}`}
           >
-            {step.key === 'cms' ? 'CMS' : `Steg ${step.key}`}
-            {devProgressStepLabel(step.key) && step.key !== 'cms' ? ` ${devProgressStepLabel(step.key)}` : ''}
+            {devProgressDisplayLabel(step.key)}
             {' · '}
             {devProgressStatusLabel(step.status)}
           </li>
@@ -49,7 +48,7 @@ export function DeveloperProgressBlock({ view }: { view: DevProgressViewResult }
       </ul>
       {errors.map((step) => (
         <p key={step.key} className="text-[11px] text-red-300" data-dev-progress-error>
-          Steg {step.key}: {step.error}
+          {devProgressDisplayLabel(step.key)}: {step.error}
         </p>
       ))}
       {view.previewPath ? (

@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DEV_PROGRESS_GENERIC_ERROR,
   DEV_PROGRESS_STEPS,
+  devProgressDisplayLabel,
   devProgressHeadline,
   devProgressView,
   mapDevProgressStatus,
@@ -70,6 +72,15 @@ test('status mapping covers the six states and synonyms', () => {
   assert.equal(mapDevProgressStatus(undefined), 'idle');
 });
 
+test('inherited object keys are not statuses', () => {
+  for (const token of ['constructor', '__proto__', 'toString', 'hasOwnProperty', 'valueOf']) {
+    assert.equal(mapDevProgressStatus(token), 'idle', token);
+    assert.equal(mapDevProgressStatus({ status: token }), 'idle', token);
+  }
+  const view = devProgressView({ steps: { '1': 'constructor', '2': { status: '__proto__' } }, cms: 'toString' });
+  assert.ok(view.steps.every((step) => step.status === 'idle'));
+});
+
 test('step times and the run time are normalised', () => {
   const view = devProgressView(sampleRun());
   assert.equal(view.steps[1].updatedAt, '2026-01-02T10:00:00.000Z');
@@ -77,25 +88,88 @@ test('step times and the run time are normalised', () => {
   assert.equal(devProgressView(sampleRun({ statusUpdatedAt: 'not a date' })).updatedAt, '2026-01-02T10:00:00.000Z');
 });
 
-test('error text is trimmed, shortened and only kept for failed steps', () => {
-  const long = `${'x'.repeat(400)}`;
-  const view = devProgressView({ steps: { '1': { status: 'failed', error: `  Fikk   ikke\nkontakt ${long}  ` }, '2': { status: 'ready', error: 'old problem' } } });
-  assert.ok(view.steps[0].error.startsWith('Fikk ikke kontakt'));
-  assert.ok(view.steps[0].error.length <= 160);
+test('failed steps show a generic text, never the raw sentence', () => {
+  const raw = 'Kunne ikke finne Kari Test på Testveien 1';
+  const view = devProgressView({ steps: { '1': { status: 'failed', error: raw }, '2': { status: 'ready', error: 'old problem' } } });
+  assert.equal(view.steps[0].error, DEV_PROGRESS_GENERIC_ERROR);
+  assert.equal(DEV_PROGRESS_GENERIC_ERROR, 'Steget feilet. Se loggen i Maker.');
   assert.equal(view.steps[1].error, '');
-  assert.equal(trimDevProgressError('Ring 22 00 00 04 eller skriv kari@example.invalid'), 'Ring [skjult] eller skriv [skjult]');
-  assert.equal(trimDevProgressError({ message: ' kort ' }), 'kort');
-  assert.equal(trimDevProgressError(42), '');
+  assert.ok(!JSON.stringify(view).includes('Kari'));
+  assert.ok(!JSON.stringify(view).includes('Testveien'));
+  assert.equal(trimDevProgressError('Ring 22 00 00 04 eller skriv kari@example.invalid'), DEV_PROGRESS_GENERIC_ERROR);
+  assert.equal(trimDevProgressError({ message: ' kort ' }), DEV_PROGRESS_GENERIC_ERROR);
+  assert.equal(trimDevProgressError(42), DEV_PROGRESS_GENERIC_ERROR);
+  assert.equal(trimDevProgressError(undefined), DEV_PROGRESS_GENERIC_ERROR);
+  assert.ok(trimDevProgressError('x'.repeat(500)).length <= 80);
 });
 
-test('preview path is a safe site path only', () => {
+test('a known-safe error code is kept next to the generic text', () => {
+  assert.equal(
+    devProgressView({ steps: { '1': { status: 'failed', errorCode: 'PREVIEW_CSS_MISSING', error: 'Kari Test mangler' } } }).steps[0].error,
+    `${DEV_PROGRESS_GENERIC_ERROR} (PREVIEW_CSS_MISSING)`,
+  );
+  assert.equal(trimDevProgressError({ code: 'Kari Test' }), DEV_PROGRESS_GENERIC_ERROR);
+  assert.equal(trimDevProgressError({ code: `A${'B'.repeat(60)}` }), DEV_PROGRESS_GENERIC_ERROR);
+});
+
+test('a plain failed string still gets text for the header line to point at', () => {
+  const view = devProgressView({ steps: { '1': 'ready', '1.5': 'failed' } });
+  assert.equal(view.steps[1].status, 'failed');
+  assert.equal(view.steps[1].error, DEV_PROGRESS_GENERIC_ERROR);
+  const failed = devProgressHeadline({ view, workshopHeld: true, hasRun: true });
+  assert.match(failed.action, /Se feilen/);
+});
+
+test('preview path is a safe site path only, without query or hash', () => {
   assert.equal(devProgressView(sampleRun()).previewPath, '/preview/run-1/index.html');
-  assert.equal(safeDevPreviewPath('https://maker.example.invalid/preview/a/?x=1'), '/preview/a/?x=1');
+  assert.equal(safeDevPreviewPath('https://maker.example.invalid/preview/a/?x=1#top'), '/preview/a/');
+  assert.equal(safeDevPreviewPath('/preview/a/?token=abc'), '/preview/a/');
+  assert.equal(safeDevPreviewPath('/preview/a/#frag'), '/preview/a/');
   assert.equal(safeDevPreviewPath('//evil.example.invalid/a'), '');
   assert.equal(safeDevPreviewPath('/a/../b'), '');
   assert.equal(safeDevPreviewPath('javascript:alert(1)'), '');
   assert.equal(safeDevPreviewPath('relative/path'), '');
   assert.equal(devProgressView(sampleRun({ previewUrl: '', customSite: { previewPath: '/custom/x/' } })).previewPath, '/custom/x/');
+  assert.ok(!devProgressView(sampleRun({ previewUrl: '/p/?email=kari@example.invalid' })).previewPath.includes('kari'));
+});
+
+test('latestReadyStep counts earlier steps as ready when no node says otherwise', () => {
+  const byKey = (view) => Object.fromEntries(view.steps.map((step) => [step.key, step.status]));
+  assert.deepEqual(byKey(devProgressView({ latestReadyStep: '2' })), { '1': 'ready', '1.5': 'ready', '2': 'ready', '3': 'idle', cms: 'idle' });
+  assert.deepEqual(byKey(devProgressView({ latestReadyStep: '1.5' })), { '1': 'ready', '1.5': 'ready', '2': 'idle', '3': 'idle', cms: 'idle' });
+  assert.equal(byKey(devProgressView({ latestReadyStep: '3' }))['3'], 'ready');
+  // A node that says something else wins.
+  assert.equal(byKey(devProgressView({ latestReadyStep: '2', steps: { '1.5': 'failed' } }))['1.5'], 'failed');
+  assert.equal(byKey(devProgressView({ latestReadyStep: 'bogus' }))['1'], 'idle');
+  // Step two with only a ready substep is partial, not ready.
+  assert.equal(byKey(devProgressView({ step2Substeps: { 'generate-text': 'ready' } }))['2'], 'partial');
+});
+
+test('a saved ready or partial step is kept against a live idle', () => {
+  const live = { steps: { '1': 'idle', '1.5': { status: 'running' } } };
+  const saved = { steps: { '1': 'ready', '1.5': 'ready', '2': 'partial' }, previewPath: '/preview/saved/' };
+  const view = devProgressView(live, saved);
+  const byKey = Object.fromEntries(view.steps.map((step) => [step.key, step.status]));
+  assert.deepEqual(byKey, { '1': 'ready', '1.5': 'running', '2': 'partial', '3': 'idle', cms: 'idle' });
+  assert.equal(view.previewPath, '/preview/saved/');
+  assert.equal(devProgressView(null, saved).steps[0].status, 'ready');
+  assert.equal(devProgressView(live, 'junk').steps[0].status, 'idle');
+});
+
+test('one label per step, matching the numbers the card chips use', () => {
+  assert.equal(devProgressDisplayLabel('cms'), 'Steg 3 CMS');
+  assert.equal(devProgressDisplayLabel('3'), 'Steg 5 SEO');
+  assert.equal(devProgressDisplayLabel('1.5'), 'Steg 1.5 Analyse');
+  assert.equal(devProgressDisplayLabel('constructor'), 'Steg constructor');
+  const cmsIdle = { steps: { '1': 'ready', '1.5': 'ready', '2': 'ready', '3': 'ready' } };
+  const next = devProgressHeadline({ view: devProgressView(cmsIdle), workshopHeld: true, hasRun: true });
+  assert.equal(next.category, 'Steg 3 CMS');
+  assert.equal(next.action, 'Neste: Steg 3 CMS');
+  assert.ok(!/cms CMS|Steg cms/.test(JSON.stringify(next)));
+  const running = devProgressHeadline({ view: devProgressView({ cms: 'running' }), workshopHeld: true, hasRun: true });
+  assert.equal(running.action, 'Steg 3 CMS kjører nå');
+  const seoRunning = devProgressHeadline({ view: devProgressView({ steps: { '3': 'running' } }), workshopHeld: true, hasRun: true });
+  assert.equal(seoRunning.category, 'Steg 5 SEO');
 });
 
 test('junk input never throws and gives the idle shape', () => {
@@ -103,7 +177,7 @@ test('junk input never throws and gives the idle shape', () => {
   cyclic.steps = cyclic;
   cyclic.self = cyclic;
   const throwing = new Proxy({}, { get() { throw new Error('boom'); } });
-  const junk = [undefined, null, 0, 1, 'text', [], [1, 2], () => 1, Symbol('s'), cyclic, throwing, { steps: 'x' }, { steps: [] }, { steps: { '1': null, '2': [], '3': 7 }, cms: {} }];
+  const junk = [undefined, null, 0, 1, 'text', [], [1, 2], () => 1, Symbol('s'), cyclic, throwing, { steps: 'x' }, { steps: [] }, { steps: { '1': null, '2': [], '3': 7 }, cms: {} }, { steps: { '1': 'constructor', '2': '__proto__' }, cms: 'constructor' }, { latestReadyStep: {} }];
   for (const value of junk) {
     let view;
     assert.doesNotThrow(() => { view = devProgressView(value); });

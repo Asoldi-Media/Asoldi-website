@@ -24,6 +24,7 @@ if (!globalThis.localStorage) {
   };
 }
 
+const { devThreadPlacement, devProgressView } = await import('../lib/dev-progress-view.js');
 const esbuild = (await import('esbuild')).default;
 const { createElement } = await import('react');
 const { renderToStaticMarkup } = await import('react-dom/server');
@@ -83,18 +84,15 @@ test('the header comes before the developer tools', () => {
   assert.ok(src.indexOf('data-card-next-action') < src.indexOf('<MakerRunTools'));
 });
 
-test('no three-bar step icon on the developer card or its list', () => {
-  const files = [
-    'app/pages/developer/DeveloperClientCard.tsx',
-    'app/pages/developer/DeveloperGoalTimeline.tsx',
-    'app/pages/developer/DeveloperWorkshopSummary.tsx',
-    'app/pages/developer/DeveloperProgressBlock.tsx',
-    'app/pages/Admin/sections/DevelopmentClientsSection.tsx',
-  ];
-  for (const rel of files) {
-    const src = read(rel);
-    assert.equal(/ProgressIcon|GoalProgress|adminGoalFilledCount|salesGoalFilledCount|data-goal-bars/.test(src), false, `${rel} has a step icon`);
-  }
+test('the header carries text only: no icon or progress component between the name and the next-action line', () => {
+  const src = card();
+  const from = src.indexOf('{item.businessName}</h3>');
+  const to = src.indexOf('data-card-next-action');
+  assert.ok(from > 0 && to > from);
+  const header = src.slice(from, to);
+  assert.equal(/<svg|Progress|Goal|Icon|Loader2|<[A-Z][A-Za-z]*Icon/.test(header), false, 'no icon or progress component in the header');
+  assert.match(header, /data-card-tier/);
+  assert.match(header, /data-card-category/);
 });
 
 test('Fra workshop and Åpne i admin are on the card, with the admin step URL parameters', () => {
@@ -169,11 +167,23 @@ test('the progress block shows status per step, the time, a trimmed error and th
   assert.match(html, /Tidsavbrudd/);
   assert.match(html, /\/preview\/run-1\//);
   assert.match(html, /data-dev-progress-updated/);
+  // One label per step: the same numbers as the progress chips on the card.
+  assert.match(html, /Steg 3 CMS/);
+  assert.match(html, /Steg 5 SEO/);
+  assert.equal(/Steg cms|Steg 3 SEO/.test(html), false);
+});
+
+test('a failed step in the block shows the generic text and nothing from the raw error', () => {
+  const view = devProgressView({ steps: { '1': { status: 'failed', error: 'Kunne ikke finne Kari Test på Testveien 1' }, '1.5': 'failed' } });
+  const html = renderToStaticMarkup(createElement(ui.DeveloperProgressBlock, { view }));
+  assert.match(html, /Steget feilet\. Se loggen i Maker\./);
+  assert.equal(/Kari|Testveien/.test(html), false);
+  assert.equal((html.match(/data-dev-progress-error/g) || []).length, 2);
 });
 
 test('the card feeds the progress block through the helper and adds no request or timer of its own', () => {
   const src = card();
-  assert.match(src, /devProgressView\(progressSource\)/);
+  assert.match(src, /devProgressView\(progressSource, item\.makerRun\)/);
   assert.match(src, /<DeveloperProgressBlock view=\{progressView\}/);
   for (const rel of ['app/pages/developer/DeveloperProgressBlock.tsx', 'lib/dev-progress-view.js']) {
     const own = read(rel);
@@ -192,27 +202,67 @@ test('contact fields stay out of the progress block and the helper', () => {
   }
 });
 
-test('the local Maker entry is labelled and its handlers are untouched', () => {
+test('the local Maker entry is labelled and its key calls are still there', () => {
   const src = card();
   assert.match(src, /Egendefinert utvikling \(lokal Maker\)/);
   assert.match(src, /data-local-maker-label/);
-  assert.match(src, /void openInMaker\(\)/);
-  assert.match(src, /Open in maker/);
+  // The label sits in front of the Open in maker button.
+  assert.ok(src.indexOf('data-local-maker-label') < src.indexOf('Open in maker'));
+  assert.match(src, /async function openInMaker\(\)/);
+  assert.match(src, /onClick=\{\(\) => void openInMaker\(\)\}/);
+  assert.match(src, /window\.open\(fallbackUrl, '_blank'\)/);
+  assert.match(src, /refresh-maker-handoff/);
+  assert.match(src, /Maker preview/);
+  assert.match(src, /window\.open\(makerPreviewHref, '_blank'\)/);
+  assert.match(src, /window\.open\(customEditUrl, '_blank'\)/);
+  assert.match(src, /window\.open\(customPreviewUrl, '_blank'\)/);
   assert.match(src, /Custom edit/);
   assert.match(src, /Custom site/);
-  assert.equal((src.match(/ensureLocalMaker\(/g) || []).length >= 2, true);
+  assert.equal((src.match(/await ensureLocalMaker\(\)/g) || []).length, 2);
   const queue = read('app/pages/developer/makerQueue.ts');
   assert.match(queue, /export async function ensureLocalMaker|export function ensureLocalMaker|export const ensureLocalMaker/);
   assert.match(src, /import \{[^}]*ensureLocalMaker[^}]*\} from '\.\/makerQueue'/);
 });
 
-test('the thread button shows the unread count and opens the existing thread', () => {
+test('the thread is mounted once per layout, and the button only appears where it adds something', () => {
+  const layouts = [];
+  for (const isFocus of [false, true]) {
+    for (const isDevelopmentList of [false, true]) {
+      for (const threadOpen of [false, true]) {
+        const placement = devThreadPlacement({ isFocus, isDevelopmentList, threadOpen });
+        // The card's own thread plus the one the notes feed shows in focus layout.
+        const mounted = Number(placement.mountInCard) + Number(placement.feedShowsThread);
+        assert.ok(mounted <= 1, `thread twice in ${JSON.stringify({ isFocus, isDevelopmentList, threadOpen })}`);
+        if (isFocus) {
+          assert.equal(placement.mountInCard, false);
+          assert.equal(placement.feedShowsThread, true);
+          assert.equal(placement.buttonAction, 'scroll');
+        } else if (isDevelopmentList) {
+          assert.deepEqual(placement, { mountInCard: true, showButton: false, buttonAction: 'none', feedShowsThread: false });
+        } else {
+          assert.equal(placement.showButton, true);
+          assert.equal(placement.buttonAction, 'toggle');
+          assert.equal(placement.mountInCard, threadOpen);
+        }
+      }
+    }
+  }
+});
+
+test('the card wires the thread through that placement: one mount, one feed, a scroll target', () => {
   const src = card();
+  assert.equal((src.match(/<DeveloperRequestThread/g) || []).length, 1, 'one thread mount in the card');
+  assert.equal((src.match(/<ClientNotesFeed/g) || []).length, 1, 'one notes feed in the card');
+  assert.match(src, /devThreadPlacement\(\{ isFocus, isDevelopmentList, threadOpen \}\)/);
+  assert.match(src, /\{threadPlacement\.mountInCard \? \(/);
+  assert.match(src, /\{threadPlacement\.showButton \? \(/);
+  assert.equal(/\{threadOpen \? \(/.test(src), false, 'no mount that bypasses the placement');
+  assert.match(src, /ref=\{notesFeedRef\} data-notes-feed/);
+  assert.match(src, /notesFeedRef\.current\?\.scrollIntoView/);
+  // The feed is only rendered for the focus layout.
+  assert.ok(src.indexOf('<ClientNotesFeed') > src.indexOf('if (!isFocus) return card;'));
   assert.match(src, /data-open-thread/);
   assert.match(src, /data-thread-unread/);
-  assert.match(src, /setThreadOpen\(/);
-  assert.match(src, /\{threadOpen \? \(/);
-  assert.match(src, /<DeveloperRequestThread/);
   const admin = read('app/pages/Admin/sections/AdminBoardSection.tsx');
   assert.equal(admin.includes('DeveloperRequestThread'), false, 'the admin card gets nothing new');
 });
