@@ -5,7 +5,7 @@ import { FocusCard, ModeChip, since, when } from './SalesFocusBoard';
 import type { FocusEntry, SalesFocusBoardProps } from './SalesFocusBoard';
 import { salesFocusCategoriesFor, salesFocusEntries } from '../../../../lib/sales-playbook.js';
 import { pickNextUp } from '../../../../lib/sales-next-up.js';
-import { itemKey, resolvePin, tickedCall, upNextRows as rowsBelow } from '../../../../lib/sales-next-up-view.js';
+import { addTick, dropTick, itemKey, resolvePin, tickedCall, upNextRows as rowsBelow } from '../../../../lib/sales-next-up-view.js';
 
 type NextItem = {
   clientId: string;
@@ -34,6 +34,10 @@ type Resolved = { pinnedKey: string; shown: NextItem | null; held: Held | null; 
 export type SalesNextUpProps = Omit<SalesFocusBoardProps, 'category' | 'onCategory'> & {
   /** Login key(s) of the rep. Ignored for an admin, who sees every client. */
   repKeys: string[];
+  /** Client id to status for every client, archived ones too: the board list leaves those out. */
+  statusById: Record<string, string>;
+  /** True until the first client list has loaded; an empty list after that is a real empty list. */
+  clientsLoading: boolean;
 };
 
 type UndoStrip = { client: SalesClient; step: 'noShow' | 'skip'; text: string };
@@ -85,14 +89,14 @@ export function SalesNextUp(props: SalesNextUpProps) {
     renderRecording,
     onMissedStep,
   } = props;
-  const { repKeys: _repKeys, ...cardProps } = props;
+  const { repKeys: _repKeys, statusById, clientsLoading, ...cardProps } = props;
   /** The card keeps this item until it leaves the list or the rep moves on. */
   const [pinnedKey, setPinnedKey] = useState('');
   /** A ticked item stays on screen as a finished card until the rep moves on. */
   const [held, setHeld] = useState<Held | null>(null);
   /** The pinned item as last seen, and the keys the rep ticked on the card in this session. */
   const lastItemRef = useRef<NextItem | null>(null);
-  const tickedRef = useRef<Set<string>>(new Set());
+  const tickedRef = useRef<Map<string, number>>(new Map());
   /** Items the rep sent to Sekundær from the card, so the note can name the real reason. */
   const secondaryRef = useRef<Set<string>>(new Set());
   /** What was last on screen, kept while the client list is empty or still loading. */
@@ -109,20 +113,15 @@ export function SalesNextUp(props: SalesNextUpProps) {
     () => pickNextUp(clients, { now: nowMs, repKey: repKeys, isAdmin }) as unknown as Picked,
     [clients, nowMs, repKeys, isAdmin],
   );
-  const statuses = useMemo(() => {
-    const map: Record<string, string> = {};
-    for (const row of clients) map[row.id] = String(row.status || '');
-    return map;
-  }, [clients]);
-  const listReady = clients.length > 0;
+  const listReady = !clientsLoading;
   // Resolved from the current lists on every render, so a vanished pin never flashes another card.
   const resolved = resolvePin({
     pinnedKey,
     lastItem: lastItemRef.current,
     held,
-    tickedKeys: [...tickedRef.current],
+    tickedKeys: [...tickedRef.current.keys()],
     secondaryKeys: [...secondaryRef.current],
-    statuses,
+    statuses: statusById,
     entriesByClient: picked.entriesByClient,
     picked,
     ready: listReady,
@@ -141,7 +140,7 @@ export function SalesNextUp(props: SalesNextUpProps) {
 
   useEffect(() => {
     if (resolved.pinnedKey !== pinnedKey) {
-      tickedRef.current = new Set();
+      tickedRef.current = new Map();
       secondaryRef.current = new Set();
       setPinnedKey(resolved.pinnedKey);
     }
@@ -162,7 +161,7 @@ export function SalesNextUp(props: SalesNextUpProps) {
 
   /** Opening a row is an explicit choice: it replaces the pinned card and any finished card. */
   const openItem = (item: NextItem) => {
-    tickedRef.current = new Set();
+    tickedRef.current = new Map();
     secondaryRef.current = new Set();
     setHeld(null);
     setNotice('');
@@ -191,10 +190,10 @@ export function SalesNextUp(props: SalesNextUpProps) {
   /** The undo strip appears only once the step was saved, and goes away only once the undo was saved. */
   const handleMissedStep = async (client: SalesClient, step: 'noShow' | 'skip' | 'missedCall', done: boolean, note?: string) => {
     const markKey = step === 'missedCall' && done ? shownKey : '';
-    if (markKey) tickedRef.current.add(markKey);
+    if (markKey) addTick(tickedRef.current, markKey);
     const saved = await onMissedStep(client, step, done, note);
     if (saved === false) {
-      if (markKey) tickedRef.current.delete(markKey);
+      if (markKey) dropTick(tickedRef.current, markKey);
       return false;
     }
     if (step === 'missedCall') return true;
@@ -220,11 +219,7 @@ export function SalesNextUp(props: SalesNextUpProps) {
    * The mark is set before the save so a quick reload sees it, and stays only if the save resolves true.
    */
   const shownKey = shownItem ? itemKey(shownItem) : '';
-  const marks = {
-    add: (key: string) => { tickedRef.current.add(key); },
-    delete: (key: string) => { tickedRef.current.delete(key); },
-  };
-  const ticking = (fn: unknown) => tickedCall(fn, shownKey, marks);
+  const ticking = (fn: unknown) => tickedCall(fn, shownKey, tickedRef.current);
   const tickProps = {
     onReadUp: ticking(cardProps.onReadUp),
     onToggleGoal: ticking(cardProps.onToggleGoal),

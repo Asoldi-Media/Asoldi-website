@@ -2,7 +2,7 @@
 // each rep only their own clients. Pure helpers, no browser.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { GONE_NOTE, itemKey, resolvePin, tickedCall, upNextRows } from '../lib/sales-next-up-view.js';
+import { GONE_NOTE, addTick, dropTick, itemKey, resolvePin, statusMapFor, tickedCall, upNextRows } from '../lib/sales-next-up-view.js';
 import { availableOutcomes, pickNextUp } from '../lib/sales-next-up.js';
 
 /** Tue 20 Oct 2026 12:00 Oslo (CEST). */
@@ -269,14 +269,14 @@ test('a client the rep sent to Sekundær re-pins with the specific note; without
 
 test('a tick stays marked only when the save resolves to exactly true', async () => {
   const run = async (fn) => {
-    const marks = new Set();
+    const marks = new Map();
     let outcome;
     try {
       outcome = { value: await tickedCall(fn, 'a:b:c', marks)('x') };
     } catch (error) {
       outcome = { error: error.message };
     }
-    return { marks: [...marks], ...outcome };
+    return { marks: [...marks.keys()], ...outcome };
   };
   assert.deepEqual(await run(async () => true), { marks: ['a:b:c'], value: true });
   assert.deepEqual(await run(async () => false), { marks: [], value: false });
@@ -290,7 +290,7 @@ test('a tick stays marked only when the save resolves to exactly true', async ()
 });
 
 test('a tick is marked before the save finishes and passes the arguments through', async () => {
-  const marks = new Set();
+  const marks = new Map();
   let release;
   const seen = [];
   const wrapped = tickedCall((...args) => {
@@ -298,13 +298,111 @@ test('a tick is marked before the save finishes and passes the arguments through
     return new Promise((resolveSave) => { release = resolveSave; });
   }, 'k', marks);
   const pending = wrapped(1, 2);
-  assert.deepEqual([...marks], ['k']);
+  assert.deepEqual([...marks.keys()], ['k']);
   assert.deepEqual(seen, [[1, 2]]);
   release(true);
   assert.equal(await pending, true);
-  assert.deepEqual([...marks], ['k']);
+  assert.deepEqual([...marks.keys()], ['k']);
   // No key (nothing shown): nothing is marked and the result still passes through.
-  const none = new Set();
-  assert.equal(await tickedCall(async () => true, '', none)(), true);
-  assert.equal(none.size, 0);
+  const noKey = new Map();
+  assert.equal(await tickedCall(async () => true, '', noKey)(), true);
+  assert.equal(noKey.size, 0);
+});
+
+test('a later failed call takes back only its own mark, not an earlier saved tick', async () => {
+  const marks = new Map();
+  assert.equal(await tickedCall(async () => true, 'k', marks)(), true);
+  assert.deepEqual([...marks.keys()], ['k']);
+  assert.equal(await tickedCall(async () => false, 'k', marks)(), false);
+  assert.deepEqual([...marks.keys()], ['k']);
+  await assert.rejects(tickedCall(async () => { throw new Error('nope'); }, 'k', marks)(), /nope/);
+  assert.deepEqual([...marks.keys()], ['k']);
+  assert.equal(tickedCall(() => undefined, 'k', marks)(), undefined);
+  assert.deepEqual([...marks.keys()], ['k']);
+  assert.equal(marks.get('k'), 1);
+});
+
+test('overlapping calls on one item do not unmark each other', async () => {
+  const marks = new Map();
+  const releases = [];
+  const slow = () => new Promise((resolveSave) => { releases.push(resolveSave); });
+  const first = tickedCall(slow, 'k', marks)();
+  const second = tickedCall(slow, 'k', marks)();
+  assert.equal(marks.get('k'), 2);
+  // The second fails first: the first call is still pending, so the item stays marked.
+  releases[1](false);
+  assert.equal(await second, false);
+  assert.deepEqual([...marks.keys()], ['k']);
+  // The first then fails too: nothing is left.
+  releases[0](false);
+  assert.equal(await first, false);
+  assert.equal(marks.size, 0);
+  // First saves, second fails afterwards: the saved tick remains.
+  const a = tickedCall(slow, 'k', marks)();
+  const b = tickedCall(slow, 'k', marks)();
+  releases[2](true);
+  assert.equal(await a, true);
+  releases[3](false);
+  assert.equal(await b, false);
+  assert.deepEqual([...marks.keys()], ['k']);
+  // Marks for other items are separate.
+  assert.equal(await tickedCall(async () => false, 'other', marks)(), false);
+  assert.deepEqual([...marks.keys()], ['k']);
+});
+
+test('addTick and dropTick count per key and ignore an empty key', () => {
+  const marks = new Map();
+  addTick(marks, 'k');
+  addTick(marks, 'k');
+  dropTick(marks, 'k');
+  assert.deepEqual([...marks.keys()], ['k']);
+  dropTick(marks, 'k');
+  dropTick(marks, 'k');
+  assert.equal(marks.size, 0);
+  addTick(marks, '');
+  dropTick(marks, '');
+  assert.equal(marks.size, 0);
+});
+
+test('statusMapFor lists every client, including archived ones the board list leaves out', () => {
+  const all = [client('a', 'r1'), client('b', 'r1', { status: 'not-sold' }), { id: '', status: 'active' }, client('c', 'r1', { status: undefined })];
+  assert.deepEqual(statusMapFor(all), { a: 'active', b: 'not-sold', c: '' });
+  assert.deepEqual(statusMapFor(undefined), {});
+});
+
+// The component builds the pin from these same pieces: the board list without archived clients
+// drives pickNextUp, the unfiltered list drives the status map.
+const mountPin = ({ unfiltered, pinnedKey, lastItem, loading = false }) => {
+  const visible = unfiltered.filter((row2) => row2.status !== 'not-sold');
+  const picked = pickNextUp(visible, { now: NOW, repKey: 'r1', isAdmin: false, entriesFor: () => [row(visible[0] ? visible[0].id : 'x')] });
+  return resolvePin({
+    pinnedKey, lastItem, held: null, tickedKeys: [], secondaryKeys: [],
+    statuses: statusMapFor(unfiltered), entriesByClient: picked.entriesByClient, picked, ready: !loading,
+  });
+};
+
+test('a pinned client moved to Ikke solgt is named in the note when the board list no longer has it', () => {
+  const a = row('a');
+  const before = [client('a', 'r1'), client('b', 'r1')];
+  const after = [client('a', 'r1', { status: 'not-sold' }), client('b', 'r1')];
+  assert.equal(after.filter((entry) => entry.status !== 'not-sold').some((entry) => entry.id === 'a'), false);
+  const out = mountPin({ unfiltered: after, pinnedKey: itemKey(a), lastItem: a });
+  assert.equal(out.notice, 'Kunde a er flyttet til Ikke solgt.');
+  assert.notEqual(out.shown && out.shown.clientId, 'a');
+  // The map built from the filtered list alone cannot tell archived from gone.
+  const filteredOnly = statusMapFor(after.filter((entry) => entry.status !== 'not-sold'));
+  assert.equal(filteredOnly.a, undefined);
+  // A client that is simply deleted keeps the generic note.
+  const gone = mountPin({ unfiltered: before.filter((entry) => entry.id !== 'a'), pinnedKey: itemKey(a), lastItem: a });
+  assert.equal(gone.notice, GONE_NOTE);
+});
+
+test('an empty list after the load is empty, while a list still loading keeps the pin', () => {
+  const a = row('a');
+  const loaded = mountPin({ unfiltered: [], pinnedKey: itemKey(a), lastItem: a, loading: false });
+  assert.equal(loaded.shown, null);
+  assert.equal(loaded.pinnedKey, '');
+  const loadingNow = mountPin({ unfiltered: [], pinnedKey: itemKey(a), lastItem: a, loading: true });
+  assert.equal(loadingNow.pinnedKey, itemKey(a));
+  assert.equal(loadingNow.notice, '');
 });

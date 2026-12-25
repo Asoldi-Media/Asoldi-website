@@ -42,6 +42,7 @@ import { MeetingGuestsEditor } from './MeetingGuestsEditor';
 import { InboxPills, SignedContractPill } from './InboxBotPanel';
 import { SalesFocusBoard, type SalesFocusCategoryId } from './SalesFocusBoard';
 import { SalesNextUp } from './SalesNextUp';
+import { statusMapFor } from '../../../../lib/sales-next-up-view.js';
 import { ClientSalesLog } from './ClientSalesLog';
 import { SalesCalendarWeek } from './SalesCalendarWeek';
 import { BookerRecordingPlayer } from '../../developer/DeveloperKundedata';
@@ -701,6 +702,7 @@ export function SalesClientsSection({ onLogout, showScriptsDock = false, active 
     () => clients.filter((client) => normalizeSalesProduct(client.product) === productBracket),
     [clients, productBracket]
   );
+  const productStatusById = useMemo(() => statusMapFor(productClients), [productClients]);
   const isSsuBracket = productBracket === 'ssu';
   const mapOpen = headerPanel === 'map';
   const canSignOut = Boolean(onLogout) && typeof window !== 'undefined' && window.location.pathname.startsWith('/sales');
@@ -1959,7 +1961,7 @@ export function SalesClientsSection({ onLogout, showScriptsDock = false, active 
     }
   }
 
-  /** Resolves true only when the change was saved. */
+  /** Resolves true only when a complete was saved; every other change (undo, edit, delete, reorder) resolves false. */
   async function mutateNextAction(client: SalesClient, body: Record<string, unknown>): Promise<boolean> {
     setNextActionBusyId(client.id);
     setError('');
@@ -1973,7 +1975,7 @@ export function SalesClientsSection({ onLogout, showScriptsDock = false, active 
       else await loadSales({ clearMessages: false, showLoading: false });
       const warnings = (Array.isArray(data?.warnings) ? data.warnings.filter(Boolean) : []);
       if (warnings.length) setError(warnings.join(' | '));
-      return true;
+      return body.op === 'complete';
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed updating next action');
       return false;
@@ -3975,6 +3977,8 @@ export function SalesClientsSection({ onLogout, showScriptsDock = false, active 
         {nextUpView ? (
         <SalesNextUp
           clients={focusBoardClients}
+          statusById={productStatusById}
+          clientsLoading={loading}
           nowMs={meetingNowMs}
           isAdmin={isSalesAdmin}
           repKeys={nextUpRepKeys}

@@ -102,7 +102,9 @@ test('the card is resolved from the pin helper during render, not patched in an 
   assert.match(nextUp, /import \{[^}]*resolvePin[^}]*\} from '\.\.\/\.\.\/\.\.\/\.\.\/lib\/sales-next-up-view\.js';/);
   assert.match(nextUp, /const resolved = resolvePin\(\{/);
   assert.match(nextUp, /entriesByClient: picked\.entriesByClient/);
-  assert.match(nextUp, /const listReady = clients\.length > 0;/);
+  assert.match(nextUp, /const listReady = !clientsLoading;/);
+  assert.equal(nextUp.includes('clients.length > 0'), false);
+  assert.match(nextUp, /statuses: statusById,/);
   assert.match(nextUp, /ready: listReady,/);
   assert.match(nextUp, /const shownItem = resolved\.shown;/);
   assert.equal(nextUp.includes('pinnedOrNext'), false);
@@ -112,9 +114,9 @@ test('the card is resolved from the pin helper during render, not patched in an 
 
 test('only a tick the rep made in this session can leave a finished card', () => {
   assert.match(nextUp, /import \{[^}]*tickedCall[^}]*\} from/);
-  assert.match(nextUp, /const tickedRef = useRef<Set<string>>\(new Set\(\)\);/);
-  assert.match(nextUp, /tickedKeys: \[\.\.\.tickedRef\.current\]/);
-  assert.match(nextUp, /const ticking = \(fn: unknown\) => tickedCall\(fn, shownKey, marks\);/);
+  assert.match(nextUp, /const tickedRef = useRef<Map<string, number>>\(new Map\(\)\);/);
+  assert.match(nextUp, /tickedKeys: \[\.\.\.tickedRef\.current\.keys\(\)\]/);
+  assert.match(nextUp, /const ticking = \(fn: unknown\) => tickedCall\(fn, shownKey, tickedRef\.current\);/);
   for (const name of ['onReadUp', 'onToggleGoal', 'onMutateAction', 'onSendConfirmation', 'onApproveLetter']) {
     assert.match(nextUp, new RegExp(`${name}: ticking\\(`), name);
   }
@@ -154,4 +156,17 @@ test('a no-show card shows its label once and the tooltip no longer says Venter 
   assert.equal(board.includes('title="Kunden kom ikke. Skriver «Møtte ikke opp» i Notater og ber om ny møtetid."'), true);
   assert.equal(section.includes('Kunden kom ikke. Skriver «Møtte ikke opp» i Notater og ber om ny møtetid.'), true);
   assert.equal(/title="[^"]*Venter møtebekreftelse/.test(board + section), false);
+});
+
+test('the section hands the card the unfiltered status map and the real loading flag', () => {
+  assert.match(section, /const productStatusById = useMemo\(\(\) => statusMapFor\(productClients\), \[productClients\]\);/);
+  assert.match(section, /<SalesNextUp\s+clients=\{focusBoardClients\}\s+statusById=\{productStatusById\}\s+clientsLoading=\{loading\}/);
+});
+
+test('mutateNextAction reports true only for a saved complete', () => {
+  const body = section.slice(section.indexOf('async function mutateNextAction('));
+  const fn = body.slice(0, body.indexOf('\n  }\n'));
+  assert.match(fn, /return body\.op === 'complete';/);
+  assert.equal(/return true;/.test(fn), false);
+  assert.match(fn, /return false;/);
 });
