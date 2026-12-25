@@ -1708,9 +1708,9 @@ export function SalesClientsSection({ onLogout, showScriptsDock = false, active 
     return saved;
   }
 
-  /** readUp, noShow, skip and missedCall; one busy id per client. */
-  async function setPlaybookStep(client: SalesClient, step: 'readUp' | 'noShow' | 'skip' | 'missedCall', done: boolean, note?: string) {
-    if (readUpBusyId === client.id) return;
+  /** readUp, noShow, skip and missedCall; one busy id per client. Resolves true when the step was saved. */
+  async function setPlaybookStep(client: SalesClient, step: 'readUp' | 'noShow' | 'skip' | 'missedCall', done: boolean, note?: string): Promise<boolean> {
+    if (readUpBusyId === client.id) return false;
     setReadUpBusyId(client.id);
     setError('');
     try {
@@ -1721,8 +1721,10 @@ export function SalesClientsSection({ onLogout, showScriptsDock = false, active 
       });
       const saved = data?.client as SalesClient | undefined;
       if (saved?.id) applySavedClient(saved);
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Kunne ikke lagre steget.');
+      return false;
     } finally {
       setReadUpBusyId(null);
     }
@@ -2679,7 +2681,7 @@ export function SalesClientsSection({ onLogout, showScriptsDock = false, active 
             disabled={missedBusy || !canMarkMissed}
             className={detailsBtn}
             title={canMarkMissed
-              ? 'Kunden kom ikke. Skriver «Møtte ikke opp» i Notater og flytter til Venter møtebekreftelse.'
+              ? 'Kunden kom ikke. Skriver «Møtte ikke opp» i Notater og ber om ny møtetid.'
               : missBlockedTitle}
           >
             {missedBusy ? <Loader2 size={13} className="animate-spin" /> : <UserX size={13} />}
@@ -3975,7 +3977,7 @@ export function SalesClientsSection({ onLogout, showScriptsDock = false, active 
           onEdit={openEdit}
           onOpenFlow={openClientFlow}
           onReadUp={(client, done) => void setReadUp(client, done)}
-          onMissedStep={(client, step, done, note) => void setPlaybookStep(client, step, done, note)}
+          onMissedStep={(client, step, done, note) => setPlaybookStep(client, step, done, note)}
           onToggleGoal={(client, key, extra) => void toggleProgress(client, key, extra)}
           onMutateAction={mutateNextAction}
           onSendConfirmation={(client) => void sendClientMail(client, 'thank-you')}
@@ -4022,7 +4024,7 @@ export function SalesClientsSection({ onLogout, showScriptsDock = false, active 
           onEdit={openEdit}
           onOpenFlow={openClientFlow}
           onReadUp={(client, done) => void setReadUp(client, done)}
-          onMissedStep={(client, step, done, note) => void setPlaybookStep(client, step, done, note)}
+          onMissedStep={(client, step, done, note) => setPlaybookStep(client, step, done, note)}
           onToggleGoal={(client, key, extra) => void toggleProgress(client, key, extra)}
           onMutateAction={mutateNextAction}
           onSendConfirmation={(client) => void sendClientMail(client, 'thank-you')}

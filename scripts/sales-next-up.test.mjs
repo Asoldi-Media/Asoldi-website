@@ -436,7 +436,22 @@ test('availableOutcomes drops Ikke møtt once the meeting is marked or held', ()
 
 test('availableOutcomes has no Ikke møtt without a booked meeting time', () => {
   const list = availableOutcomes(unscheduled('u', '2026-10-15T08:00:00.000Z'), NOW);
-  assert.deepEqual(keysOf(list), ['notSold', 'secondary', 'skip']);
+  assert.deepEqual(keysOf(list), ['notSold', 'secondary']);
+});
+
+test('availableOutcomes offers Skip only for a booked, unheld, unmarked meeting', () => {
+  const now = at('2026-10-22T14:00:00.000Z');
+  assert.ok(keysOf(availableOutcomes(client({ meetingAt: MEETING_AT }), at('2026-10-21T08:00:00.000Z'))).includes('skip'));
+  assert.ok(!keysOf(availableOutcomes(unscheduled('u', '2026-10-15T08:00:00.000Z'), NOW)).includes('skip'));
+  assert.ok(!keysOf(availableOutcomes(client({ meetingAt: MEETING_AT, agreedTime: false }), NOW)).includes('skip'));
+  assert.ok(!keysOf(availableOutcomes(held('h', MEETING_AT), now)).includes('skip'));
+  assert.ok(!keysOf(availableOutcomes(client({ meetingAt: MEETING_AT, progression: { offerSent: true } }), now)).includes('skip'));
+  assert.ok(!keysOf(availableOutcomes(marked('noShow'), now)).includes('skip'));
+  assert.ok(!keysOf(availableOutcomes(marked('skipped'), now)).includes('skip'));
+  const before = marked('skipped');
+  assert.ok(!keysOf(availableOutcomes(before, at('2026-10-21T08:00:00.000Z'))).includes('skip'));
+  const stale = marked('skipped', { missedMeetingAt: '2026-10-10T10:00:00.000Z' });
+  assert.ok(keysOf(availableOutcomes(stale, now)).includes('skip'));
 });
 
 test('availableOutcomes leaves out Sekundær for a secondary client', () => {

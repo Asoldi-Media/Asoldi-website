@@ -88,7 +88,8 @@ export type SalesFocusBoardProps = {
   onOpenFlow: (client: SalesClient, step: 1 | 2 | 3) => void;
   onReadUp: (client: SalesClient, done: boolean) => void;
   /** noShow / skip move the client to Venter møtebekreftelse; missedCall = Ring for ny møtetid. note is appended to Notater. */
-  onMissedStep: (client: SalesClient, step: 'noShow' | 'skip' | 'missedCall', done: boolean, note?: string) => void;
+  /** Resolves true when the step was saved. */
+  onMissedStep: (client: SalesClient, step: 'noShow' | 'skip' | 'missedCall', done: boolean, note?: string) => void | Promise<boolean>;
   onToggleGoal: (client: SalesClient, key: SalesGoalKey, extra?: { fastTrack?: boolean }) => void;
   onMutateAction: (client: SalesClient, body: Record<string, unknown>) => Promise<void>;
   onSendConfirmation: (client: SalesClient) => void;
@@ -992,7 +993,7 @@ export function FocusCard(props: FocusCardProps) {
                 {status ? (
                   <span className={`inline-flex items-center px-2 py-0.5 rounded border text-[11px] ${TONE_CLASS[status.tone]}`}>{status.text}</span>
                 ) : null}
-                {outcomeText ? (
+                {outcomeText && !(status?.text || '').startsWith(outcomeText.split(' · ')[0]) ? (
                   <span data-outcome-label className="inline-flex items-center px-2 py-0.5 rounded border text-[11px] border-white/15 text-gray-300">{outcomeText}</span>
                 ) : null}
               </div>
@@ -1106,7 +1107,7 @@ export function FocusCard(props: FocusCardProps) {
                         onClick={markNoShow}
                         disabled={missedBusy}
                         className={HEADER_BUTTON}
-                        title="Kunden kom ikke. Skriver «Møtte ikke opp» i Notater og flytter til Venter møtebekreftelse."
+                        title="Kunden kom ikke. Skriver «Møtte ikke opp» i Notater og ber om ny møtetid."
                       >
                         {missedBusy ? <Loader2 size={13} className="animate-spin" /> : <UserX size={13} />}
                         {outcome.label}

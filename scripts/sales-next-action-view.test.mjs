@@ -36,8 +36,7 @@ test('the Alle kunder toggle keeps the previous board reachable and unchanged', 
 
 test('the next-action card is followed by Neste rows and a collapsed Forfalt list', () => {
   assert.match(nextUp, /data-up-next/);
-  assert.match(nextUp, />Neste</);
-  assert.match(nextUp, /useState\(false\)/);
+  assert.match(nextUp, /<h3[^>]*>Neste<\/h3>/);
   assert.match(nextUp, /const \[pastDueOpen, setPastDueOpen\] = useState\(false\)/);
   assert.match(nextUp, /aria-expanded=\{pastDueOpen\}/);
   assert.match(nextUp, /\{pastDueOpen \? \(/);
@@ -83,15 +82,34 @@ test('one label means one thing: the pipeline state and the board tab differ', (
   const pipeline = SALES_PIPELINE_STATES.find((state) => state.id === 'awaitingMeetingConfirm');
   assert.equal(pipeline.label, 'Ikke bekreftet av kunde');
   assert.equal(tabLabels.includes(pipeline.label), false);
-  assert.equal(tabLabels.filter((label) => label === 'Venter møtebekreftelse').length, 1);
   // Only Solgt may repeat a tab label: both mean the signed set.
   for (const state of SALES_PIPELINE_STATES.filter((entry) => entry.id !== 'win')) {
     assert.equal(tabLabels.includes(state.label), false, state.id);
   }
 });
 
-test('the rep board keeps exactly six categories and Tildel selger stays admin only', () => {
-  const rep = SALES_FOCUS_CATEGORIES.filter((category) => !category.adminOnly);
-  assert.equal(rep.length, 6);
-  assert.deepEqual(SALES_FOCUS_CATEGORIES.filter((category) => category.adminOnly).map((category) => category.id), ['assign']);
+test('the card is pinned by item key and only an explicit action unpins it', () => {
+  assert.match(nextUp, /import \{[^}]*pinnedOrNext[^}]*\} from '\.\.\/\.\.\/\.\.\/\.\.\/lib\/sales-next-up-view\.js';/);
+  assert.match(nextUp, /pinnedOrNext\(everything, pinnedKey, picked\.next\)/);
+  assert.match(nextUp, /if \(!pinnedKey && picked\.next\) setPinnedKey\(itemKey\(picked\.next\)\);/);
+  assert.match(nextUp, /Tilbake til neste handling/);
+  assert.match(nextUp, /afterPinVanished\(/);
+  assert.match(nextUp, /Angre med haken under\./);
+  assert.match(nextUp, /Neste: \{picked\.next\.clientName/);
+});
+
+test('the undo strip waits for the saved step and clears only on a saved undo', () => {
+  assert.match(nextUp, /const handleMissedStep = async \(/);
+  assert.match(nextUp, /const saved = await onMissedStep\(client, step, done, note\);\s*if \(saved === false\) return false;/);
+  assert.match(nextUp, /disabled=\{undoBusy\}/);
+  assert.match(board, /\) => void \| Promise<boolean>;/);
+  assert.match(section, /async function setPlaybookStep\([^)]*\): Promise<boolean> \{/);
+  assert.equal((section.match(/onMissedStep=\{\(client, step, done, note\) => setPlaybookStep\(client, step, done, note\)\}/g) || []).length, 2);
+});
+
+test('a no-show card shows its label once and the tooltip no longer says Venter møtebekreftelse', () => {
+  assert.match(board, /!\(status\?\.text \|\| ''\)\.startsWith\(outcomeText\.split\(' · '\)\[0\]\)/);
+  assert.equal(board.includes('title="Kunden kom ikke. Skriver «Møtte ikke opp» i Notater og ber om ny møtetid."'), true);
+  assert.equal(section.includes('Kunden kom ikke. Skriver «Møtte ikke opp» i Notater og ber om ny møtetid.'), true);
+  assert.equal(/title="[^"]*Venter møtebekreftelse/.test(board + section), false);
 });

@@ -1,10 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, ChevronDown, ChevronRight, Undo2 } from 'lucide-react';
 import type { SalesClient } from '../shared';
 import { FocusCard, ModeChip, since, when } from './SalesFocusBoard';
 import type { FocusEntry, SalesFocusBoardProps } from './SalesFocusBoard';
 import { salesFocusCategoriesFor, salesFocusEntries } from '../../../../lib/sales-playbook.js';
 import { pickNextUp } from '../../../../lib/sales-next-up.js';
+import { afterPinVanished, itemKey, pinnedOrNext, upNextRows as rowsBelow } from '../../../../lib/sales-next-up-view.js';
 
 type NextItem = {
   clientId: string;
@@ -34,10 +35,6 @@ export type SalesNextUpProps = Omit<SalesFocusBoardProps, 'category' | 'onCatego
 type UndoStrip = { client: SalesClient; step: 'noShow' | 'skip'; text: string };
 
 const UNDO_MS = 15000;
-
-function itemKey(item: NextItem) {
-  return `${item.clientId}:${item.categoryId}:${item.actionKey}`;
-}
 
 function dueText(item: NextItem, nowMs: number) {
   if (item.overdueMs > 0) return `Forfalt ${since(item.dueAt, nowMs) || 'nå'}`;
@@ -85,7 +82,13 @@ export function SalesNextUp(props: SalesNextUpProps) {
     onMissedStep,
   } = props;
   const { repKeys: _repKeys, ...cardProps } = props;
+  /** The card keeps this item until it leaves the list or the rep moves on. */
   const [pinnedKey, setPinnedKey] = useState('');
+  /** A ticked item stays on screen as a finished card until the rep moves on. */
+  const [held, setHeld] = useState<{ item: NextItem; note: string } | null>(null);
+  const lastShownRef = useRef<NextItem | null>(null);
+  const [undoBusy, setUndoBusy] = useState(false);
+  const [notice, setNotice] = useState('');
   const [pastDueOpen, setPastDueOpen] = useState(false);
   const [assignOpen, setAssignOpen] = useState(false);
   const [listenId, setListenId] = useState('');
@@ -99,19 +102,59 @@ export function SalesNextUp(props: SalesNextUpProps) {
     () => [...(picked.next ? [picked.next] : []), ...picked.upNext, ...picked.pastDue],
     [picked],
   );
-  const shownItem = (pinnedKey && everything.find((item) => itemKey(item) === pinnedKey)) || picked.next;
+  const candidate = pinnedOrNext(everything, pinnedKey, picked.next).item as NextItem | null;
+  const shownItem = held ? null : candidate;
+  const heldClient = held ? clients.find((row) => row.id === held.item.clientId) || null : null;
   const boardCategories = useMemo(
     () => salesFocusCategoriesFor({ isAdmin: false }) as Array<{ id: string; label: string }>,
     [],
   );
-  const upNextRows = [...(picked.next ? [picked.next] : []), ...picked.upNext].filter((item) => !shownItem || itemKey(item) !== itemKey(shownItem));
+  const upNextRows = rowsBelow(picked.next, picked.upNext, shownItem || held?.item || null) as NextItem[];
   const listed = new Set([...(shownItem ? [itemKey(shownItem)] : []), ...upNextRows.map(itemKey)]);
   /** Forfalt lists the late ones that are not already on screen above. */
   const pastDueRows = picked.pastDue.filter((item) => !listed.has(itemKey(item)));
 
   useEffect(() => {
-    if (pinnedKey && !everything.some((item) => itemKey(item) === pinnedKey)) setPinnedKey('');
-  }, [pinnedKey, everything]);
+    if (held) {
+      // An undo brings the item back into the list: show it as a normal card again.
+      if (everything.some((item) => itemKey(item) === itemKey(held.item))) {
+        setPinnedKey(itemKey(held.item));
+        setHeld(null);
+      } else if (!heldClient) {
+        setHeld(null);
+      }
+      return;
+    }
+    const present = pinnedKey ? everything.find((item) => itemKey(item) === pinnedKey) || null : null;
+    if (present) {
+      lastShownRef.current = present;
+      return;
+    }
+    if (pinnedKey) {
+      const gone = lastShownRef.current && itemKey(lastShownRef.current) === pinnedKey ? lastShownRef.current : null;
+      setPinnedKey('');
+      if (!gone) return;
+      const client = clients.find((row) => row.id === gone.clientId) || null;
+      const after = afterPinVanished({ client, item: gone, nowMs }) as { hold: boolean; note: string };
+      if (after.hold && client) setHeld({ item: gone, note: after.note });
+      else if (after.note) setNotice(after.note);
+      return;
+    }
+    if (!pinnedKey && picked.next) setPinnedKey(itemKey(picked.next));
+  }, [held, heldClient, pinnedKey, everything, picked.next, clients, nowMs]);
+
+  useEffect(() => {
+    if (!notice) return undefined;
+    const timer = window.setTimeout(() => setNotice(''), UNDO_MS);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  /** Opening a row is an explicit choice: it replaces the pinned card and any finished card. */
+  const openItem = (item: NextItem) => {
+    setHeld(null);
+    setNotice('');
+    setPinnedKey(itemKey(item));
+  };
 
   useEffect(() => {
     if (!undo) return undefined;
@@ -129,17 +172,32 @@ export function SalesNextUp(props: SalesNextUpProps) {
   };
   const shownEntry = shownItem ? entryFor(shownItem) : null;
 
-  const handleMissedStep = (client: SalesClient, step: 'noShow' | 'skip' | 'missedCall', done: boolean, note?: string) => {
-    onMissedStep(client, step, done, note);
-    if (step === 'missedCall') return;
+  /** The undo strip appears only once the step was saved, and goes away only once the undo was saved. */
+  const handleMissedStep = async (client: SalesClient, step: 'noShow' | 'skip' | 'missedCall', done: boolean, note?: string) => {
+    const saved = await onMissedStep(client, step, done, note);
+    if (saved === false) return false;
+    if (step === 'missedCall') return true;
     if (done) {
       setUndo({ client, step, text: `${client.businessName || 'Kunden'}: ${step === 'skip' ? 'Hoppet over' : 'Møtte ikke opp'}.` });
     } else {
       setUndo(null);
     }
+    return true;
+  };
+  const undoStep = async () => {
+    if (!undo || undoBusy) return;
+    setUndoBusy(true);
+    try {
+      await handleMissedStep(undo.client, undo.step, false);
+    } finally {
+      setUndoBusy(false);
+    }
   };
 
   const due = shownItem ? dueText(shownItem, nowMs) : '';
+  const heldEntry: FocusEntry | null = held && heldClient
+    ? { client: heldClient, category: held.item.categoryId as FocusEntry['category'], stepId: '', focusRowId: '', state: 'done', dueAt: '', overdue: false }
+    : null;
 
   return (
     <section data-next-up aria-label="Neste handling" className="rounded-2xl bg-[#2a2a2a] border border-white/10 p-3 sm:p-4 space-y-4">
@@ -205,7 +263,8 @@ export function SalesNextUp(props: SalesNextUpProps) {
           <span>{undo.text}</span>
           <button
             type="button"
-            onClick={() => handleMissedStep(undo.client, undo.step, false)}
+            onClick={() => void undoStep()}
+            disabled={undoBusy}
             className="shrink-0 inline-flex items-center gap-1 cursor-pointer rounded-lg bg-white/10 px-3 py-1.5 text-xs font-medium text-white hover:bg-white/15"
           >
             <Undo2 size={13} />
@@ -214,12 +273,42 @@ export function SalesNextUp(props: SalesNextUpProps) {
         </div>
       ) : null}
 
-      {shownItem && shownEntry ? (
+      {notice && !held ? (
+        <div role="status" className="rounded-xl border border-green-600/40 bg-green-900/40 px-3 py-2 text-sm text-green-300">
+          {notice}
+        </div>
+      ) : null}
+
+      {held && heldEntry ? (
         <div className="space-y-2">
-          {pinnedKey && picked.next && itemKey(picked.next) !== itemKey(shownItem) ? (
+          <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-green-600/40 bg-green-900/40 px-3 py-2 text-sm text-green-300">
+            <span>{held.note} Angre med haken under.</span>
             <button
               type="button"
-              onClick={() => setPinnedKey('')}
+              onClick={() => { setHeld(null); setPinnedKey(''); }}
+              className="shrink-0 inline-flex items-center gap-1 cursor-pointer rounded-lg bg-[#FF5B00] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#e55200]"
+            >
+              {picked.next ? <>Neste: {picked.next.clientName || 'kunde'}</> : 'Lukk'}
+              <ChevronRight size={14} />
+            </button>
+          </div>
+          <FocusCard
+            {...cardProps}
+            category={heldEntry.category}
+            onCategory={() => {}}
+            onMissedStep={handleMissedStep}
+            entry={heldEntry}
+            pager={null}
+            eyebrow={held.item.categoryLabel}
+            lead={<span className="font-medium text-white">{held.item.actionLabel}</span>}
+          />
+        </div>
+      ) : shownItem && shownEntry ? (
+        <div className="space-y-2">
+          {picked.next && itemKey(picked.next) !== itemKey(shownItem) ? (
+            <button
+              type="button"
+              onClick={() => { setNotice(''); setPinnedKey(''); }}
               className="text-xs text-[#ff8a4d] hover:underline"
             >
               Tilbake til neste handling
@@ -257,7 +346,7 @@ export function SalesNextUp(props: SalesNextUpProps) {
           <h3 className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-gray-400">Neste</h3>
           <ul className="divide-y divide-white/5 overflow-hidden rounded-xl border border-white/10 bg-black/20">
             {upNextRows.map((item) => (
-              <ItemRow key={itemKey(item)} item={item} nowMs={nowMs} onOpen={() => setPinnedKey(itemKey(item))} />
+              <ItemRow key={itemKey(item)} item={item} nowMs={nowMs} onOpen={() => openItem(item)} />
             ))}
           </ul>
         </div>
@@ -280,7 +369,7 @@ export function SalesNextUp(props: SalesNextUpProps) {
           {pastDueOpen ? (
             <ul className="mt-1.5 divide-y divide-white/5 overflow-hidden rounded-xl border border-white/10 bg-black/20">
               {pastDueRows.map((item) => (
-                <ItemRow key={itemKey(item)} item={item} nowMs={nowMs} onOpen={() => setPinnedKey(itemKey(item))} />
+                <ItemRow key={itemKey(item)} item={item} nowMs={nowMs} onOpen={() => openItem(item)} />
               ))}
             </ul>
           ) : null}
