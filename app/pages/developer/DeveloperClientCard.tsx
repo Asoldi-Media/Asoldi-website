@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarClock, CheckCircle2, ChevronDown, ExternalLink, FileText, Loader2, Pencil } from 'lucide-react';
+import { CalendarClock, CheckCircle2, ChevronDown, ExternalLink, FileText, Loader2, MessageSquare, Pencil } from 'lucide-react';
 import {
   API,
   developmentAuthHeaders,
@@ -9,6 +9,8 @@ import {
 import { MakerRunTools } from './MakerRunTools';
 import { DeveloperGoalTimeline } from './DeveloperGoalTimeline';
 import { DeveloperRequestThread } from './DeveloperRequestThread';
+import { DeveloperWorkshopSummary } from './DeveloperWorkshopSummary';
+import { DeveloperProgressBlock } from './DeveloperProgressBlock';
 import { ClientNotesFeed, clientFeedMessages } from '../Admin/sections/ClientNotesFeed';
 import { DeveloperLanguageLockPopup } from './DeveloperLanguageLockPopup';
 import { DeveloperPagesPopup } from './DeveloperPagesPopup';
@@ -18,6 +20,8 @@ import { DeveloperClientIdentityLine, type KundekortDraft } from './DeveloperKun
 import { enqueueMakerQueue, ensureLocalMaker, fetchMakerRunStatus, findMakerRunBySalesClientId, saveMakerRunDomain } from './makerQueue';
 import { createSalesMakerRun } from './MakerRunTools';
 import { summarizeMaterialDots } from '../../../lib/client-material-dots.js';
+import { devProgressHeadline, devProgressView } from '../../../lib/dev-progress-view.js';
+import { WEBSITE_TIERS } from '../../../lib/website-tiers.js';
 import {
   DEVELOPER_PROGRESS_CHIPS,
   developerProgressChips,
@@ -112,6 +116,13 @@ type Props = {
   unreadRequests?: number;
 };
 
+function tierLabelFor(tierId: string) {
+  const id = String(tierId || '').trim();
+  if (!id) return '';
+  const tier = (WEBSITE_TIERS as { id: string; shortName?: string; name?: string }[]).find((entry) => entry.id === id);
+  return tier ? String(tier.shortName || tier.name || '') : '';
+}
+
 function chipClass(kind: 'grey' | 'disabled' | 'ready' | 'idle') {
   if (kind === 'grey' || kind === 'disabled') {
     return 'px-2 py-1 rounded-md text-[11px] border bg-black/20 border-white/10 text-gray-500 cursor-not-allowed';
@@ -188,6 +199,7 @@ export function DeveloperClientCard({
   const [liveStatus, setLiveStatus] = useState<Record<string, unknown> | null>(null);
   const liveRunId = String(liveStatus?.runId || makerRunId).trim();
   const [chipMenu, setChipMenu] = useState('');
+  const [threadOpen, setThreadOpen] = useState(false);
   const [langOpen, setLangOpen] = useState(false);
   const [pagesOpen, setPagesOpen] = useState(false);
   const [domainDraft, setDomainDraft] = useState('');
@@ -225,6 +237,9 @@ export function DeveloperClientCard({
     [item.makerRun]
   );
   const status = mergeDeveloperPipelineStatus(persistedStatus, liveStatus);
+  // Build state for the header and the progress block: the live run when Maker answered, else the saved run record.
+  const progressSource = liveStatus?.run && typeof liveStatus.run === 'object' ? liveStatus.run : item.makerRun;
+  const progressView = useMemo(() => devProgressView(progressSource), [progressSource]);
   const draft = draftPhaseView({
     makerRun: item.makerRun || {},
     liveRun: (liveStatus?.run && typeof liveStatus.run === 'object' ? liveStatus.run : null) as Record<string, unknown> | null,
@@ -426,6 +441,13 @@ export function DeveloperClientCard({
 
   const dotSummary = summarizeMaterialDots(dots);
   const workshopHeld = summary.ready || Boolean(item.workshopHeldAt);
+  const headline = devProgressHeadline({
+    view: progressView,
+    workshopHeld,
+    hasRun: Boolean(liveRunId),
+    unread: unreadRequests,
+  });
+  const tierLabel = tierLabelFor(item.offerTierId || '');
   const shortDescription = (summary.ready ? summary.intro : item.notes || '').replace(/\s+/g, ' ').trim();
   const liveUploads = liveStatus?.run && typeof liveStatus.run === 'object'
     ? (liveStatus.run as { uploads?: Record<string, unknown> }).uploads
@@ -999,6 +1021,11 @@ export function DeveloperClientCard({
             className="h-4 w-4 shrink-0 accent-[#FF5B00] cursor-pointer"
           />
           <h3 className={`text-white font-semibold truncate min-w-0 flex-1 ${isFocus ? 'text-lg sm:text-xl' : 'text-sm sm:text-base'}`}>{item.businessName}</h3>
+          {tierLabel ? (
+            <span className="shrink-0 px-1.5 py-px rounded border border-white/15 text-[11px] text-gray-300" data-card-tier>
+              {tierLabel}
+            </span>
+          ) : null}
           {!showCompact && isAdmin && item.developerOwnerId ? (
             <span className="shrink-0 px-2 py-0.5 rounded text-[11px] border border-white/10 text-gray-300">
               {developerOwnerDisplayName(item.developerOwnerId, developers)}
@@ -1011,6 +1038,15 @@ export function DeveloperClientCard({
           ) : null}
           {pager ? <div className="ml-auto shrink-0">{pager}</div> : null}
         </div>
+        <p className="mt-1 text-[10px] font-semibold uppercase tracking-wide text-gray-400" data-card-category>
+          {headline.category}
+        </p>
+        <p
+          className={`text-xs ${headline.tone === 'error' ? 'text-red-300' : headline.tone === 'done' ? 'text-green-300' : 'text-gray-200'}`}
+          data-card-next-action
+        >
+          {headline.action}
+        </p>
         {showFoldDueDate && dueLabel ? (
           <p className={`text-left text-xs ${showCompact ? 'mt-1' : 'mt-1.5'} ${dueOverdue ? 'text-red-300' : 'text-gray-300'}`}>
             {dueLabel}
@@ -1200,6 +1236,8 @@ export function DeveloperClientCard({
 
       {salesClientId ? (
         <>
+          <DeveloperWorkshopSummary salesClientId={salesClientId} />
+          <DeveloperProgressBlock view={progressView} />
           <DeveloperGoalTimeline
             goals={item.developerGoals}
             goalKeys={goalKeys}
@@ -1212,6 +1250,7 @@ export function DeveloperClientCard({
             onClick={(event) => event.stopPropagation()}
           >
             <span className="text-[11px] uppercase tracking-wide text-gray-500">Make website</span>
+            <p className="text-[11px] font-semibold text-gray-300" data-local-maker-label>Egendefinert utvikling (lokal Maker)</p>
             <p className="text-[11px] text-gray-400">Importer nytt eller velg eksisterende template</p>
             {!canWork && item.developerHandoff?.status === 'waiting-upload' && sameDeveloperOwner(item.developerHandoff.fromOwnerId, viewerAccountKey) && (
               <p className="text-[11px] text-amber-200">Website Creator på denne maskinen sender prosjektet til den nye utvikleren.</p>
@@ -1334,7 +1373,25 @@ export function DeveloperClientCard({
               </>
             )}
           </div>
-          {isDevelopmentList && !isFocus ? (
+          <div className="flex flex-wrap items-center gap-2" onClick={(event) => event.stopPropagation()}>
+            <button
+              type="button"
+              onClick={() => setThreadOpen((value) => !value)}
+              aria-expanded={threadOpen}
+              data-open-thread
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 text-white text-xs hover:bg-white/15"
+            >
+              <MessageSquare size={13} />
+              Meldinger
+              <span
+                data-thread-unread={unreadRequests > 0 ? unreadRequests : undefined}
+                className={`px-1.5 rounded-full text-[10px] tabular-nums ${unreadRequests > 0 ? 'bg-[#FF5B00] text-white' : 'bg-black/30 text-gray-400'}`}
+              >
+                {unreadRequests > 0 ? `${unreadRequests} uleste` : '0'}
+              </span>
+            </button>
+          </div>
+          {threadOpen ? (
             <div onClick={(event) => event.stopPropagation()}>
               <DeveloperRequestThread
                 salesClientId={salesClientId}

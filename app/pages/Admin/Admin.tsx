@@ -88,7 +88,10 @@ export const Admin = () => {
   const [gateRole, setGateRole] = useState(() => roleFromAdminToken(getToken()));
   const [websiteNavOpen, setWebsiteNavOpen] = useState(true);
   const [clientsNavOpen, setClientsNavOpen] = useState(true);
-  const [clientsView, setClientsView] = useState<ManageClientsView>('clients');
+  // A link with a steg parameter (the workshop steps page) starts on the Admin view.
+  const [clientsView, setClientsView] = useState<ManageClientsView>(() => (
+    typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('steg') ? 'admin' : 'clients'
+  ));
   const [pendingOffers, setPendingOffers] = useState(0);
   const [features, setFeatures] = useState<Features>(DEFAULT_FEATURES);
   const [siteName, setSiteName] = useState('');
