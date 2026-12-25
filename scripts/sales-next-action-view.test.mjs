@@ -102,7 +102,8 @@ test('the card is resolved from the pin helper during render, not patched in an 
   assert.match(nextUp, /import \{[^}]*resolvePin[^}]*\} from '\.\.\/\.\.\/\.\.\/\.\.\/lib\/sales-next-up-view\.js';/);
   assert.match(nextUp, /const resolved = resolvePin\(\{/);
   assert.match(nextUp, /entriesByClient: picked\.entriesByClient/);
-  assert.match(nextUp, /ready: clients\.length > 0/);
+  assert.match(nextUp, /const listReady = clients\.length > 0;/);
+  assert.match(nextUp, /ready: listReady,/);
   assert.match(nextUp, /const shownItem = resolved\.shown;/);
   assert.equal(nextUp.includes('pinnedOrNext'), false);
   assert.equal(nextUp.includes('afterPinVanished'), false);
@@ -110,14 +111,33 @@ test('the card is resolved from the pin helper during render, not patched in an 
 });
 
 test('only a tick the rep made in this session can leave a finished card', () => {
+  assert.match(nextUp, /import \{[^}]*tickedCall[^}]*\} from/);
   assert.match(nextUp, /const tickedRef = useRef<Set<string>>\(new Set\(\)\);/);
   assert.match(nextUp, /tickedKeys: \[\.\.\.tickedRef\.current\]/);
-  assert.match(nextUp, /const ticking = /);
+  assert.match(nextUp, /const ticking = \(fn: unknown\) => tickedCall\(fn, shownKey, marks\);/);
   for (const name of ['onReadUp', 'onToggleGoal', 'onMutateAction', 'onSendConfirmation', 'onApproveLetter']) {
     assert.match(nextUp, new RegExp(`${name}: ticking\\(`), name);
   }
   assert.match(nextUp, /Angre med haken under\./);
   assert.match(nextUp, /Neste: \{picked\.next\.clientName/);
+});
+
+test('the tick callbacks of the next-action mount report whether the change was saved', () => {
+  // void-wrapped callbacks would hide a failed save from the tick mark
+  assert.equal(/on(ReadUp|ToggleGoal|SendConfirmation|ApproveLetter)=\{[^}]*\bvoid\b/.test(section), false);
+  for (const fn of ['setReadUp', 'toggleProgress', 'approveOfferLetter', 'mutateNextAction', 'sendClientMail']) {
+    assert.match(section, new RegExp(`async function ${fn}\\([^)]*\\): Promise<boolean> \\{`), fn);
+  }
+  assert.match(board, /onMutateAction: \(client: SalesClient, body: Record<string, unknown>\) => Promise<void \| boolean>;/);
+});
+
+test('a kept pin on an empty or loading list is drawn from the last card, never the empty state', () => {
+  assert.match(nextUp, /const lastShownRef = useRef/);
+  assert.match(nextUp, /const lastHeldRef = useRef/);
+  assert.match(nextUp, /!listReady && cachedShown && cachedShown\.key === itemKey\(shownItem\)/);
+  assert.match(nextUp, /!listReady && cachedHeld && cachedHeld\.key === itemKey\(heldNow\.item\)/);
+  assert.match(nextUp, /\) : waiting \? \(\s*<div data-next-up-loading/);
+  assert.match(nextUp, /secondaryKeys: \[\.\.\.secondaryRef\.current\]/);
 });
 
 test('the undo strip waits for the saved step and clears only on a saved undo', () => {

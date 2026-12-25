@@ -86,18 +86,19 @@ export type SalesFocusBoardProps = {
   previewAvailable: (client: SalesClient) => boolean;
   onEdit: (client: SalesClient) => void;
   onOpenFlow: (client: SalesClient, step: 1 | 2 | 3) => void;
-  onReadUp: (client: SalesClient, done: boolean) => void;
+  /** The tick callbacks may resolve true once the change was saved; the next-action view uses that. */
+  onReadUp: (client: SalesClient, done: boolean) => void | Promise<boolean>;
   /** noShow / skip move the client to Venter møtebekreftelse; missedCall = Ring for ny møtetid. note is appended to Notater. */
   /** Resolves true when the step was saved. */
   onMissedStep: (client: SalesClient, step: 'noShow' | 'skip' | 'missedCall', done: boolean, note?: string) => void | Promise<boolean>;
-  onToggleGoal: (client: SalesClient, key: SalesGoalKey, extra?: { fastTrack?: boolean }) => void;
-  onMutateAction: (client: SalesClient, body: Record<string, unknown>) => Promise<void>;
-  onSendConfirmation: (client: SalesClient) => void;
+  onToggleGoal: (client: SalesClient, key: SalesGoalKey, extra?: { fastTrack?: boolean }) => void | Promise<boolean>;
+  onMutateAction: (client: SalesClient, body: Record<string, unknown>) => Promise<void | boolean>;
+  onSendConfirmation: (client: SalesClient) => void | Promise<boolean>;
   onOpenMeet: (client: SalesClient) => void;
   onOpenPreview: (client: SalesClient) => void;
   onOpenContract: (client: SalesClient) => void;
   onCopyContract: (client: SalesClient) => void;
-  onApproveLetter: (client: SalesClient) => void;
+  onApproveLetter: (client: SalesClient) => void | Promise<boolean>;
   onAssign: (client: SalesClient, ownerId: string) => void;
   onSecondary: (client: SalesClient) => void;
   onNotSold: (client: SalesClient) => void;

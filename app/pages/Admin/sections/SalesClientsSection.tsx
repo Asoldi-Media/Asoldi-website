@@ -1693,9 +1693,11 @@ export function SalesClientsSection({ onLogout, showScriptsDock = false, active 
     if (!showAllClients) setListCategoryOverride(null);
   }
 
-  async function setReadUp(client: SalesClient, done: boolean) {
-    if (Boolean(client.salesPlaybook?.readUpAt) === done) return;
-    await setPlaybookStep(client, 'readUp', done);
+  /** Resolves true only when the step was saved as done. */
+  async function setReadUp(client: SalesClient, done: boolean): Promise<boolean> {
+    if (Boolean(client.salesPlaybook?.readUpAt) === done) return false;
+    const saved = await setPlaybookStep(client, 'readUp', done);
+    return saved && done;
   }
 
   async function appendClientNote(client: SalesClient, line: string) {
@@ -1895,23 +1897,24 @@ export function SalesClientsSection({ onLogout, showScriptsDock = false, active 
     setSearchParams(next, { replace: true });
   }
 
-  async function toggleProgress(client: SalesClient, key: SalesGoalKey, extra?: { fastTrack?: boolean }) {
+  /** Resolves true only when the goal was saved as reached. */
+  async function toggleProgress(client: SalesClient, key: SalesGoalKey, extra?: { fastTrack?: boolean }): Promise<boolean> {
     const fastTrack = Boolean(extra?.fastTrack);
     const nextValue = fastTrack ? true : !client.progression?.[key];
     if (nextValue) {
       const blocked = salesStepBlockedReason(client, key, fastTrack);
       if (blocked) {
         setError(blocked);
-        return;
+        return false;
       }
     }
     if (key === 'contractSigned' && !nextValue && client.progression?.contractSigned) {
       const confirmed = window.confirm('Angre solgt nettside? Kunden tas ut av deployment-utvikling.');
-      if (!confirmed) return;
+      if (!confirmed) return false;
     }
     if (fastTrack) {
       const confirmed = window.confirm('Hopp til kontrakt signert? Gjenstående mål mellom hoppes over.');
-      if (!confirmed) return;
+      if (!confirmed) return false;
     }
     setProgressBusyKey(`${client.id}:${key}`);
     setError('');
@@ -1927,14 +1930,17 @@ export function SalesClientsSection({ onLogout, showScriptsDock = false, active 
       const saved = data?.client as SalesClient | undefined;
       if (saved?.id) applySavedClient(saved);
       else await loadSales({ clearMessages: false, showLoading: false });
+      return nextValue;
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed updating progression');
+      return false;
     } finally {
       setProgressBusyKey(null);
     }
   }
 
-  async function approveOfferLetter(client: SalesClient) {
+  /** Resolves true only when the letter was sent. */
+  async function approveOfferLetter(client: SalesClient): Promise<boolean> {
     setSendingMailKey(`${client.id}:offer-letter`);
     setError('');
     try {
@@ -1944,14 +1950,17 @@ export function SalesClientsSection({ onLogout, showScriptsDock = false, active 
       }) as { client?: SalesClient };
       if (data.client?.id) applySavedClient(data.client);
       setNotice(`Tilbudse-post sendt til ${client.contactEmail || 'kunden'}.`);
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Kunne ikke sende tilbudse-posten');
+      return false;
     } finally {
       setSendingMailKey(null);
     }
   }
 
-  async function mutateNextAction(client: SalesClient, body: Record<string, unknown>) {
+  /** Resolves true only when the change was saved. */
+  async function mutateNextAction(client: SalesClient, body: Record<string, unknown>): Promise<boolean> {
     setNextActionBusyId(client.id);
     setError('');
     try {
@@ -1964,8 +1973,10 @@ export function SalesClientsSection({ onLogout, showScriptsDock = false, active 
       else await loadSales({ clearMessages: false, showLoading: false });
       const warnings = (Array.isArray(data?.warnings) ? data.warnings.filter(Boolean) : []);
       if (warnings.length) setError(warnings.join(' | '));
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed updating next action');
+      return false;
     } finally {
       setNextActionBusyId(null);
     }
@@ -2152,14 +2163,15 @@ export function SalesClientsSection({ onLogout, showScriptsDock = false, active 
     navigate(`/sales/email?clientId=${encodeURIComponent(client.id)}&template=${encodeURIComponent(salesMailTemplate(client, kind))}`);
   }
 
-  async function sendClientMail(client: SalesClient, kind: 'thank-you' | '3d' | '24h' | '1h') {
+  /** Resolves true only when the mail was sent. */
+  async function sendClientMail(client: SalesClient, kind: 'thank-you' | '3d' | '24h' | '1h'): Promise<boolean> {
     const to = String(client.contactEmail || '').trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
       setError('Client contact email is missing or invalid. Edit the client or use Rediger først.');
-      return;
+      return false;
     }
     if (kind === 'thank-you' && client.reminders?.thankYouSentAt) {
-      if (!window.confirm(`${client.businessName || 'Kunden'} har allerede fått bekreftelse. Send på nytt til ${to}?`)) return;
+      if (!window.confirm(`${client.businessName || 'Kunden'} har allerede fått bekreftelse. Send på nytt til ${to}?`)) return false;
     }
     const mailKey = `${client.id}:${kind}`;
     setSendingMailKey(mailKey);
@@ -2181,8 +2193,10 @@ export function SalesClientsSection({ onLogout, showScriptsDock = false, active 
       setNotice(`${label} sendt til ${to}${data?.from ? ` fra ${data.from}` : ''}.`);
       const warnings = Array.isArray(data?.warnings) ? data.warnings.filter(Boolean) : [];
       if (warnings.length) setError(warnings.join(' | '));
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not send email');
+      return false;
     } finally {
       setSendingMailKey(null);
     }
@@ -3976,11 +3990,11 @@ export function SalesClientsSection({ onLogout, showScriptsDock = false, active 
           previewAvailable={clientHasPublicPreviewSnapshot}
           onEdit={openEdit}
           onOpenFlow={openClientFlow}
-          onReadUp={(client, done) => void setReadUp(client, done)}
+          onReadUp={(client, done) => setReadUp(client, done)}
           onMissedStep={(client, step, done, note) => setPlaybookStep(client, step, done, note)}
-          onToggleGoal={(client, key, extra) => void toggleProgress(client, key, extra)}
+          onToggleGoal={(client, key, extra) => toggleProgress(client, key, extra)}
           onMutateAction={mutateNextAction}
-          onSendConfirmation={(client) => void sendClientMail(client, 'thank-you')}
+          onSendConfirmation={(client) => sendClientMail(client, 'thank-you')}
           onOpenMeet={(client) => void openOwnedMeet(client)}
           onOpenPreview={(client) => {
             if (clientHasPublicPreviewSnapshot(client)) openPublicPreview(client);
@@ -3988,7 +4002,7 @@ export function SalesClientsSection({ onLogout, showScriptsDock = false, active 
           }}
           onOpenContract={(client) => openPublicContract(client)}
           onCopyContract={(client) => copyPublicContract(client)}
-          onApproveLetter={(client) => void approveOfferLetter(client)}
+          onApproveLetter={(client) => approveOfferLetter(client)}
           onAssign={(client, ownerId) => void assignClientOwner(client, ownerId)}
           onSecondary={(client) => openSecondaryPicker([client])}
           onNotSold={(client) => void markNotSold(client)}
@@ -4023,11 +4037,11 @@ export function SalesClientsSection({ onLogout, showScriptsDock = false, active 
           previewAvailable={clientHasPublicPreviewSnapshot}
           onEdit={openEdit}
           onOpenFlow={openClientFlow}
-          onReadUp={(client, done) => void setReadUp(client, done)}
+          onReadUp={(client, done) => setReadUp(client, done)}
           onMissedStep={(client, step, done, note) => setPlaybookStep(client, step, done, note)}
-          onToggleGoal={(client, key, extra) => void toggleProgress(client, key, extra)}
+          onToggleGoal={(client, key, extra) => toggleProgress(client, key, extra)}
           onMutateAction={mutateNextAction}
-          onSendConfirmation={(client) => void sendClientMail(client, 'thank-you')}
+          onSendConfirmation={(client) => sendClientMail(client, 'thank-you')}
           onOpenMeet={(client) => void openOwnedMeet(client)}
           onOpenPreview={(client) => {
             if (clientHasPublicPreviewSnapshot(client)) openPublicPreview(client);
@@ -4035,7 +4049,7 @@ export function SalesClientsSection({ onLogout, showScriptsDock = false, active 
           }}
           onOpenContract={(client) => openPublicContract(client)}
           onCopyContract={(client) => copyPublicContract(client)}
-          onApproveLetter={(client) => void approveOfferLetter(client)}
+          onApproveLetter={(client) => approveOfferLetter(client)}
           onAssign={(client, ownerId) => void assignClientOwner(client, ownerId)}
           onSecondary={(client) => openSecondaryPicker([client])}
           onNotSold={(client) => void markNotSold(client)}

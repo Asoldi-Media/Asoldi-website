@@ -2,7 +2,7 @@
 // each rep only their own clients. Pure helpers, no browser.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { GONE_NOTE, itemKey, resolvePin, upNextRows } from '../lib/sales-next-up-view.js';
+import { GONE_NOTE, itemKey, resolvePin, tickedCall, upNextRows } from '../lib/sales-next-up-view.js';
 import { availableOutcomes, pickNextUp } from '../lib/sales-next-up.js';
 
 /** Tue 20 Oct 2026 12:00 Oslo (CEST). */
@@ -224,4 +224,87 @@ test('Skip is offered only when the server would accept it', () => {
   assert.equal(keys(client('a', 'sales:abc', { agreedTime: false, meetingAt: '' })).includes('skip'), false);
   assert.equal(keys(client('a', 'sales:abc', { progression: { meetingHeld: true } })).includes('skip'), false);
   assert.equal(keys(client('a', 'sales:abc', { progression: { offerSent: true } })).includes('skip'), false);
+});
+
+test('a client archived as not sold gets the specific note, any other missing client the generic one', () => {
+  const a = row('a');
+  const b = row('b');
+  const archived = resolve({ pinnedKey: itemKey(a), lastItem: a, picked: { next: b }, entriesByClient: listOf(b), statuses: { a: 'not-sold', b: 'active' } });
+  assert.equal(archived.notice, 'Kunde a er flyttet til Ikke solgt.');
+  assert.equal(archived.shown, b);
+  const heldGone = resolve({ held: { item: a, note: 'x' }, picked: { next: b }, entriesByClient: listOf(b), statuses: { a: 'not-sold' } });
+  assert.equal(heldGone.notice, 'Kunde a er flyttet til Ikke solgt.');
+  const other = resolve({ pinnedKey: itemKey(a), lastItem: a, picked: { next: b }, entriesByClient: listOf(b), statuses: { a: 'active' } });
+  assert.equal(other.notice, GONE_NOTE);
+});
+
+test('a client the rep sent to Sekundær re-pins with the specific note; without that mark there is no note', () => {
+  const a = row('a');
+  const other = row('a', 'offer', 'offer');
+  const b = row('b');
+  const marked = resolve({
+    pinnedKey: itemKey(a), lastItem: a, secondaryKeys: [itemKey(a)], statuses: { a: 'secondary' },
+    picked: { next: b }, entriesByClient: listOf(b, other),
+  });
+  assert.equal(marked.notice, 'Kunde a er flyttet til Sekundær.');
+  assert.equal(marked.shown, other);
+  const noEntries = resolve({
+    pinnedKey: itemKey(a), lastItem: a, secondaryKeys: [itemKey(a)], statuses: { a: 'secondary' },
+    picked: { next: b }, entriesByClient: { a: [], b: [b] },
+  });
+  assert.equal(noEntries.notice, 'Kunde a er flyttet til Sekundær.');
+  assert.equal(noEntries.shown, b);
+  // The picker was cancelled: the status did not change, so no note.
+  const cancelled = resolve({
+    pinnedKey: itemKey(a), lastItem: a, secondaryKeys: [itemKey(a)], statuses: { a: 'active' },
+    picked: { next: b }, entriesByClient: listOf(b, other),
+  });
+  assert.equal(cancelled.notice, '');
+  // Already secondary but not marked here: a silent re-pin.
+  const unmarked = resolve({
+    pinnedKey: itemKey(a), lastItem: a, statuses: { a: 'secondary' }, picked: { next: b }, entriesByClient: listOf(b, other),
+  });
+  assert.equal(unmarked.notice, '');
+});
+
+test('a tick stays marked only when the save resolves to exactly true', async () => {
+  const run = async (fn) => {
+    const marks = new Set();
+    let outcome;
+    try {
+      outcome = { value: await tickedCall(fn, 'a:b:c', marks)('x') };
+    } catch (error) {
+      outcome = { error: error.message };
+    }
+    return { marks: [...marks], ...outcome };
+  };
+  assert.deepEqual(await run(async () => true), { marks: ['a:b:c'], value: true });
+  assert.deepEqual(await run(async () => false), { marks: [], value: false });
+  assert.deepEqual(await run(async () => undefined), { marks: [], value: undefined });
+  assert.deepEqual(await run(async () => 'ok'), { marks: [], value: 'ok' });
+  assert.deepEqual(await run(async () => { throw new Error('save failed'); }), { marks: [], error: 'save failed' });
+  assert.deepEqual(await run(() => { throw new Error('sync failure'); }), { marks: [], error: 'sync failure' });
+  assert.deepEqual(await run(() => undefined), { marks: [], value: undefined });
+  assert.deepEqual(await run(() => true), { marks: ['a:b:c'], value: true });
+  assert.deepEqual(await run(undefined), { marks: [], value: undefined });
+});
+
+test('a tick is marked before the save finishes and passes the arguments through', async () => {
+  const marks = new Set();
+  let release;
+  const seen = [];
+  const wrapped = tickedCall((...args) => {
+    seen.push(args);
+    return new Promise((resolveSave) => { release = resolveSave; });
+  }, 'k', marks);
+  const pending = wrapped(1, 2);
+  assert.deepEqual([...marks], ['k']);
+  assert.deepEqual(seen, [[1, 2]]);
+  release(true);
+  assert.equal(await pending, true);
+  assert.deepEqual([...marks], ['k']);
+  // No key (nothing shown): nothing is marked and the result still passes through.
+  const none = new Set();
+  assert.equal(await tickedCall(async () => true, '', none)(), true);
+  assert.equal(none.size, 0);
 });
