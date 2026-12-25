@@ -451,3 +451,33 @@ test('availableOutcomes is empty for clients off the board and for bad input', (
   assert.deepEqual(availableOutcomes(client(), null), []);
   assert.deepEqual(availableOutcomes(client(), 'ikke en dato'), []);
 });
+
+test('a reminder created after its due time is "send now", not overdue', () => {
+  const clients = [
+    client({
+      id: 'r1',
+      nextActions: [
+        { id: 'r1', presetKey: 'sms1h', dueAt: '2026-10-21T07:00:00.000Z', createdAt: '2026-10-21T09:00:00.000Z' },
+      ],
+    }),
+  ];
+  const result = pickNextUp(clients, { now: at('2026-10-21T10:00:00.000Z'), isAdmin: true });
+  assert.equal(result.counts.pastDue, 0);
+  assert.notEqual(result.next?.state, 'overdue');
+  assert.equal(result.next?.overdueMs ?? 0, 0);
+});
+
+test('a time text without zone is read as Oslo time whatever the host zone', () => {
+  const saved = process.env.TZ;
+  try {
+    const answers = ['UTC', 'America/Los_Angeles', 'Asia/Tokyo'].map((zone) => {
+      process.env.TZ = zone;
+      return resurfaceAt('2026-03-29T10:00:00', at('2026-03-29T00:00:00.000Z'));
+    });
+    assert.equal(new Set(answers).size, 1);
+    assert.notEqual(answers[0], null);
+  } finally {
+    if (saved === undefined) delete process.env.TZ;
+    else process.env.TZ = saved;
+  }
+});
