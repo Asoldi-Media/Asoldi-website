@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Loader2, Mail, Paperclip, Phone, UserRound } from 'lucide-react';
 import { MeetingScriptAside, type ScriptLine } from '../../../components/MeetingScriptAside';
 import { API, salesAuthHeaders, type SalesClient } from '../shared';
@@ -7,14 +7,13 @@ import { getWorkshopAction, workshopInvitesClient } from '../../../../lib/worksh
 import { getAdminNextAction } from '../../../../lib/workshop-booking.js';
 import { workshopGoalHeld } from '../../../../lib/workshop-goal-timeline.js';
 import { WorkshopIterationLog } from './WorkshopIterationLog';
-import { WorkshopNeedsPanel } from './WorkshopNeedsPanel';
+import { WorkshopMaterials } from './WorkshopMaterials';
 import { WorkshopGuideLineReview } from './WorkshopGuideLineReview';
 import {
   guideCountsText,
   toSections,
   toStaffBox,
   useWorkshopGuide,
-  type GuideLine,
   type WorkshopGuide,
 } from './useWorkshopGuide';
 
@@ -174,68 +173,6 @@ function ClientSummaryStep({ client }: { client: SalesClient }) {
   );
 }
 
-type FieldRow = { path: string; status: 'open' | 'filled' | 'conflict'; value: string };
-
-function fieldLabel(path: string) {
-  const last = path.split('.').pop() || path;
-  return last.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').toLowerCase();
-}
-
-function fieldRows(guide: WorkshopGuide | null): FieldRow[] {
-  if (!guide) return [];
-  const lines: GuideLine[] = [
-    ...(guide.sections || []).flatMap((section) => section.lines || []),
-    ...(guide.staffBox?.lines || []),
-  ];
-  const seen = new Map<string, FieldRow>();
-  for (const line of lines) {
-    const path = String(line.fieldPath || '').trim();
-    if (!path || seen.has(path)) continue;
-    seen.set(path, {
-      path,
-      status: line.status === 'filled' || line.status === 'conflict' ? line.status : 'open',
-      value: line.redacted ? '' : String(line.value || '').trim(),
-    });
-  }
-  return [...seen.values()];
-}
-
-const STATUS_TEXT = { open: 'Åpen', filled: 'Utfylt', conflict: 'Konflikt' } as const;
-const STATUS_CLASS = {
-  open: 'bg-white/10 text-gray-200',
-  filled: 'bg-emerald-500/15 text-emerald-200',
-  conflict: 'bg-[#FF5B00]/20 text-orange-200',
-} as const;
-
-function FieldStatusList({ guide }: { guide: WorkshopGuide | null }) {
-  const rows = useMemo(() => fieldRows(guide), [guide]);
-  return (
-    <section className={CARD} data-field-status>
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="text-sm font-semibold text-white">Felt</h3>
-        {guide ? <span className="text-[11px] text-gray-300">{guideCountsText(guide.counts)}</span> : null}
-      </div>
-      {rows.length ? (
-        <ul className="mt-2 space-y-1.5">
-          {rows.map((row) => (
-            <li key={row.path} className="flex items-start justify-between gap-2 rounded-lg border border-white/10 bg-black/20 px-2.5 py-1.5">
-              <span className="min-w-0">
-                <span className="block text-xs text-gray-100 first-letter:uppercase">{fieldLabel(row.path)}</span>
-                {row.value ? <span className="block truncate text-[11px] text-gray-400">{row.value.slice(0, 80)}</span> : null}
-              </span>
-              <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${STATUS_CLASS[row.status]}`}>
-                {STATUS_TEXT[row.status]}
-              </span>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="mt-2 text-[11px] text-gray-400">{guide ? 'Ingen felt i guiden.' : 'Henter felt…'}</p>
-      )}
-    </section>
-  );
-}
-
 function NoteBox({
   kind,
   client,
@@ -317,8 +254,7 @@ function WorkshopNotesStep({
   return (
     <div className="grid gap-3 lg:h-full lg:grid-cols-[minmax(0,1fr)_minmax(0,28rem)]">
       <div className="min-w-0 space-y-3 lg:overflow-y-auto lg:pr-1">
-        <WorkshopNeedsPanel clientId={client.id} refreshKey={refreshKey} />
-        <FieldStatusList guide={guide} />
+        <WorkshopMaterials clientId={client.id} refreshKey={refreshKey} />
         <NoteBox kind="workshop" client={client} text={text} files={files} onText={onText} onFiles={onFiles} />
       </div>
       <div className="min-w-0 flex flex-col overflow-hidden rounded-2xl bg-[#F8F9FB] lg:h-full" data-guide-aside>
