@@ -430,5 +430,7 @@ test('need-list files never write Kundedata, Maker, hub media, or other booking 
   assert.equal(salesSrc.includes('WorkshopNeedsPanel'), false);
   assert.equal(devSrc.includes('WorkshopNeedsPanel'), false);
   assert.equal(manageSrc.includes('WorkshopNeedsPanel'), false);
-  assert.equal(adminSrc.includes('WorkshopNeedsPanel'), true);
+  assert.equal(adminSrc.includes('<WorkshopNeedsPanel'), false);
+  const stepsSrc = readFileSync(join(root, 'app/pages/Admin/sections/WorkshopStepsPage.tsx'), 'utf8');
+  assert.equal(stepsSrc.includes('<WorkshopMaterials'), true);
 });

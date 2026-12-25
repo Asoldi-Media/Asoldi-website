@@ -225,7 +225,8 @@ test('hover uses that meeting id, never meetings[0]', () => {
 
 test('T06 mounts T01 needs, T02 inbox, and T07 actions; Forespørsler is a header dropdown', () => {
   const adminSrc = readNearby('../app/pages/Admin/sections/AdminBoardSection.tsx');
-  assert.match(adminSrc, /WorkshopNeedsPanel/);
+  assert.equal(adminSrc.includes('<WorkshopNeedsPanel'), false);
+  assert.match(readNearby('../app/pages/Admin/sections/WorkshopStepsPage.tsx'), /<WorkshopMaterials/);
   assert.match(adminSrc, /AdminRequestInbox/);
   assert.match(adminSrc, /data-admin-card-actions/);
   assert.match(adminSrc, /WorkshopAdminActionRow/);
@@ -236,8 +237,8 @@ test('T06 mounts T01 needs, T02 inbox, and T07 actions; Forespørsler is a heade
   assert.match(adminSrc, /SalesCalendarWeek/);
   assert.match(adminSrc, /combined/);
   assert.equal(adminSrc.includes('workshopCalendar'), false);
-  assert.match(adminSrc, /h-\[1em\] w-\[1\.1em\]/);
-  assert.match(adminSrc, /bg-neutral-500/);
+  assert.doesNotMatch(adminSrc, /h-\[1em\] w-\[1\.1em\]/);
+  assert.doesNotMatch(adminSrc, /bg-neutral-500/);
   const salesSrc = readNearby('../app/pages/Admin/sections/SalesClientsSection.tsx');
   assert.match(salesSrc, /h-\[1em\] w-\[1\.1em\]/);
   assert.match(salesSrc, /bg-neutral-500/);

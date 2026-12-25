@@ -3,6 +3,8 @@ import { Calendar, ChevronDown, Filter, Inbox, Loader2, Mail, Phone, Search, Use
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { API, authHeaders, salesAuthHeaders, type SalesClient } from '../shared';
 import { expireFatCookies } from '../../../lib/expire-fat-cookies';
+import { WEBSITE_TIERS } from '../../../../lib/website-tiers.js';
+import { workshopGoalHeld } from '../../../../lib/workshop-goal-timeline.js';
 import { formatActionFormatLabel, SALES_ACTION_TIMEZONE } from '../../../../lib/sales-next-actions.js';
 import { getWorkshopAction, workshopInvitesClient } from '../../../../lib/workshop-action-shared.js';
 import {
@@ -11,11 +13,8 @@ import {
   getAdminNextAction,
 } from '../../../../lib/workshop-booking.js';
 import {
-  adminGoalFilledCount,
-  workshopGoalHeld,
-} from '../../../../lib/workshop-goal-timeline.js';
-import {
   ADMIN_FOCUS_CATEGORIES,
+  adminFocusCategoryFor,
   defaultAdminFocusCategory,
   groupAdminFocusQueues,
   normalizeAdminFocusCategory,
@@ -25,6 +24,8 @@ import {
   matchesClientSearchQuery,
   normalizeClientSearchText,
 } from '../clientSearch';
+import { AdminCardComms } from './AdminCardComms';
+import { clearThreadUnread, iterationSearchParams } from '../../../../lib/admin-comms.js';
 import { AdminRequestInbox } from './AdminRequestInbox';
 import { ClientRecordingsPanel } from './ClientRecordingsPanel';
 import { FirefliesKnockStrip, useKnockTitle } from './FirefliesKnockStrip';
@@ -33,8 +34,7 @@ import { freshClientIsStale, knockingMeetings, mergeFreshClient } from './firefl
 import { useLiveRecordingRefresh } from './useLiveRecordingRefresh';
 import { WorkshopAdminActionRow } from './WorkshopAdminActionRow';
 import { WebsiteDueField } from './WebsiteDueField';
-import { WorkshopNeedsPanel } from './WorkshopNeedsPanel';
-import { WorkshopGuidePanel } from './WorkshopGuidePanel';
+import { WorkshopStepsPage, type WorkshopStep } from './WorkshopStepsPage';
 import { InboxBotPanel, InboxPills, SignedContractPill } from './InboxBotPanel';
 import { SalesCalendarWeek } from './SalesCalendarWeek';
 import {
@@ -101,29 +101,6 @@ function adminStatus(entry: AdminFocusEntry, nowMs: number): FocusStatus {
 
 function phoneDigits(client: SalesClient) {
   return String(client.contactPhone || '').replace(/[^\d+]/g, '');
-}
-
-function AdminGoalProgressIcon({ filled }: { filled: number }) {
-  const count = Math.max(0, Math.min(3, filled));
-  return (
-    <span
-      className="inline-flex h-[1em] w-[1.1em] flex-col justify-center gap-px shrink-0 self-center text-sm"
-      title={`${count} av 3`}
-      aria-label={`${count} av 3 mål`}
-    >
-      {[2, 1, 0].map((level) => {
-        const on = count > level;
-        return (
-          <span
-            key={level}
-            className={`block min-h-0 flex-1 rounded-full ${
-              on ? 'bg-[#FF5B00]' : 'bg-neutral-500'
-            }`}
-          />
-        );
-      })}
-    </span>
-  );
 }
 
 async function request(path: string, init?: RequestInit) {
@@ -223,8 +200,6 @@ function AdminCardDetails({
         authHeaders={salesAuthHeaders()}
       />
       <InboxBotPanel client={client} />
-      <WorkshopNeedsPanel clientId={client.id} />
-      <WorkshopGuidePanel clientId={client.id} />
       <ClientRecordingsPanel client={client} onClient={onClient} isAdmin />
       <div className="flex flex-wrap items-center gap-2">
         <button
@@ -309,11 +284,55 @@ function AdminCardDetails({
   );
 }
 
+function categoryLabelFor(client: SalesClient) {
+  const id = adminFocusCategoryFor(client);
+  return ADMIN_FOCUS_CATEGORIES.find((meta) => meta.id === id)?.label || '';
+}
+
+function tierLabelFor(client: SalesClient) {
+  const id = String(client.portalTierId || '').trim();
+  if (!id) return '';
+  const tier = (WEBSITE_TIERS as { id: string; shortName?: string; name?: string }[]).find((entry) => entry.id === id);
+  return tier ? String(tier.shortName || tier.name || '') : '';
+}
+
+function TierChip({ client }: { client: SalesClient }) {
+  const label = tierLabelFor(client);
+  if (!label) return null;
+  return (
+    <span className="shrink-0 px-1.5 py-px rounded border border-white/15 text-[11px] text-gray-300" data-card-tier>
+      {label}
+    </span>
+  );
+}
+
+function CategoryLabel({ client }: { client: SalesClient }) {
+  const label = categoryLabelFor(client);
+  if (!label) return null;
+  return (
+    <p className="text-[10px] font-semibold uppercase tracking-wide text-gray-400" data-card-category>
+      {label}
+    </p>
+  );
+}
+
+function StepsButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      data-open-steps
+      className="w-full sm:w-auto px-4 py-2 rounded-lg bg-[#FF5B00] text-white text-sm font-medium hover:bg-[#e55200]"
+    >
+      Steg
+    </button>
+  );
+}
+
 function NextActionLine({ client }: { client: SalesClient }) {
   const nextAction = getAdminNextAction(client);
   return (
     <div className="flex items-center gap-2 min-w-0">
-      <AdminGoalProgressIcon filled={adminGoalFilledCount(client)} />
       {nextAction?.name ? (
         <>
           <span className="truncate text-sm text-gray-100">{nextAction.name}</span>
@@ -340,6 +359,10 @@ function AdminBoardCard({
   onPeek,
   onOpen,
   onClient,
+  onSteg,
+  onIteration,
+  onThreadOpened,
+  onThreadLoaded,
   thread,
 }: {
   client: SalesClient;
@@ -347,6 +370,10 @@ function AdminBoardCard({
   onPeek: () => void;
   onOpen: () => void;
   onClient: (client: SalesClient) => void;
+  onSteg: () => void;
+  onIteration: () => void;
+  onThreadOpened: (clientId: string) => void;
+  onThreadLoaded: (clientId: string) => void;
   thread?: ThreadSummary;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -358,6 +385,7 @@ function AdminBoardCard({
           <h3 className="text-white font-semibold text-sm sm:text-base truncate flex-1">
             {client.businessName || 'Uten navn'}
           </h3>
+          <TierChip client={client} />
           <button
             type="button"
             onClick={onOpen}
@@ -367,6 +395,7 @@ function AdminBoardCard({
             Vis på tavla
           </button>
         </div>
+        <CategoryLabel client={client} />
         {(client.contactPerson || client.contactEmail) ? (
           <p className="text-xs text-gray-400 truncate mt-0.5">
             {[client.contactPerson, client.contactEmail].filter(Boolean).join(' · ')}
@@ -396,9 +425,18 @@ function AdminBoardCard({
 
       {peeked ? (
         <>
-          <div data-admin-card-actions>
+          <div className="rounded-xl border border-white/10 bg-black/20 p-2.5" data-admin-card-actions>
+            <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-gray-400">Handlinger</div>
             <WorkshopAdminActionRow client={client} onClient={onClient} />
           </div>
+          <StepsButton onClick={onSteg} />
+          <AdminCardComms
+          client={client}
+          unread={thread?.unreadForAdmin || 0}
+          onIteration={onIteration}
+          onThreadOpened={onThreadOpened}
+          onThreadLoaded={onThreadLoaded}
+        />
           <div className="flex items-center justify-between gap-2 mt-auto pt-1">
             <button
               type="button"
@@ -435,12 +473,20 @@ function AdminFocusCard({
   nowMs,
   thread,
   onClient,
+  onSteg,
+  onIteration,
+  onThreadOpened,
+  onThreadLoaded,
 }: {
   entry: AdminFocusEntry;
   pager: React.ReactNode;
   nowMs: number;
   thread?: ThreadSummary;
   onClient: (client: SalesClient) => void;
+  onSteg: () => void;
+  onIteration: () => void;
+  onThreadOpened: (clientId: string) => void;
+  onThreadLoaded: (clientId: string) => void;
 }) {
   const { client } = entry;
   const [detailsOpen, setDetailsOpen] = useState(true);
@@ -456,6 +502,7 @@ function AdminFocusCard({
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-lg sm:text-xl font-semibold text-white truncate">{client.businessName || 'Uten navn'}</h2>
+                <TierChip client={client} />
                 <SignedContractPill client={client} />
                 <InboxPills client={client} />
                 <FocusStatusChip status={adminStatus(entry, nowMs)} />
@@ -470,6 +517,7 @@ function AdminFocusCard({
                   </span>
                 ) : null}
               </div>
+              <div className="mt-0.5"><CategoryLabel client={client} /></div>
               <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-400">
                 {client.contactPerson ? (
                   <span className="inline-flex items-center gap-1"><UserRound size={12} />{client.contactPerson}</span>
@@ -500,6 +548,16 @@ function AdminFocusCard({
           <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-gray-400">Handlinger</div>
           <WorkshopAdminActionRow client={client} onClient={onClient} />
         </div>
+
+        <StepsButton onClick={onSteg} />
+
+        <AdminCardComms
+          client={client}
+          unread={thread?.unreadForAdmin || 0}
+          onIteration={onIteration}
+          onThreadOpened={onThreadOpened}
+          onThreadLoaded={onThreadLoaded}
+        />
 
         <div className="rounded-xl border border-white/10 bg-black/20 p-2.5">
           <button
@@ -534,6 +592,7 @@ function AdminFocusCard({
 /** `active`: false while Manage clients shows another tab (this board stays mounted, hidden). */
 export function AdminBoardSection({ active = true }: { active?: boolean } = {}) {
   const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
   const [clients, setClients] = useState<SalesClient[]>([]);
   // Bumped by every save on this board: a list read that left before it is dropped.
   const boardGenRef = useRef(0);
@@ -619,6 +678,14 @@ export function AdminBoardSection({ active = true }: { active?: boolean } = {}) 
     }
   }, []);
 
+  // Opening a thread marks it read on the server, so the shown count clears at once.
+  const clearThreadBadge: (clientId: string) => void = useCallback((clientId: string) => {
+    setThreadMap((prev) => clearThreadUnread(prev, clientId) as Record<string, ThreadSummary>);
+  }, []);
+  const refreshThreadList: (clientId: string) => void = useCallback((_clientId: string) => {
+    void loadThreads();
+  }, [loadThreads]);
+
   useEffect(() => {
     void loadInboxStatus();
   }, [loadInboxStatus]);
@@ -655,6 +722,36 @@ export function AdminBoardSection({ active = true }: { active?: boolean } = {}) 
     || ADMIN_FOCUS_CATEGORIES[0].id;
   const effectiveListCategory = listCategoryOverride === null ? activeCategory : listCategoryOverride;
   const categoryFilterTouched = listCategoryOverride !== null && listCategoryOverride !== activeCategory;
+
+  const stepsClientId = active ? String(searchParams.get('steg') || '').trim() : '';
+  const stepsClient = stepsClientId ? clients.find((entry) => entry.id === stepsClientId) : undefined;
+  const stepsRaw = Number(searchParams.get('trinn'));
+  const stepsStep: WorkshopStep = stepsRaw === 2 || stepsRaw === 3 ? stepsRaw : 1;
+
+  function openSteps(id: string, step: WorkshopStep = 1) {
+    const next = new URLSearchParams(searchParams);
+    next.set('steg', id);
+    next.set('trinn', String(step));
+    setSearchParams(next, { replace: true });
+  }
+
+  function openIteration(id: string) {
+    const next = iterationSearchParams(searchParams, id);
+    if (next) setSearchParams(next, { replace: true });
+  }
+
+  function setStepsStep(step: WorkshopStep) {
+    const next = new URLSearchParams(searchParams);
+    next.set('trinn', String(step));
+    setSearchParams(next, { replace: true });
+  }
+
+  function closeSteps() {
+    const next = new URLSearchParams(searchParams);
+    next.delete('steg');
+    next.delete('trinn');
+    setSearchParams(next, { replace: true });
+  }
 
   function setCategory(id: string) {
     const next = new URLSearchParams(searchParams);
@@ -967,6 +1064,10 @@ export function AdminBoardSection({ active = true }: { active?: boolean } = {}) 
                   nowMs={nowMs}
                   thread={threadMap[entry.id]}
                   onClient={replaceClient}
+                  onSteg={() => openSteps(entry.id)}
+                  onIteration={() => openIteration(entry.id)}
+                  onThreadOpened={clearThreadBadge}
+                  onThreadLoaded={refreshThreadList}
                 />
               )}
             />
@@ -1027,6 +1128,10 @@ export function AdminBoardSection({ active = true }: { active?: boolean } = {}) 
                     onPeek={() => setPeekCardIds((prev) => ({ ...prev, [client.id]: !prev[client.id] }))}
                     onOpen={() => showOnBoard(client.id)}
                     onClient={replaceClient}
+                    onSteg={() => openSteps(client.id)}
+                    onIteration={() => openIteration(client.id)}
+                    onThreadOpened={clearThreadBadge}
+                    onThreadLoaded={refreshThreadList}
                     thread={threadMap[client.id]}
                   />
                 ))}
@@ -1046,6 +1151,23 @@ export function AdminBoardSection({ active = true }: { active?: boolean } = {}) 
           </Suspense>
         </section>
       </div>
+
+      {stepsClient ? (
+        <WorkshopStepsPage
+          key={stepsClient.id}
+          client={stepsClient}
+          step={stepsStep}
+          onStep={setStepsStep}
+          onClose={closeSteps}
+          onClient={replaceClient}
+          unread={Number(threadMap[stepsClient.id]?.unreadForAdmin) || 0}
+          onThreadOpened={clearThreadBadge}
+          onThreadLoaded={refreshThreadList}
+          onDeskEmail={(template) => navigate(
+            `/sales/email?clientId=${encodeURIComponent(stepsClient.id)}&template=${encodeURIComponent(template)}&from=admin`,
+          )}
+        />
+      ) : null}
     </div>
   );
 }
