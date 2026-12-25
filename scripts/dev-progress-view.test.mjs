@@ -41,7 +41,7 @@ function sampleRun(extra = {}) {
 test('the helper returns exactly the fixed field set', () => {
   const view = devProgressView(sampleRun());
   assert.deepEqual(Object.keys(view).sort(), ['previewPath', 'steps', 'updatedAt']);
-  assert.deepEqual(view.steps.map((step) => step.key), ['1', '1.5', '2', '3', 'cms']);
+  assert.deepEqual(view.steps.map((step) => step.key), ['1', '1.5', '2', 'cms', '3']);
   for (const step of view.steps) {
     assert.deepEqual(Object.keys(step).sort(), ['error', 'key', 'status', 'updatedAt']);
   }
@@ -110,6 +110,25 @@ test('a known-safe error code is kept next to the generic text', () => {
   );
   assert.equal(trimDevProgressError({ code: 'Kari Test' }), DEV_PROGRESS_GENERIC_ERROR);
   assert.equal(trimDevProgressError({ code: `A${'B'.repeat(60)}` }), DEV_PROGRESS_GENERIC_ERROR);
+});
+
+test('only a code-shaped value is kept: an underscore or a digit is required', () => {
+  const code = (value) => trimDevProgressError({ errorCode: value });
+  assert.equal(code('HANSEN'), DEV_PROGRESS_GENERIC_ERROR);
+  assert.equal(code('KARI'), DEV_PROGRESS_GENERIC_ERROR);
+  assert.equal(code('MAKER_TIMEOUT'), `${DEV_PROGRESS_GENERIC_ERROR} (MAKER_TIMEOUT)`);
+  assert.equal(code('E500'), `${DEV_PROGRESS_GENERIC_ERROR} (E500)`);
+  assert.equal(trimDevProgressError('HANSEN'), DEV_PROGRESS_GENERIC_ERROR);
+  assert.equal(trimDevProgressError('MAKER_TIMEOUT'), `${DEV_PROGRESS_GENERIC_ERROR} (MAKER_TIMEOUT)`);
+});
+
+test('CMS comes before SEO: with both idle the block lists Steg 3 first and the headline says so', () => {
+  const view = devProgressView({ steps: { '1': 'ready', '1.5': 'ready', '2': 'ready' } });
+  assert.deepEqual(view.steps.map((step) => step.key), ['1', '1.5', '2', 'cms', '3']);
+  assert.deepEqual(view.steps.slice(3).map((step) => step.status), ['idle', 'idle']);
+  const headline = devProgressHeadline({ view, workshopHeld: true, hasRun: true });
+  assert.equal(headline.action, 'Neste: Steg 3 CMS');
+  assert.equal(headline.category, 'Steg 3 CMS');
 });
 
 test('a plain failed string still gets text for the header line to point at', () => {

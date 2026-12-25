@@ -155,8 +155,8 @@ test('the progress block shows status per step, the time, a trimmed error and th
       { key: '1', status: 'ready', updatedAt: '', error: '' },
       { key: '1.5', status: 'running', updatedAt: '', error: '' },
       { key: '2', status: 'failed', updatedAt: '', error: 'Tidsavbrudd' },
-      { key: '3', status: 'idle', updatedAt: '', error: '' },
       { key: 'cms', status: 'stale', updatedAt: '', error: '' },
+      { key: '3', status: 'idle', updatedAt: '', error: '' },
     ],
     updatedAt: '2026-01-03T08:30:00.000Z',
     previewPath: '/preview/run-1/',
@@ -171,6 +171,7 @@ test('the progress block shows status per step, the time, a trimmed error and th
   assert.match(html, /Steg 3 CMS/);
   assert.match(html, /Steg 5 SEO/);
   assert.equal(/Steg cms|Steg 3 SEO/.test(html), false);
+  assert.ok(html.indexOf('Steg 3 CMS') < html.indexOf('Steg 5 SEO'), 'CMS is listed before SEO');
 });
 
 test('a failed step in the block shows the generic text and nothing from the raw error', () => {
