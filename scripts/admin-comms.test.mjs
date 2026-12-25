@@ -390,6 +390,16 @@ test('the thread reader does not start without a client id', async () => {
   assert.equal(timers.count(), 0);
 });
 
+test('isFinalThreadStatus stops on 400, 401, 403 and 404 and on nothing else', () => {
+  const { isFinalThreadStatus } = helpers;
+  for (const status of [400, 401, 403, 404, '401', '403', '404']) {
+    assert.equal(isFinalThreadStatus(status), true, String(status));
+  }
+  for (const status of [200, 402, 405, 408, 429, 500, 502, 503, null, '', 'abc']) {
+    assert.equal(isFinalThreadStatus(status), false, String(status));
+  }
+});
+
 test('a 400 answer stops the polling for good', async () => {
   const { createThreadReader, isFinalThreadStatus } = helpers;
   assert.equal(isFinalThreadStatus(400), true);

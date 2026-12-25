@@ -384,7 +384,7 @@ export function SalesNextUp(props: SalesNextUpProps) {
         <div className="rounded-xl border border-dashed border-white/15 px-4 py-10 text-center">
           <CheckCircle2 size={24} className="mx-auto text-green-400" />
           <p className="mt-2 text-base text-gray-100">Ingen handlinger akkurat nå.</p>
-          <p className="mt-1 text-xs text-gray-500">Nye handlinger dukker opp her når de forfaller. Ikke gjorte handlinger kommer tilbake kl 09:00.</p>
+          <p className="mt-1 text-xs text-gray-500">Nye handlinger dukker opp her når de forfaller.</p>
         </div>
       )}
 

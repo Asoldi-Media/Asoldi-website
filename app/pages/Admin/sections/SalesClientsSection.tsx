@@ -42,7 +42,7 @@ import { MeetingGuestsEditor } from './MeetingGuestsEditor';
 import { InboxPills, SignedContractPill } from './InboxBotPanel';
 import { SalesFocusBoard, type SalesFocusCategoryId } from './SalesFocusBoard';
 import { SalesNextUp } from './SalesNextUp';
-import { statusMapFor } from '../../../../lib/sales-next-up-view.js';
+import { repOwnerKeys, statusMapFor } from '../../../../lib/sales-next-up-view.js';
 import { ClientSalesLog } from './ClientSalesLog';
 import { SalesCalendarWeek } from './SalesCalendarWeek';
 import { BookerRecordingPlayer } from '../../developer/DeveloperKundedata';
@@ -816,12 +816,11 @@ export function SalesClientsSection({ onLogout, showScriptsDock = false, active 
   /** Website: the board covers the screen and the full list opens on demand or when filtering. */
   const allClientsOpen = isSsuBracket || showAllClients || hasActiveFilters;
   const nextUpView = !isSsuBracket && salesView === 'next' && !hasActiveFilters;
-  /** Reps only get their own clients from the server; the login key narrows it further when known. */
-  const nextUpRepKeys = useMemo(() => {
-    const login = String(calendarStatus?.loginAccountKey || '').trim();
-    if (login) return [login];
-    return Array.from(new Set(productClients.map((client) => String(client.ownerId || '').trim()).filter(Boolean)));
-  }, [calendarStatus?.loginAccountKey, productClients]);
+  /** Reps only get their own clients from the server; the login keys (account key and the older username key) narrow it further when known. */
+  const nextUpRepKeys = useMemo(
+    () => repOwnerKeys(calendarStatus?.loginAccountKey, calendarStatus?.loginUsername, productClients),
+    [calendarStatus?.loginAccountKey, calendarStatus?.loginUsername, productClients]
+  );
   const timelineClients = useMemo(
     () => productClients.filter((client) => (
       client.status !== 'not-sold'

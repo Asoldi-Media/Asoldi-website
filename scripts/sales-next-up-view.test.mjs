@@ -2,7 +2,7 @@
 // each rep only their own clients. Pure helpers, no browser.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { GONE_NOTE, addTick, dropTick, itemKey, resolvePin, statusMapFor, tickedCall, upNextRows } from '../lib/sales-next-up-view.js';
+import { GONE_NOTE, addTick, dropTick, itemKey, repOwnerKeys, resolvePin, statusMapFor, tickedCall, upNextRows } from '../lib/sales-next-up-view.js';
 import { availableOutcomes, pickNextUp } from '../lib/sales-next-up.js';
 
 /** Tue 20 Oct 2026 12:00 Oslo (CEST). */
@@ -405,4 +405,30 @@ test('an empty list after the load is empty, while a list still loading keeps th
   const loadingNow = mountPin({ unfiltered: [], pinnedKey: itemKey(a), lastItem: a, loading: true });
   assert.equal(loadingNow.pinnedKey, itemKey(a));
   assert.equal(loadingNow.notice, '');
+});
+
+test('repOwnerKeys holds the login account key and the older username key', () => {
+  assert.deepEqual(repOwnerKeys('sales:u-1', 'rep.one@example.com', []), ['sales:u-1', 'sales:rep.one@example.com']);
+  assert.deepEqual(repOwnerKeys('sales:u-1', '', []), ['sales:u-1']);
+  assert.deepEqual(repOwnerKeys('sales:u-1', undefined, []), ['sales:u-1']);
+  assert.deepEqual(repOwnerKeys(' sales:u-1 ', ' u-1 ', []), ['sales:u-1']);
+});
+
+test('repOwnerKeys falls back to the owners of the shown clients without a login key', () => {
+  const shown = [{ ownerId: 'sales:a' }, { ownerId: 'sales:a' }, { ownerId: ' ' }, { ownerId: 'sales:b' }, null];
+  assert.deepEqual(repOwnerKeys('', 'someone', shown).sort(), ['sales:a', 'sales:b']);
+  assert.deepEqual(repOwnerKeys(undefined, undefined, undefined), []);
+});
+
+test('a rep keeps a client owned by the older username key in the next-action view', () => {
+  const clients = [
+    client('own', 'sales:u-1'),
+    client('legacy', 'sales:rep.one@example.com'),
+    client('other', 'sales:u-2'),
+  ];
+  const keys = repOwnerKeys('sales:u-1', 'rep.one@example.com', clients);
+  const picked = pickNextUp(clients, { now: NOW, repKey: keys });
+  assert.deepEqual(Object.keys(picked.entriesByClient).sort(), ['legacy', 'own']);
+  assert.ok(picked.entriesByClient.legacy.length > 0);
+  assert.deepEqual(Object.keys(pickNextUp(clients, { now: NOW, repKey: ['sales:u-1'] }).entriesByClient), ['own']);
 });
