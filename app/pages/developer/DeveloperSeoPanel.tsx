@@ -100,6 +100,10 @@ export function DeveloperSeoPanel({ salesClientId, authHeaders, canEdit = false 
         setPendingError('Innlegget ble ikke godkjent. Påstandene må rettes før det kan publiseres.');
         return;
       }
+      if (response.status === 401 || response.status === 403) {
+        setPendingError('Du har ikke tilgang til å godkjenne innlegg. Logg inn på nytt.');
+        return;
+      }
       if (!response.ok) {
         setPendingError('Innlegget kunne ikke godkjennes.');
         return;

@@ -110,7 +110,7 @@ test.after(() => {
 async function call(method, path, headers = {}, body) {
   const response = await fetch(base + path, {
     method,
-    headers: { ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...headers },
+    headers: { connection: 'close', ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...headers },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   const text = await response.text();
@@ -651,7 +651,8 @@ test('a tick, a pull and an ack agree on the sha256 of the html', async () => {
     sites: [{ ...hub.getSiteById(other.id), keywords: ['surdeig'] }],
     clientForSite: () => null,
     generate: () => ({ ok: true, title: 'Surdeig', html, excerpt: 'Brød' }),
-    now: '2026-06-02T08:30:00.000Z',
+    // After the waiting post of this site, which is dated 2026-12-01; a post dated later than the tick holds a slot.
+    now: '2026-12-09T08:30:00.000Z',
   });
   const row = tick.results.find((item) => item.siteKey === other.site_key);
   assert.equal(row.status, 'ready', JSON.stringify(row));
@@ -678,4 +679,35 @@ test('a refusal ack with a long reason and many long terms is cut to the limits,
   assert.ok(terms.every((t) => t.length <= 80));
   assert.deepEqual(cleanBlockedTerms(['a', 'a', '', 5, ' b ']), ['a', 'b']);
   assert.equal(cleanBlockedTerms('nope'), null);
+});
+
+test('a client-approved post that lost its sign-off is not served again, and one with its sign-off is', async () => {
+  const id = 'post-lost-signoff';
+  await updateSite(site.site_key, (doc) => {
+    const pending = readyPost(id, { approval: 'asoldi+client', at: new Date(Date.now() - 2000).toISOString() });
+    doc.blogQueue.push(queue.signOffBlogPost(pending, { at: new Date(Date.now() - 1000).toISOString(), name: 'Eksempel Person', role: 'redaktør' }));
+  });
+  clock = Date.now();
+  const stored = () => readSite(site.site_key).blogQueue.find((item) => item.id === id);
+  const first = await call('GET', '/api/hub/sites/me/blog-queue', good);
+  assert.equal(first.data.items.some((item) => item.id === id), true);
+  assert.equal(stored().status, 'delivered');
+  const signOff = stored().signOff;
+  assert.ok(signOff);
+
+  await updateSite(site.site_key, (doc) => {
+    const row = doc.blogQueue.find((item) => item.id === id);
+    delete row.signOff;
+  });
+  clock += 61 * 60 * 1000;
+  const lost = await call('GET', '/api/hub/sites/me/blog-queue', good);
+  assert.equal(lost.data.items.some((item) => item.id === id), false);
+  assert.equal(stored().serveCount, 1);
+
+  await updateSite(site.site_key, (doc) => {
+    doc.blogQueue.find((item) => item.id === id).signOff = signOff;
+  });
+  const back = await call('GET', '/api/hub/sites/me/blog-queue', good);
+  assert.equal(back.data.items.some((item) => item.id === id), true);
+  assert.equal(stored().serveCount, 2);
 });
