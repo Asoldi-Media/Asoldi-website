@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Loader2, Mail, Paperclip, Phone, UserRound } from 'lucide-react';
 import { MeetingScriptAside, type ScriptLine } from '../../../components/MeetingScriptAside';
 import { API, salesAuthHeaders, type SalesClient } from '../shared';
@@ -297,18 +297,27 @@ function WorkshopNotesStep({
   files,
   onText,
   onFiles,
+  guide,
+  loading,
+  error,
+  refreshKey,
+  onReviewed,
 }: {
   client: SalesClient;
   text: string;
   files: File[];
   onText: (value: string) => void;
   onFiles: (files: File[]) => void;
+  guide: WorkshopGuide | null;
+  loading: boolean;
+  error: string;
+  refreshKey: number;
+  onReviewed: () => void | Promise<void>;
 }) {
-  const { guide, loading, error, load } = useWorkshopGuide(client.id);
   return (
     <div className="grid gap-3 lg:h-full lg:grid-cols-[minmax(0,1fr)_minmax(0,28rem)]">
       <div className="min-w-0 space-y-3 lg:overflow-y-auto lg:pr-1">
-        <WorkshopNeedsPanel clientId={client.id} />
+        <WorkshopNeedsPanel clientId={client.id} refreshKey={refreshKey} />
         <FieldStatusList guide={guide} />
         <NoteBox kind="workshop" client={client} text={text} files={files} onText={onText} onFiles={onFiles} />
       </div>
@@ -323,7 +332,7 @@ function WorkshopNotesStep({
             sections={toSections(guide)}
             staffBox={toStaffBox(guide)}
             lineFooter={(line: ScriptLine) => (
-              <WorkshopGuideLineReview clientId={client.id} line={line} onSaved={load} />
+              <WorkshopGuideLineReview clientId={client.id} line={line} onSaved={onReviewed} />
             )}
           />
         ) : (
@@ -452,6 +461,13 @@ export function WorkshopStepsPage({ client, step, onStep, onClose, onClient, onD
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const closeRef = useRef<() => void>(() => {});
+  const { guide, loading: guideLoading, error: guideError, load: loadGuide } = useWorkshopGuide(client.id);
+  const [refreshKey, setRefreshKey] = useState(0);
+  // The needs list and the guide both depend on what was just saved, so both are read again.
+  const refreshGuide = useCallback(async () => {
+    setRefreshKey((value) => value + 1);
+    await loadGuide();
+  }, [loadGuide]);
 
   const kind: NoteKind | null = step === 2 ? 'workshop' : step === 3 ? 'iteration' : null;
   const dirty = (key: NoteKind) => Boolean(drafts[key].trim() || files[key].length);
@@ -477,6 +493,7 @@ export function WorkshopStepsPage({ client, step, onStep, onClose, onClient, onD
       if ((data as { client?: SalesClient }).client) onClient((data as { client: SalesClient }).client);
       setDrafts((prev) => ({ ...prev, [kind]: '' }));
       setFiles((prev) => ({ ...prev, [kind]: [] }));
+      void refreshGuide();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Kunne ikke lagre notatet.');
     } finally {
@@ -552,6 +569,11 @@ export function WorkshopStepsPage({ client, step, onStep, onClose, onClient, onD
             files={files.workshop}
             onText={(value) => setDrafts((prev) => ({ ...prev, workshop: value }))}
             onFiles={(next) => setFiles((prev) => ({ ...prev, workshop: next }))}
+            guide={guide}
+            loading={guideLoading}
+            error={guideError}
+            refreshKey={refreshKey}
+            onReviewed={refreshGuide}
           />
         ) : null}
         {step === 3 ? (
