@@ -27,6 +27,8 @@ type Props = {
   header?: ReactNode;
   staffBox?: ScriptSection | null;
   onLineAction?: (action: string, line: ScriptLine) => void;
+  /** Optional controls under a line, e.g. confirm or reject buttons. */
+  lineFooter?: (line: ScriptLine) => ReactNode;
   children?: ReactNode;
 };
 
@@ -73,11 +75,13 @@ function OpenLine({
   stageTitle,
   lineIndex,
   onLineAction,
+  footer,
 }: {
   line: ScriptLine;
   stageTitle: string;
   lineIndex: number;
   onLineAction?: Props['onLineAction'];
+  footer?: ReactNode;
 }) {
   const same = Boolean(line.text && line.quote && line.text === line.quote);
   return (
@@ -94,6 +98,7 @@ function OpenLine({
       ) : null}
       {line.quote ? <span className="text-[#111827]">«{line.quote}»</span> : null}
       {line.items?.length ? <ItemList items={line.items} keyPrefix={`${stageTitle}-${lineIndex}`} /> : null}
+      {footer}
     </li>
   );
 }
@@ -107,7 +112,9 @@ function renderLine(
   stageTitle: string,
   lineIndex: number,
   onLineAction?: Props['onLineAction'],
+  lineFooter?: Props['lineFooter'],
 ) {
+  const footer = lineFooter ? lineFooter(line) : null;
   if (line.status === 'conflict') {
     const candidates = Array.isArray(line.candidates) ? line.candidates : [];
     const muted = line.spoken === false;
@@ -139,6 +146,7 @@ function renderLine(
             ))}
           </ul>
         ) : null}
+        {footer}
       </li>
     );
   }
@@ -150,6 +158,7 @@ function renderLine(
         {labelled ? null : <span className="font-medium">Internt</span>}
         {note ? <span>{labelled ? '' : ' '}{note}</span> : null}
         {line.items?.length ? <ItemList items={line.items} keyPrefix={`${stageTitle}-${lineIndex}-s`} /> : null}
+        {footer}
       </li>
     );
   }
@@ -169,13 +178,22 @@ function renderLine(
             </div>
           ) : null}
         </details>
+        {footer}
       </li>
     );
   }
-  return OpenLine({ line, stageTitle, lineIndex, onLineAction });
+  return OpenLine({ line, stageTitle, lineIndex, onLineAction, footer });
 }
 
-function StaffBox({ box, onLineAction }: { box: ScriptSection; onLineAction?: Props['onLineAction'] }) {
+function StaffBox({
+  box,
+  onLineAction,
+  lineFooter,
+}: {
+  box: ScriptSection;
+  onLineAction?: Props['onLineAction'];
+  lineFooter?: Props['lineFooter'];
+}) {
   return (
     <details className="rounded-md bg-[#F3F4F6] px-2 py-1 text-[13px] text-[#6B7280]">
       <summary className="cursor-pointer font-medium text-[#374151]">
@@ -185,13 +203,13 @@ function StaffBox({ box, onLineAction }: { box: ScriptSection; onLineAction?: Pr
         <span className="ml-2 font-medium text-[#B91C1C]">Bare for oss: ikke del skjermen mens denne er åpen.</span>
       </summary>
       <ul className="mt-1.5 list-disc space-y-1.5 pl-4">
-        {(box.lines || []).map((line, lineIndex) => renderLine(line, box.title || 'Internt', lineIndex, onLineAction))}
+        {(box.lines || []).map((line, lineIndex) => renderLine(line, box.title || 'Internt', lineIndex, onLineAction, lineFooter))}
       </ul>
     </details>
   );
 }
 
-export function MeetingScriptAside({ title, sections, header, staffBox, onLineAction, children }: Props) {
+export function MeetingScriptAside({ title, sections, header, staffBox, onLineAction, lineFooter, children }: Props) {
   const blocks = Array.isArray(sections) ? sections : [];
   return (
     <>
@@ -212,12 +230,12 @@ export function MeetingScriptAside({ title, sections, header, staffBox, onLineAc
                 ) : null}
               </h5>
               <ul className="mt-1.5 list-disc space-y-1.5 pl-4 text-[13px] leading-snug text-[#374151]">
-                {(stage.lines || []).map((line, lineIndex) => renderLine(line, stage.title, lineIndex, onLineAction))}
+                {(stage.lines || []).map((line, lineIndex) => renderLine(line, stage.title, lineIndex, onLineAction, lineFooter))}
               </ul>
             </li>
           ))}
         </ol>
-        {staffBox?.lines?.length ? <StaffBox box={staffBox} onLineAction={onLineAction} /> : null}
+        {staffBox?.lines?.length ? <StaffBox box={staffBox} onLineAction={onLineAction} lineFooter={lineFooter} /> : null}
         {children}
       </div>
     </>

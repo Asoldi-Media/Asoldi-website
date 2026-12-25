@@ -1,0 +1,227 @@
+// Admin client card and the steps page: the guide leaves the card dropdown and gets its own page.
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = join(here, '..');
+const sections = join(root, 'app/pages/Admin/sections');
+
+const loc = {
+  hostname: 'hub.example',
+  protocol: 'https:',
+  pathname: '/admin',
+  href: 'https://hub.example/admin',
+  search: '',
+};
+if (!globalThis.location) globalThis.location = loc;
+if (!globalThis.window) globalThis.window = globalThis;
+if (!globalThis.localStorage) {
+  const store = new Map();
+  globalThis.localStorage = {
+    getItem: (key) => (store.has(key) ? store.get(key) : null),
+    setItem: (key, value) => store.set(key, String(value)),
+    removeItem: (key) => store.delete(key),
+    clear: () => store.clear(),
+  };
+}
+
+const esbuild = (await import('esbuild')).default;
+const { createElement } = await import('react');
+const { renderToStaticMarkup } = await import('react-dom/server');
+
+const bundleDir = join(root, 'build', 'workshop-steps-page');
+mkdirSync(bundleDir, { recursive: true });
+const stepsFile = join(sections, 'WorkshopStepsPage.tsx');
+const stepsExists = existsSync(stepsFile);
+let ui = {};
+if (stepsExists) {
+  const bundled = await esbuild.build({
+    stdin: {
+      sourcefile: 'workshop-steps-page-entry.tsx',
+      resolveDir: root,
+      loader: 'tsx',
+      contents: [
+        "export { WorkshopStepsPage } from './app/pages/Admin/sections/WorkshopStepsPage';",
+        "export { WorkshopGuideLineReview } from './app/pages/Admin/sections/WorkshopGuideLineReview';",
+        "export { MeetingScriptAside } from './app/components/MeetingScriptAside';",
+      ].join('\n'),
+    },
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'node',
+    jsx: 'automatic',
+    logLevel: 'silent',
+    define: { 'import.meta.env': '{}' },
+    external: ['react', 'react-dom', 'react-dom/server', 'react-dom/client', 'lucide-react'],
+  });
+  const bundleFile = join(bundleDir, 'render.mjs');
+  writeFileSync(bundleFile, bundled.outputFiles[0].text);
+  ui = await import(pathToFileURL(bundleFile).href);
+}
+test.after(() => {
+  rmSync(bundleDir, { recursive: true, force: true });
+});
+
+const read = (rel) => readFileSync(join(root, rel), 'utf8');
+
+const client = {
+  id: 'c-steps-1',
+  businessName: 'Eksempel Bakeri',
+  contactPerson: 'Kari Eksempel',
+  contactEmail: 'kari@example.invalid',
+  contactPhone: '22 00 00 11',
+  meetingPlace: 'Oslo',
+  industry: 'Bakeri',
+  notes: 'Vil ha enkel nettside.',
+  portalTierId: 'tier-1-standard',
+  workshop: { notes: [{ id: 'n1', text: 'Første notat', at: '2026-01-01T10:00:00.000Z' }] },
+};
+
+function renderPage(step) {
+  return renderToStaticMarkup(
+    createElement(ui.WorkshopStepsPage, {
+      client,
+      step,
+      onStep() {},
+      onClose() {},
+      onClient() {},
+      onDeskEmail() {},
+    }),
+  );
+}
+
+test('the steps page file exists and is a full-screen overlay', () => {
+  assert.equal(stepsExists, true);
+  const src = read('app/pages/Admin/sections/WorkshopStepsPage.tsx');
+  assert.match(src, /fixed inset-0 z-\[100\]/);
+  assert.match(src, /export function WorkshopStepsPage/);
+});
+
+test('the steps page mounts the question aside with the guide, the needs list and the iteration log', () => {
+  const src = read('app/pages/Admin/sections/WorkshopStepsPage.tsx');
+  assert.match(src, /<MeetingScriptAside/);
+  assert.match(src, /title="Spørsmål til workshop"/);
+  assert.match(src, /useWorkshopGuide\(/);
+  assert.match(src, /<WorkshopNeedsPanel clientId=/);
+  assert.match(src, /<WorkshopIterationLog/);
+  assert.match(src, /\/workshop\/notes/);
+  assert.match(src, /guideCountsText\(/);
+  assert.match(read('app/pages/Admin/sections/useWorkshopGuide.ts'), /åpne · \$\{filled\} å bekrefte/);
+});
+
+test('the guide fetch lives in a hook that the panel and the page share', () => {
+  const hook = read('app/pages/Admin/sections/useWorkshopGuide.ts');
+  assert.match(hook, /export function useWorkshopGuide/);
+  assert.match(hook, /\/workshop-guide/);
+  const panel = read('app/pages/Admin/sections/WorkshopGuidePanel.tsx');
+  assert.match(panel, /useWorkshopGuide\(clientId\)/);
+  assert.equal(panel.includes('/workshop-guide`'), false);
+});
+
+test('step 1 shows the client summary and contact facts with the three step labels', () => {
+  const html = renderPage(1);
+  assert.match(html, /Eksempel Bakeri/);
+  assert.match(html, /Kari Eksempel/);
+  assert.match(html, /22 00 00 11/);
+  assert.match(html, /kari@example\.invalid/);
+  assert.match(html, /1 · Kundekort|1<!-- --> · <!-- -->Kundekort/);
+  assert.match(html, /Workshopnotater/);
+  assert.match(html, /Etter workshop/);
+  assert.match(html, /aria-current="step"/);
+  assert.match(html, />Lagre</);
+  assert.match(html, />Lukk</);
+  assert.match(html, />Forrige</);
+  assert.match(html, />Neste</);
+});
+
+test('step 2 has the needs list, the field status, a notes box and the guide aside', () => {
+  const html = renderPage(2);
+  assert.match(html, /Workshop-behov|Henter/);
+  assert.match(html, /data-field-status/);
+  assert.match(html, /data-note-box="workshop"/);
+  assert.match(html, /Første notat/);
+  assert.match(html, /data-guide-aside/);
+});
+
+test('step 3 has the iteration log, an iteration note box and the summary actions', () => {
+  const html = renderPage(3);
+  assert.match(html, /data-note-box="iteration"/);
+  assert.match(html, /Lag utviklersammendrag/);
+  assert.match(html, /Send faktura/);
+  assert.match(html, /disabled=""[^>]*>Neste|>Neste</);
+});
+
+test('a guide line shows confirm, reject and none actions through the aside footer', () => {
+  const footer = (line) => createElement(ui.WorkshopGuideLineReview, { clientId: client.id, line, onSaved() {} });
+  const html = renderToStaticMarkup(
+    createElement(ui.MeetingScriptAside, {
+      title: 'Spørsmål til workshop',
+      sections: [{
+        title: 'Bli kjent',
+        lines: [
+          { text: 'Hva heter firmaet?', fieldPath: 'business.name', status: 'filled', value: 'Eksempel Bakeri', source: 'kundekort' },
+          { text: 'Hvilken bransje?', fieldPath: 'business.industry', status: 'open' },
+          { text: 'Les høyt', status: 'open' },
+        ],
+      }],
+      lineFooter: footer,
+    }),
+  );
+  assert.match(html, /Spørsmål til workshop/);
+  assert.match(html, /data-line-review="brief"/);
+  assert.match(html, />Bekreft</);
+  assert.match(html, />Avvis</);
+  assert.match(html, />Ingen</);
+  // A line without a field path gets no controls.
+  assert.equal(html.split('data-line-review').length - 1, 2);
+});
+
+test('the admin card no longer mounts the guide panels or the three-bar icon', () => {
+  const src = read('app/pages/Admin/sections/AdminBoardSection.tsx');
+  assert.equal(src.includes('<WorkshopNeedsPanel'), false);
+  assert.equal(src.includes('<WorkshopGuidePanel'), false);
+  assert.equal(src.includes('AdminGoalProgressIcon'), false);
+  assert.equal(src.includes('adminGoalFilledCount'), false);
+});
+
+test('both admin cards carry the Steg button after the Handlinger box', () => {
+  const src = read('app/pages/Admin/sections/AdminBoardSection.tsx');
+  assert.match(src, /function StepsButton/);
+  assert.match(src, />\s*Steg\s*</);
+  const board = src.slice(src.indexOf('function AdminBoardCard'), src.indexOf('function AdminFocusCard'));
+  const focus = src.slice(src.indexOf('function AdminFocusCard'), src.indexOf('export function AdminBoardSection'));
+  for (const slice of [board, focus]) {
+    assert.ok(slice.includes('<StepsButton onClick={onSteg} />'));
+    assert.ok(slice.indexOf('Handlinger') < slice.indexOf('<StepsButton'));
+    assert.ok(slice.indexOf('<StepsButton') < slice.indexOf('<AdminCardDetails'));
+    assert.ok(slice.includes('<CategoryLabel client={client} />'));
+    assert.ok(slice.includes('<TierChip client={client} />'));
+  }
+});
+
+test('the page opens and closes through URL parameters that do not clash with the sales flow', () => {
+  const src = read('app/pages/Admin/sections/AdminBoardSection.tsx');
+  assert.match(src, /searchParams\.get\('steg'\)/);
+  assert.match(src, /searchParams\.get\('trinn'\)/);
+  assert.match(src, /next\.set\('steg'/);
+  assert.match(src, /next\.set\('trinn'/);
+  assert.match(src, /next\.delete\('steg'\)/);
+  assert.match(src, /next\.delete\('trinn'\)/);
+  assert.match(src, /<WorkshopStepsPage/);
+  assert.equal(src.includes("searchParams.get('flow')"), false);
+});
+
+test('the shared aside keeps its look when no footer is given', () => {
+  const html = renderToStaticMarkup(
+    createElement(ui.MeetingScriptAside, {
+      title: 'Spørsmål',
+      sections: [{ title: 'Bli kjent', lines: [{ text: 'Hva heter firmaet?', status: 'open' }] }],
+    }),
+  );
+  assert.match(html, /Hva heter firmaet\?/);
+  assert.equal(html.includes('data-line-review'), false);
+});
