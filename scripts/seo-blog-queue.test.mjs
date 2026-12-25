@@ -372,6 +372,62 @@ test('a finished row with an unreadable createdAt counts from its next readable 
   for (const cap of [1, 3, 7]) assert.equal(queue.blogCadenceAllows([failedRecent], now, cap), false, `failed cap ${cap}`);
 });
 
+test('a finished row with a future createdAt counts from its next readable time at or before now', () => {
+  const now = Date.parse('2026-06-01T10:00:00.000Z');
+  const updated = new Date(now - 10 * DAY).toISOString();
+  const probe = { id: 'probe', keyword: 'kafé', status: 'published', createdAt: '2099-01-01T00:00:00.000Z', updatedAt: updated };
+  // It takes no forced slot: a single weekly slot and a cap of three with two recent rows stay open.
+  assert.equal(queue.blogCadenceAllows([probe], now, 1), true);
+  const recent = [6, 4].map((days) => ({ id: `r-${days}`, keyword: 'lunsj', status: 'published', createdAt: new Date(now - days * DAY).toISOString() }));
+  assert.equal(queue.blogCadenceAllows([...recent, probe], now, 3), true);
+  // It counts from updatedAt: a day-old updatedAt holds the cadence gap, a ten-day-old one does not.
+  const inside = { ...probe, updatedAt: new Date(now - DAY).toISOString() };
+  assert.equal(queue.blogCadenceAllows([inside], now, 3), false);
+  assert.equal(queue.blogCadenceAllows([inside], now, 1), false);
+  const uses = queue.keywordUses([probe], 'kafé', now);
+  assert.deepEqual(uses, { recent: 1, inWindow: 1, last: now - 10 * DAY });
+  assert.equal(queue.keywordBlock('kafé', [probe], now), 'cooldown-30d');
+  const oldProbe = { ...probe, updatedAt: new Date(now - 40 * DAY).toISOString() };
+  assert.equal(queue.keywordBlock('kafé', [oldProbe], now), '');
+  assert.deepEqual(queue.keywordUses([oldProbe], 'kafé', now), { recent: 0, inWindow: 1, last: now - 40 * DAY });
+  // When every readable time is in the future, the first one is still used and the row holds a slot.
+  const allFuture = { ...probe, updatedAt: '2099-02-01T00:00:00.000Z' };
+  assert.equal(queue.blogCadenceAllows([allFuture], now, 1), false);
+  assert.equal(queue.keywordBlock('kafé', [allFuture], now), 'cooldown-30d');
+});
+
+test('a finished row with an unreadable createdAt is counted in the weekly, rolling and keyword counts', () => {
+  const now = Date.parse('2026-06-01T10:00:00.000Z');
+  const published = (id, extra) => ({ id, keyword: 'lunsj', status: 'published', ...extra });
+  const at = (days) => new Date(now - days * DAY).toISOString();
+  // Rolling count at cap 3: two valid rows plus a damaged one reach the cap.
+  const valid = [published('v6', { createdAt: at(6), updatedAt: at(6) }), published('v4', { createdAt: at(4), updatedAt: at(4) })];
+  const damaged = published('d', { createdAt: 'garbage', updatedAt: at(2.5) });
+  assert.equal(queue.blogCadenceAllows(valid, now, 3), true);
+  assert.equal(queue.blogCadenceAllows([...valid, damaged], now, 3), false);
+  // The keyword use is counted in the window and is the last one.
+  const uses = queue.keywordUses([{ keyword: 'kafé', status: 'published', createdAt: 'garbage', updatedAt: at(40) }], 'kafé', now);
+  assert.equal(uses.inWindow, 1);
+  assert.equal(uses.last, now - 40 * DAY);
+  assert.equal(uses.recent, 0);
+  // Weekly count at cap 1. The cadence gap is an hour short of seven days, so only a row from the
+  // first hour of the Oslo week can reach the weekly count: it is late on Sunday 7 June, the row is early on Monday 1 June.
+  const sunday = Date.parse('2026-06-07T21:50:00.000Z');
+  const sameWeekAt = '2026-05-31T22:10:00.000Z';
+  const previousWeekAt = '2026-05-31T21:50:00.000Z';
+  assert.equal(queue.osloWeekKey(sunday), queue.osloWeekKey(Date.parse(sameWeekAt)));
+  assert.notEqual(queue.osloWeekKey(sunday), queue.osloWeekKey(Date.parse(previousWeekAt)));
+  assert.ok(sunday - Date.parse(sameWeekAt) >= queue.minBlogGapMs(1));
+  const sameWeek = published('sw', { createdAt: 'garbage', updatedAt: sameWeekAt });
+  assert.equal(queue.blogCadenceAllows([sameWeek], sunday, 1), false);
+  assert.equal(queue.blogCadenceAllows([{ ...sameWeek, createdAt: '2099-01-01T00:00:00.000Z' }], sunday, 1), false);
+  assert.equal(queue.blogCadenceAllows([published('pw', { createdAt: 'garbage', updatedAt: previousWeekAt })], sunday, 1), true);
+  // A future createdAt on a row with a readable updatedAt in the rolling window counts it as well.
+  const futureRow = published('f', { createdAt: '2099-01-01T00:00:00.000Z', updatedAt: at(3) });
+  assert.equal(queue.blogCadenceAllows([valid[0], published('v5', { createdAt: at(5) }), futureRow], now, 3), false);
+  assert.equal(queue.blogCadenceAllows([valid[0], published('v5', { createdAt: at(5) })], now, 3), true);
+});
+
 test('at seven posts a week the failure back-off of 24 hours is longer than the gap of 23 hours', () => {
   const now = Date.parse('2026-06-01T10:00:00.000Z');
   const hoursAgo = (hours) => new Date(now - hours * 60 * 60 * 1000).toISOString();
