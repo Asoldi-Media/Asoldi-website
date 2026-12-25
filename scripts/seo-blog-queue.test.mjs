@@ -185,11 +185,13 @@ test('an unreadable or future time, or an unknown status, blocks the keyword and
   const future = new Date(now + DAY).toISOString();
   const old = new Date(now - 40 * DAY).toISOString();
   const row = (extra) => ({ keyword: 'kafé', ...extra });
-  assert.equal(queue.keywordBlock('kafé', [row({ status: 'published', createdAt: 'not-a-date' })], now), 'cooldown-30d');
   assert.equal(queue.keywordBlock('kafé', [row({ status: 'published', createdAt: future })], now), 'cooldown-30d');
   assert.equal(queue.keywordBlock('kafé', [row({ status: 'mystery', createdAt: old })], now), 'cooldown-30d');
-  assert.equal(queue.keywordBlock('kafé', [row({ status: 'stopped', createdAt: 'not-a-date' })], now), 'cooldown-30d');
-  assert.equal(queue.blogCadenceAllows([row({ status: 'published', createdAt: 'not-a-date' })], now, 1), false);
+  // A finished row with no readable time at all holds nothing (see the test for finished rows below).
+  assert.equal(queue.keywordBlock('kafé', [row({ status: 'published', createdAt: 'not-a-date' })], now), '');
+  assert.equal(queue.keywordBlock('kafé', [row({ status: 'stopped', createdAt: 'not-a-date' })], now), '');
+  assert.equal(queue.blogCadenceAllows([row({ status: 'published', createdAt: 'not-a-date' })], now, 1), true);
+  assert.equal(queue.blogCadenceAllows([row({ status: 'ready', createdAt: 'not-a-date' })], now, 1), false);
   assert.equal(queue.blogCadenceAllows([row({ status: 'ready', createdAt: future })], now, 1), false);
   assert.equal(queue.blogCadenceAllows([row({ status: 'mystery', createdAt: old })], now, 1), false);
   assert.equal(queue.blogCadenceAllows([row({ status: 'ready', createdAt: old })], now, 1), true);
@@ -315,4 +317,83 @@ test('a fresh delivered or pending-client post keeps its text when its history t
 
 test.after(() => {
   rmSync(dataDir, { recursive: true, force: true });
+});
+
+test('a finished row with an unreadable createdAt neither blocks the slot nor locks the keyword for good', () => {
+  const now = Date.parse('2026-06-01T10:00:00.000Z');
+  const row = (status, extra = {}) => ({ id: `r-${status}`, keyword: 'kafé', status, createdAt: 'garbage', ...extra });
+  for (const status of ['failed', 'stopped', 'published', 'ack-failed']) {
+    for (const bare of [row(status), row(status, { updatedAt: 'garbage', statuses: [{ status, at: 'garbage' }] })]) {
+      for (const cap of [1, 3, 7]) {
+        assert.equal(queue.blogCadenceAllows([bare], now, cap), true, `${status} cap ${cap}`);
+      }
+      assert.equal(queue.keywordBlock('kafé', [bare], now), '', status);
+      assert.equal(queue.keywordBlock('kafé', [bare], now + 400 * DAY), '', status);
+    }
+  }
+  // An open row with the same damage still holds both (it expires on its own).
+  for (const status of ['queued', 'ready', 'pending-asoldi', 'delivered', 'pending-client']) {
+    // One damaged open row fills the single weekly slot; at the higher caps it takes one slot of several.
+    assert.equal(queue.blogCadenceAllows([row(status)], now, 1), false, `${status} cap 1`);
+    for (const cap of [3, 7]) {
+      const full = Array.from({ length: cap }, (_, index) => ({ ...row(status), id: `open-${index}` }));
+      assert.equal(queue.blogCadenceAllows(full, now, cap), false, `${status} cap ${cap}`);
+    }
+    assert.equal(queue.keywordBlock('kafé', [row(status)], now), 'cooldown-30d', status);
+  }
+});
+
+test('a finished row with an unreadable createdAt counts from its next readable time', () => {
+  const now = Date.parse('2026-06-01T10:00:00.000Z');
+  const hoursAgo = (hours) => new Date(now - hours * 60 * 60 * 1000).toISOString();
+  const row = (status, extra) => ({ id: `t-${status}`, keyword: 'kafé', status, createdAt: 'garbage', ...extra });
+  // updatedAt placed a day ago: it takes the slot for the week and the cadence gap.
+  for (const status of ['stopped', 'published', 'ack-failed', 'failed']) {
+    const recent = row(status, { updatedAt: hoursAgo(24 + 1) });
+    for (const cap of [1, 3]) assert.equal(queue.blogCadenceAllows([recent], now, cap), false, `${status} cap ${cap}`);
+  }
+  // The history time is used when both row times are unreadable.
+  const viaHistory = row('stopped', { updatedAt: 'garbage', statuses: [{ status: 'queued', at: 'garbage' }, { status: 'stopped', at: hoursAgo(1) }] });
+  assert.equal(queue.blogCadenceAllows([viaHistory], now, 3), false);
+  // The same row 40 days ago takes no slot.
+  const old = row('stopped', { updatedAt: new Date(now - 40 * DAY).toISOString() });
+  for (const cap of [1, 3, 7]) assert.equal(queue.blogCadenceAllows([old], now, cap), true, `old cap ${cap}`);
+  // A published row holds the keyword for 30 days from its own publish time, and no longer.
+  const publishedAt = (days) => row('published', { statuses: [{ status: 'published', at: new Date(now - days * DAY).toISOString() }] });
+  assert.equal(queue.keywordBlock('kafé', [publishedAt(10)], now), 'cooldown-30d');
+  assert.equal(queue.keywordBlock('kafé', [publishedAt(31)], now), '');
+  const ackedViaUpdated = row('ack-failed', { updatedAt: new Date(now - 5 * DAY).toISOString() });
+  assert.equal(queue.keywordBlock('kafé', [ackedViaUpdated], now), 'cooldown-30d');
+  assert.equal(queue.keywordBlock('kafé', [{ ...ackedViaUpdated, updatedAt: new Date(now - 31 * DAY).toISOString() }], now), '');
+  // A stopped row never holds the keyword.
+  assert.equal(queue.keywordBlock('kafé', [row('stopped', { updatedAt: hoursAgo(1) })], now), '');
+  // A failed row with no readable createdAt still backs off 24 hours from its next readable time.
+  const failedRecent = row('failed', { updatedAt: hoursAgo(2) });
+  for (const cap of [1, 3, 7]) assert.equal(queue.blogCadenceAllows([failedRecent], now, cap), false, `failed cap ${cap}`);
+});
+
+test('at seven posts a week the failure back-off of 24 hours is longer than the gap of 23 hours', () => {
+  const now = Date.parse('2026-06-01T10:00:00.000Z');
+  const hoursAgo = (hours) => new Date(now - hours * 60 * 60 * 1000).toISOString();
+  assert.equal(queue.minBlogGapMs(7), 23 * 60 * 60 * 1000);
+  const withStatus = (status, hours) => [{ id: 'x', keyword: 'kafé', status, createdAt: hoursAgo(hours) }];
+  assert.equal(queue.blogCadenceAllows(withStatus('published', 22), now, 7), false, 'inside the gap');
+  assert.equal(queue.blogCadenceAllows(withStatus('published', 23.5), now, 7), true, 'past the gap');
+  assert.equal(queue.blogCadenceAllows(withStatus('failed', 23.5), now, 7), false, 'failed: still inside the back-off');
+  assert.equal(queue.blogCadenceAllows(withStatus('failed', 24.5), now, 7), true, 'failed: past the back-off');
+});
+
+test('an unknown-status row with an unreadable createdAt ages from updatedAt', () => {
+  const now = Date.parse('2026-12-09T10:00:00.000Z');
+  const row = (updatedAt) => ({ id: 'odd', keyword: 'kafé', status: 'mystery', createdAt: 'bad', updatedAt });
+  const young = row(new Date(now - 2 * DAY).toISOString());
+  const [kept] = queue.expireUndelivered([young], now, 14);
+  assert.equal(kept, young);
+  assert.equal(queue.keywordBlock('kafé', [kept], now), 'cooldown-30d');
+  assert.equal(queue.blogCadenceAllows([kept], now, 1), false);
+  const [gone] = queue.expireUndelivered([row(new Date(now - 20 * DAY).toISOString())], now, 14);
+  assert.equal(gone.status, 'expired');
+  assert.equal(gone.statuses.at(-1).reason, 'unknown-status');
+  assert.equal(queue.keywordBlock('kafé', [gone], now), '');
+  assert.equal(queue.blogCadenceAllows([gone], now, 1), true);
 });

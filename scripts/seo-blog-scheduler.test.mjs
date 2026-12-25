@@ -1370,6 +1370,250 @@ test('a slug with no latin letters uses the title, and the numeric cap does not 
   assert.equal(taken.includes(fresh.slug), false);
 });
 
+test('a site that is not listed answers not-listed, and an entitled unlisted site is never read or written', async () => {
+  const key = 'site-unlisted';
+  const at = '2026-05-04T10:00:00.000Z';
+  await store.updateSite(key, (doc) => {
+    doc.blogQueue.push({
+      id: 'unlisted-old', siteKey: key, status: 'queued', keyword: 'kafé', createdAt: at, updatedAt: at,
+      statuses: [{ status: 'queued', at }],
+    });
+  });
+  const before = readFileSync(store.sitePath(key), 'utf8');
+  const calls = [];
+  const counting = {
+    readSite: (...args) => { calls.push('readSite'); return store.readSite(...args); },
+    updateSite: (...args) => { calls.push('updateSite'); return store.updateSite(...args); },
+    readSettings: (...args) => { calls.push('readSettings'); return store.readSettings(...args); },
+    readClient: (...args) => { calls.push('readClient'); return store.readClient(...args); },
+  };
+  let generated = 0;
+  const result = await runBlogQueueTick({
+    store: counting,
+    settings: settingsFor('auto'),
+    seoSettings: allow(['someone-else']),
+    sites: [site(key)],
+    clientForSite: () => ({ id: 'client-unlisted' }),
+    now: new Date(Date.parse(at) + 30 * DAY).toISOString(),
+    generate() { generated += 1; return { ok: true, title: 'T', html: '<p>x</p>' }; },
+  });
+  assert.equal(result.results.length, 1);
+  assert.equal(result.results[0].action, 'not-listed');
+  assert.equal(result.results[0].siteKey, key);
+  assert.equal(result.read, false);
+  assert.equal(result.wrote, false);
+  assert.deepEqual(calls, []);
+  assert.equal(generated, 0);
+  assert.equal(readFileSync(store.sitePath(key), 'utf8'), before);
+
+  // The same site with an empty list is skipped before any site is looked at.
+  const empty = await runBlogQueueTick({
+    store: counting, settings: settingsFor('auto'), seoSettings: allow([]), sites: [site(key)],
+  });
+  assert.equal(empty.skipped, 'allow-list');
+  assert.deepEqual(empty.results, []);
+  assert.deepEqual(calls, []);
+  assert.equal(readFileSync(store.sitePath(key), 'utf8'), before);
+});
+
+test('shadow with a throwing gate does not write, and reports what an auto tick would do', async () => {
+  const key = 'site-shadow-gate';
+  const created = Date.parse('2026-05-01T10:00:00.000Z');
+  const at = new Date(created).toISOString();
+  await store.updateSite(key, (doc) => {
+    doc.blogQueue.push({
+      id: 'would-expire', siteKey: key, status: 'queued', keyword: 'kafé', createdAt: at, updatedAt: at,
+      statuses: [{ status: 'queued', at }],
+    });
+  });
+  const before = readFileSync(store.sitePath(key), 'utf8');
+  const throwing = () => {
+    const one = site(key);
+    Object.defineProperty(one, 'features', { get() { throw new Error('gate-down'); } });
+    return one;
+  };
+  let writes = 0;
+  const watching = { ...store, readSite: store.readSite, updateSite: (...args) => { writes += 1; return store.updateSite(...args); } };
+  const now = new Date(created + 20 * DAY).toISOString();
+  const shadow = await runBlogQueueTick({
+    store: watching, settings: settingsFor('shadow'), seoSettings: allow([key]), sites: [throwing()],
+    clientForSite: () => null, now,
+  });
+  assert.equal(shadow.wrote, false);
+  assert.equal(shadow.results[0].action, 'skipped');
+  assert.equal(shadow.results[0].reason, 'gate-unreadable');
+  assert.equal(shadow.results[0].wrote, false);
+  assert.equal(shadow.results[0].wouldWrite, true);
+  assert.equal(writes, 0);
+  assert.equal(readFileSync(store.sitePath(key), 'utf8'), before);
+
+  // Auto mode with the same broken gate ages the row out, and does not mark it stopped.
+  const auto = await runBlogQueueTick({
+    store: watching, settings: settingsFor('auto'), seoSettings: allow([key]), sites: [throwing()],
+    clientForSite: () => null, now,
+  });
+  assert.equal(auto.results[0].reason, 'gate-unreadable');
+  assert.equal(auto.results[0].wrote, true);
+  assert.equal(writes, 1);
+  assert.equal(queueOf(key)[0].status, 'expired');
+});
+
+function endedClient(id) {
+  return {
+    id,
+    businessName: 'Eksempel Bakeri',
+    progression: { contractSigned: true },
+    sitePlan: {
+      version: 1, status: 'ended', tierId: 'tier-2-seo', services: servicesForTier('tier-2-seo'),
+      pages: 5, billing: 'month', source: 'portal-accept', offerId: `offer-${id}`, alternativeIndex: 0,
+      signedAt: '2026-01-01T00:00:00.000Z', history: [],
+    },
+    delivery: {
+      events: {
+        cancelled: { at: '2026-02-01T00:00:00.000Z', source: 'client', reason: 'test' },
+        serviceEndsAt: '2026-03-01T00:00:00.000Z',
+      },
+    },
+  };
+}
+
+test('an ended client claims no post under the default cancellation settings, and an active client does', async () => {
+  const settings = defaultAutomationSettings();
+  settings.seo.blogQueue = { enabled: true, mode: 'auto', paused: null };
+  assert.equal(settings.lifecycle.cancellation.enabled, false, 'the cancellation switch stays at its default');
+  const now = '2026-06-01T10:00:00.000Z';
+  const run = async (key, client) => {
+    let generated = 0;
+    await runBlogQueueTick({
+      store, settings, seoSettings: allow([key]), sites: [site(key, { postsPerWeek: 3 })],
+      clientForSite: () => client, now,
+      generate() { generated += 1; return { ok: true, title: 'T', html: '<p>x</p>' }; },
+    });
+    return generated;
+  };
+  assert.equal(await run('site-default-ended', endedClient('client-default-ended')), 0);
+  assert.equal(queueOf('site-default-ended').length, 0);
+  const active = endedClient('client-default-active');
+  active.sitePlan.status = 'active';
+  delete active.delivery;
+  assert.equal(await run('site-default-active', active), 1);
+  assert.equal(queueOf('site-default-active').length, 1);
+});
+
+test('an unreadable lifecycle claims no post and leaves a ready post alone', async () => {
+  const now = '2026-06-01T10:00:00.000Z';
+  const readable = endedClient('client-lifecycle-ok');
+  readable.sitePlan.status = 'active';
+  delete readable.delivery;
+  let generated = 0;
+  const generate = () => { generated += 1; return { ok: true, title: 'T', html: '<p>x</p>' }; };
+  // Control: with a readable plan the same site and settings claim a post.
+  await tick({ site: site('site-lifecycle-ok', { postsPerWeek: 3 }), now, clientForSite: () => readable, generate });
+  assert.equal(generated, 1);
+  assert.equal(queueOf('site-lifecycle-ok').length, 1);
+
+  const key = 'site-lifecycle-throws';
+  const broken = endedClient('client-lifecycle-broken');
+  broken.sitePlan.status = 'active';
+  delete broken.delivery;
+  Object.defineProperty(broken, 'sitePlan', { get() { throw new Error('plan-unreadable'); } });
+  await store.updateSite(key, (doc) => {
+    doc.blogQueue.push({
+      id: 'keep-ready', siteKey: key, status: 'ready', keyword: 'kafé', title: 'A', html: '<p>a</p>',
+      createdAt: '2026-05-29T10:00:00.000Z', updatedAt: '2026-05-29T10:00:00.000Z',
+      statuses: [{ status: 'ready', at: '2026-05-29T10:00:00.000Z' }],
+    });
+  });
+  const before = readFileSync(store.sitePath(key), 'utf8');
+  generated = 0;
+  const result = await tick({ site: site(key, { postsPerWeek: 3 }), now, clientForSite: () => broken, generate });
+  assert.equal(generated, 0);
+  assert.notEqual(result.results[0].action, 'queued');
+  const saved = queueOf(key);
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].status, 'ready');
+  assert.equal(saved[0].statuses.some((entry) => entry.status === 'stopped'), false);
+  assert.equal(readFileSync(store.sitePath(key), 'utf8'), before);
+});
+
+test('retention ends the life of finished rows with no readable time, and keeps their own times alone', () => {
+  const start = new Date('2026-06-01T10:00:00.000Z');
+  const later = new Date(start.getTime() + 91 * DAY);
+  const bare = (status) => ({
+    id: `bare-${status}`, status, keyword: `tema ${status}`, createdAt: 'garbage', updatedAt: 'garbage',
+    html: '<p>x</p>', statuses: [{ status, at: 'garbage' }],
+  });
+  const statuses = ['published', 'ack-failed', 'stopped', 'failed', 'expired'];
+  const doc = { blogQueue: statuses.map(bare) };
+  applySiteRetention(doc, start);
+  assert.deepEqual(doc.blogQueue.map((item) => item.id), statuses.map((status) => `bare-${status}`), 'kept on first sight');
+  for (const item of doc.blogQueue) {
+    assert.equal(item.retentionSeenAt, start.toISOString(), item.status);
+    assert.equal(item.createdAt, 'garbage');
+    assert.equal(item.updatedAt, 'garbage');
+  }
+  // Seen again a little later: the first stamp is kept, so the row does not stay forever.
+  applySiteRetention(doc, new Date(start.getTime() + 30 * DAY));
+  assert.ok(doc.blogQueue.every((item) => item.retentionSeenAt === start.toISOString()));
+  applySiteRetention(doc, later);
+  assert.deepEqual(doc.blogQueue, []);
+
+  // A row with a readable history time ages by that time and takes no stamp.
+  const viaHistory = {
+    id: 'via-history', status: 'stopped', keyword: 'kafé', createdAt: 'garbage',
+    statuses: [{ status: 'stopped', at: new Date(start.getTime() - 100 * DAY).toISOString() }],
+  };
+  const second = { blogQueue: [viaHistory] };
+  applySiteRetention(second, start);
+  assert.deepEqual(second.blogQueue, []);
+
+  // An open row with no readable time is left to expire; retention does not stamp it.
+  const open = { blogQueue: [{ id: 'open', status: 'queued', keyword: 'kafé', createdAt: 'garbage' }] };
+  applySiteRetention(open, start);
+  assert.equal(open.blogQueue.length, 1);
+  assert.equal(open.blogQueue[0].retentionSeenAt, undefined);
+});
+
+test('a stamped finished row does not take a cadence slot or hold its keyword', () => {
+  const start = new Date('2026-06-01T10:00:00.000Z');
+  const doc = { blogQueue: ['failed', 'stopped', 'published'].map((status) => ({
+    id: `s-${status}`, status, keyword: 'kafé', createdAt: 'garbage',
+  })) };
+  applySiteRetention(doc, start);
+  for (const cap of [1, 3]) assert.equal(blogQueue.blogCadenceAllows(doc.blogQueue, start.getTime(), cap), true, `cap ${cap}`);
+  assert.equal(blogQueue.keywordBlock('kafé', doc.blogQueue, start.getTime()), '');
+});
+
+test('a dry-run erase counts the live queue and leaves the file byte for byte as it was', async () => {
+  const personal = await import('../lib/personal-data.js');
+  await personal.loadStoreModules();
+  const key = 'site-erase-dry-live';
+  const at = '2026-05-04T10:00:00.000Z';
+  const post = (id) => ({
+    id, siteKey: key, status: 'ready', title: id, html: `<p>${id}</p>`, keyword: id, createdAt: at, updatedAt: at,
+    statuses: [{ status: 'ready', at }],
+  });
+  await store.updateSite(key, (doc) => { doc.blogQueue.push(post('one'), post('two'), post('three')); });
+  const before = readFileSync(store.sitePath(key), 'utf8');
+  const ctx = {
+    clientId: 'client-erase-dry-live',
+    client: { id: 'client-erase-dry-live', hubSite: { siteKey: key } },
+    site: { site_key: key },
+    dataDir,
+    dryRun: true,
+  };
+  const plan = await personal.getStore('seo-blog-posts').erase('client-erase-dry-live', ctx);
+  assert.equal(plan.action, 'delete');
+  assert.equal(plan.records, 3);
+  assert.ok(plan.files.some((file) => file.includes(`${key}.json`)), plan.files.join(','));
+  assert.equal(readFileSync(store.sitePath(key), 'utf8'), before);
+  assert.equal(store.readSite(key).blogQueue.length, 3);
+  // The real erase does clear it, so the dry run above was a real preview of the same work.
+  const erased = await personal.getStore('seo-blog-posts').erase('client-erase-dry-live', { ...ctx, dryRun: false });
+  assert.equal(erased.action, 'delete');
+  assert.equal(store.readSite(key).blogQueue.length, 0);
+});
+
 test.after(() => {
   rmSync(dataDir, { recursive: true, force: true });
 });
