@@ -133,7 +133,7 @@ type Props = {
   client: SalesClient;
   progressBusyKey: string | null;
   actionBusy: boolean;
-  onMutateAction: (body: Record<string, unknown>) => Promise<void>;
+  onMutateAction: (body: Record<string, unknown>) => Promise<void | boolean>;
   /** Sold clients: actions only, no møte/tilbud/kontrakt checkpoints. */
   variant?: 'active' | 'win';
   /**

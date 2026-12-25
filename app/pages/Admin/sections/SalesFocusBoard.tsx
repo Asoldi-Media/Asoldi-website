@@ -44,6 +44,7 @@ import {
   decorateNextActions,
   isoToDatetimeLocalOslo,
 } from '../../../../lib/sales-next-actions.js';
+import { availableOutcomes, outcomeLabel } from '../../../../lib/sales-next-up.js';
 import { offerLetterNeedsMeetingPick } from '../../../../lib/offer-meetings.js';
 import { isNoRecordingState, salesSlotRecording } from './firefliesRecording';
 
@@ -51,7 +52,7 @@ export type SalesFocusCategoryId = 'assign' | 'confirm' | 'reminders' | 'meeting
 
 type StepState = 'done' | 'due' | 'upcoming' | 'overdue' | 'sendNow' | 'waiting';
 
-type FocusEntry = {
+export type FocusEntry = {
   client: SalesClient;
   category: SalesFocusCategoryId;
   stepId: string;
@@ -67,7 +68,7 @@ type FixedRowBase = Omit<SalesFixedRow, 'onToggle' | 'toggleTitle' | 'busy' | 'e
 
 export type SalesRepOption = { id: string; label: string };
 
-type Props = {
+export type SalesFocusBoardProps = {
   clients: SalesClient[];
   nowMs: number;
   category: string;
@@ -85,17 +86,19 @@ type Props = {
   previewAvailable: (client: SalesClient) => boolean;
   onEdit: (client: SalesClient) => void;
   onOpenFlow: (client: SalesClient, step: 1 | 2 | 3) => void;
-  onReadUp: (client: SalesClient, done: boolean) => void;
+  /** The tick callbacks may resolve true once the change was saved; the next-action view uses that. */
+  onReadUp: (client: SalesClient, done: boolean) => void | Promise<boolean>;
   /** noShow / skip move the client to Venter møtebekreftelse; missedCall = Ring for ny møtetid. note is appended to Notater. */
-  onMissedStep: (client: SalesClient, step: 'noShow' | 'skip' | 'missedCall', done: boolean, note?: string) => void;
-  onToggleGoal: (client: SalesClient, key: SalesGoalKey, extra?: { fastTrack?: boolean }) => void;
-  onMutateAction: (client: SalesClient, body: Record<string, unknown>) => Promise<void>;
-  onSendConfirmation: (client: SalesClient) => void;
+  /** Resolves true when the step was saved. */
+  onMissedStep: (client: SalesClient, step: 'noShow' | 'skip' | 'missedCall', done: boolean, note?: string) => void | Promise<boolean>;
+  onToggleGoal: (client: SalesClient, key: SalesGoalKey, extra?: { fastTrack?: boolean }) => void | Promise<boolean>;
+  onMutateAction: (client: SalesClient, body: Record<string, unknown>) => Promise<void | boolean>;
+  onSendConfirmation: (client: SalesClient) => void | Promise<boolean>;
   onOpenMeet: (client: SalesClient) => void;
   onOpenPreview: (client: SalesClient) => void;
   onOpenContract: (client: SalesClient) => void;
   onCopyContract: (client: SalesClient) => void;
-  onApproveLetter: (client: SalesClient) => void;
+  onApproveLetter: (client: SalesClient) => void | Promise<boolean>;
   onAssign: (client: SalesClient, ownerId: string) => void;
   onSecondary: (client: SalesClient) => void;
   onNotSold: (client: SalesClient) => void;
@@ -155,12 +158,12 @@ function dayWord(iso: string, nowMs: number) {
   }).format(new Date(iso));
 }
 
-function when(iso: string, nowMs: number) {
+export function when(iso: string, nowMs: number) {
   if (!iso) return '';
   return [dayWord(iso, nowMs), clock(iso)].filter(Boolean).join(' ');
 }
 
-function since(iso: string, nowMs: number) {
+export function since(iso: string, nowMs: number) {
   const ms = nowMs - Date.parse(iso);
   if (!Number.isFinite(ms) || ms < 0) return '';
   const minutes = Math.floor(ms / 60000);
@@ -287,7 +290,7 @@ function phoneDigits(client: SalesClient) {
   return String(client.contactPhone || '').replace(/[^\d+]/g, '');
 }
 
-function ModeChip({ client }: { client: SalesClient }) {
+export function ModeChip({ client }: { client: SalesClient }) {
   const irl = client.meetingMode === 'in-person';
   return (
     <span className={`inline-flex shrink-0 items-center px-2 py-0.5 rounded-md text-[11px] font-bold tracking-wide ${
@@ -308,7 +311,7 @@ function StatusChip({ entry, nowMs }: { entry: FocusEntry; nowMs: number }) {
   );
 }
 
-export function SalesFocusBoard(props: Props) {
+export function SalesFocusBoard(props: SalesFocusBoardProps) {
   const { clients, nowMs, category, onCategory, isAdmin } = props;
   const [focus, setFocus] = useState<Partial<Record<SalesFocusCategoryId, { id: string; index: number }>>>({});
   const [menuOpen, setMenuOpen] = useState(false);
@@ -648,12 +651,21 @@ export function SalesFocusBoard(props: Props) {
   );
 }
 
-type FocusCardProps = Props & { entry: FocusEntry; pager: React.ReactNode };
+export type FocusCardProps = SalesFocusBoardProps & {
+  entry: FocusEntry;
+  pager: React.ReactNode;
+  /** Small label above the client name, e.g. the category. */
+  eyebrow?: React.ReactNode;
+  /** Line under the client name: the action, its format and when it is due. */
+  lead?: React.ReactNode;
+};
 
-function FocusCard(props: FocusCardProps) {
+export function FocusCard(props: FocusCardProps) {
   const {
     entry,
     pager,
+    eyebrow,
+    lead,
     nowMs,
     progressBusyKey,
     actionBusyId,
@@ -703,9 +715,8 @@ function FocusCard(props: FocusCardProps) {
   const signedAt = String(client.contractSignedAt || '').trim();
   const missed = salesMissedMeeting(client, nowMs) as MissedMeeting | null;
   const missedBusy = readUpBusyId === client.id;
-  const meetingOpen = !missed && (entry.category === 'reminders' || entry.category === 'meetingsToday');
-
-  const meetingStarted = Number.isFinite(Date.parse(meetingAt || '')) && nowMs >= Date.parse(meetingAt || '');
+  const outcomes = isWon ? [] : (availableOutcomes(client, nowMs) as Array<{ key: 'notSold' | 'secondary' | 'noShow' | 'skip'; label: string }>);
+  const outcomeText = outcomeLabel(client, nowMs) as string;
 
   const markNoShow = () => {
     onMissedStep(client, 'noShow', true, 'Møtte ikke opp');
@@ -974,6 +985,7 @@ function FocusCard(props: FocusCardProps) {
         <div className="rounded-xl border border-white/10 bg-black/20 p-3">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="min-w-0 flex-1">
+              {eyebrow ? <div className="mb-0.5 text-[10px] font-semibold uppercase tracking-wide text-[#ff8a4d]">{eyebrow}</div> : null}
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-lg sm:text-xl font-semibold text-white truncate">{client.businessName || 'Uten navn'}</h2>
                 <SignedContractPill client={client} />
@@ -982,10 +994,11 @@ function FocusCard(props: FocusCardProps) {
                 {status ? (
                   <span className={`inline-flex items-center px-2 py-0.5 rounded border text-[11px] ${TONE_CLASS[status.tone]}`}>{status.text}</span>
                 ) : null}
-                {client.status === 'secondary' ? (
-                  <span className="inline-flex items-center px-2 py-0.5 rounded border text-[11px] border-white/15 text-gray-300">Sekundær</span>
+                {outcomeText && !(status?.text || '').startsWith(outcomeText.split(' · ')[0]) ? (
+                  <span data-outcome-label className="inline-flex items-center px-2 py-0.5 rounded border text-[11px] border-white/15 text-gray-300">{outcomeText}</span>
                 ) : null}
               </div>
+              {lead ? <div className="mt-1 text-sm text-gray-200">{lead}</div> : null}
               <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-400">
                 {client.contactPerson ? (
                   <span className="inline-flex items-center gap-1"><UserRound size={12} />{client.contactPerson}</span>
@@ -1016,9 +1029,9 @@ function FocusCard(props: FocusCardProps) {
             {pager}
           </div>
           <div className="mt-2.5 flex flex-wrap gap-1.5">
-            <button type="button" onClick={() => onEdit(client)} className={HEADER_BUTTON}>
+            <button type="button" onClick={() => onEdit(client)} aria-label="Steg" title="Åpne stegene for kunden" className={HEADER_BUTTON}>
               <Pencil size={13} />
-              Rediger
+              Steg
             </button>
             <button
               type="button"
@@ -1053,50 +1066,70 @@ function FocusCard(props: FocusCardProps) {
             ) : null}
             {!isWon ? (
               <>
-                <button
-                  type="button"
-                  onClick={() => onSecondary(client)}
-                  disabled={statusBusyId === `secondary:${client.id}`}
-                  className={HEADER_BUTTON}
-                  title="Marker kunden som Sekundær. Kunden blir i samme flyt."
-                >
-                  {statusBusyId === `secondary:${client.id}` ? <Loader2 size={13} className="animate-spin" /> : <Layers size={13} />}
-                  Sekundær
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onNotSold(client)}
-                  disabled={statusBusyId === `not-sold:${client.id}`}
-                  className={HEADER_BUTTON}
-                  title="Arkiver kunden som ikke solgt"
-                >
-                  {statusBusyId === `not-sold:${client.id}` ? <Loader2 size={13} className="animate-spin" /> : <Archive size={13} />}
-                  Ikke solgt
-                </button>
-                {meetingOpen && meetingStarted ? (
-                  <button
-                    type="button"
-                    onClick={markNoShow}
-                    disabled={missedBusy}
-                    className={HEADER_BUTTON}
-                    title="Kunden kom ikke. Skriver «Møtte ikke opp» i Notater og flytter til Venter møtebekreftelse."
-                  >
-                    {missedBusy ? <Loader2 size={13} className="animate-spin" /> : <UserX size={13} />}
-                    Møtte ikke opp
-                  </button>
-                ) : null}
-                {meetingOpen ? (
-                  <button
-                    type="button"
-                    onClick={markSkip}
-                    disabled={missedBusy}
-                    className={HEADER_BUTTON}
-                    title="Hopp over møtet. Du skriver grunnen i Notater, også om det allerede står noe der."
-                  >
-                    {missedBusy ? <Loader2 size={13} className="animate-spin" /> : <SkipForward size={13} />}
-                    Skip
-                  </button>
-                ) : null}
+                {outcomes.map((outcome) => {
+                  if (outcome.key === 'secondary') {
+                    return (
+                      <button
+                        key={outcome.key}
+                        type="button"
+                        data-outcome="secondary"
+                        onClick={() => onSecondary(client)}
+                        disabled={statusBusyId === `secondary:${client.id}`}
+                        className={HEADER_BUTTON}
+                        title="Marker kunden som Sekundær. Kunden blir i samme flyt."
+                      >
+                        {statusBusyId === `secondary:${client.id}` ? <Loader2 size={13} className="animate-spin" /> : <Layers size={13} />}
+                        {outcome.label}
+                      </button>
+                    );
+                  }
+                  if (outcome.key === 'notSold') {
+                    return (
+                      <button
+                        key={outcome.key}
+                        type="button"
+                        data-outcome="notSold"
+                        onClick={() => onNotSold(client)}
+                        disabled={statusBusyId === `not-sold:${client.id}`}
+                        className={HEADER_BUTTON}
+                        title="Arkiver kunden som ikke solgt"
+                      >
+                        {statusBusyId === `not-sold:${client.id}` ? <Loader2 size={13} className="animate-spin" /> : <Archive size={13} />}
+                        {outcome.label}
+                      </button>
+                    );
+                  }
+                  if (outcome.key === 'noShow') {
+                    return (
+                      <button
+                        key={outcome.key}
+                        type="button"
+                        data-outcome="noShow"
+                        onClick={markNoShow}
+                        disabled={missedBusy}
+                        className={HEADER_BUTTON}
+                        title="Kunden kom ikke. Skriver «Møtte ikke opp» i Notater og ber om ny møtetid."
+                      >
+                        {missedBusy ? <Loader2 size={13} className="animate-spin" /> : <UserX size={13} />}
+                        {outcome.label}
+                      </button>
+                    );
+                  }
+                  return (
+                    <button
+                      key={outcome.key}
+                      type="button"
+                      data-outcome="skip"
+                      onClick={markSkip}
+                      disabled={missedBusy}
+                      className={HEADER_BUTTON}
+                      title="Hopp over møtet. Du skriver grunnen i Notater, også om det allerede står noe der."
+                    >
+                      {missedBusy ? <Loader2 size={13} className="animate-spin" /> : <SkipForward size={13} />}
+                      {outcome.label}
+                    </button>
+                  );
+                })}
                 {missed?.undoable && entry.category === 'confirm' ? (
                   <button
                     type="button"
