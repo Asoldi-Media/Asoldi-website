@@ -1,6 +1,7 @@
 // The next-action card keeps its item (pin), moves on when the item is gone, and shows
 // each rep only their own clients. Pure helpers, no browser.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { GONE_NOTE, addTick, dropTick, itemKey, repOwnerKeys, resolvePin, statusMapFor, tickedCall, upNextRows } from '../lib/sales-next-up-view.js';
 import { availableOutcomes, pickNextUp } from '../lib/sales-next-up.js';
@@ -431,4 +432,10 @@ test('a rep keeps a client owned by the older username key in the next-action vi
   assert.deepEqual(Object.keys(picked.entriesByClient).sort(), ['legacy', 'own']);
   assert.ok(picked.entriesByClient.legacy.length > 0);
   assert.deepEqual(Object.keys(pickNextUp(clients, { now: NOW, repKey: ['sales:u-1'] }).entriesByClient), ['own']);
+});
+
+test('the sales section hands the login keys to repOwnerKeys and the result to the next-action card', () => {
+  const source = readFileSync(new URL('../app/pages/Admin/sections/SalesClientsSection.tsx', import.meta.url), 'utf8');
+  assert.match(source, /repOwnerKeys\(\s*calendarStatus\?\.loginAccountKey,\s*calendarStatus\?\.loginUsername,\s*productClients\s*\)/);
+  assert.match(source, /repKeys=\{nextUpRepKeys\}/);
 });
