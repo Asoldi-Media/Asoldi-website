@@ -24,6 +24,7 @@ import {
   matchesClientSearchQuery,
   normalizeClientSearchText,
 } from '../clientSearch';
+import { AdminCardComms } from './AdminCardComms';
 import { AdminRequestInbox } from './AdminRequestInbox';
 import { ClientRecordingsPanel } from './ClientRecordingsPanel';
 import { FirefliesKnockStrip, useKnockTitle } from './FirefliesKnockStrip';
@@ -358,6 +359,7 @@ function AdminBoardCard({
   onOpen,
   onClient,
   onSteg,
+  onIteration,
   thread,
 }: {
   client: SalesClient;
@@ -366,6 +368,7 @@ function AdminBoardCard({
   onOpen: () => void;
   onClient: (client: SalesClient) => void;
   onSteg: () => void;
+  onIteration: () => void;
   thread?: ThreadSummary;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -422,6 +425,7 @@ function AdminBoardCard({
             <WorkshopAdminActionRow client={client} onClient={onClient} />
           </div>
           <StepsButton onClick={onSteg} />
+          <AdminCardComms client={client} unread={thread?.unreadForAdmin || 0} onIteration={onIteration} />
           <div className="flex items-center justify-between gap-2 mt-auto pt-1">
             <button
               type="button"
@@ -459,6 +463,7 @@ function AdminFocusCard({
   thread,
   onClient,
   onSteg,
+  onIteration,
 }: {
   entry: AdminFocusEntry;
   pager: React.ReactNode;
@@ -466,6 +471,7 @@ function AdminFocusCard({
   thread?: ThreadSummary;
   onClient: (client: SalesClient) => void;
   onSteg: () => void;
+  onIteration: () => void;
 }) {
   const { client } = entry;
   const [detailsOpen, setDetailsOpen] = useState(true);
@@ -529,6 +535,8 @@ function AdminFocusCard({
         </div>
 
         <StepsButton onClick={onSteg} />
+
+        <AdminCardComms client={client} unread={thread?.unreadForAdmin || 0} onIteration={onIteration} />
 
         <div className="rounded-xl border border-white/10 bg-black/20 p-2.5">
           <button
@@ -1023,6 +1031,7 @@ export function AdminBoardSection({ active = true }: { active?: boolean } = {}) 
                   thread={threadMap[entry.id]}
                   onClient={replaceClient}
                   onSteg={() => openSteps(entry.id)}
+                  onIteration={() => openSteps(entry.id, 3)}
                 />
               )}
             />
@@ -1084,6 +1093,7 @@ export function AdminBoardSection({ active = true }: { active?: boolean } = {}) 
                     onOpen={() => showOnBoard(client.id)}
                     onClient={replaceClient}
                     onSteg={() => openSteps(client.id)}
+                    onIteration={() => openSteps(client.id, 3)}
                     thread={threadMap[client.id]}
                   />
                 ))}

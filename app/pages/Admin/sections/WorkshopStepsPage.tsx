@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Loader2, Mail, Paperclip, Phone, UserRound } from 'lucide-react';
 import { MeetingScriptAside, type ScriptLine } from '../../../components/MeetingScriptAside';
-import { API, salesAuthHeaders, type SalesClient } from '../shared';
+import { API, authHeaders, salesAuthHeaders, type SalesClient } from '../shared';
+import { RequestThreadPanel } from '../../developer/DeveloperRequestThread';
+import { lastThreadMessages } from '../../../../lib/admin-comms.js';
+import { useClientThread } from './useClientThread';
 import { formatActionFormatLabel, SALES_ACTION_TIMEZONE } from '../../../../lib/sales-next-actions.js';
 import { getWorkshopAction, workshopInvitesClient } from '../../../../lib/workshop-action-shared.js';
 import { getAdminNextAction } from '../../../../lib/workshop-booking.js';
@@ -284,6 +287,85 @@ function WorkshopNotesStep({
   );
 }
 
+function formatMessageWhen(value = '') {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleString('nb-NO', {
+    timeZone: SALES_ACTION_TIMEZONE,
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+/** The last three messages between developer and sales, read-only, for the iteration meeting. */
+function MeetingMessages({ client }: { client: SalesClient }) {
+  const [open, setOpen] = useState(false);
+  const { messages, loading, error } = useClientThread(client.id, !open);
+  const recent = lastThreadMessages(messages);
+  return (
+    <section className={CARD} data-step-messages>
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold text-white">Meldinger</h3>
+        <button
+          type="button"
+          onClick={() => setOpen((value) => !value)}
+          aria-expanded={open}
+          data-open-messages-link
+          className="text-xs text-[#FF5B00] hover:underline"
+        >
+          {open ? 'Skjul meldinger' : 'Åpne meldinger'}
+        </button>
+      </div>
+      {open ? (
+        <div className="mt-2">
+          <RequestThreadPanel
+            salesClientId={client.id}
+            makerRunId={String(client.makerRun?.runId || '')}
+            authHeaders={authHeaders()}
+            allowCommit={false}
+            heading=""
+          />
+        </div>
+      ) : (
+        <div className="mt-2 space-y-1.5">
+          {loading && recent.length === 0 ? (
+            <p className="flex items-center gap-2 text-[11px] text-gray-400">
+              <Loader2 size={12} className="animate-spin" />
+              Henter meldinger…
+            </p>
+          ) : null}
+          {error && recent.length === 0 ? <p className="text-[11px] text-red-300" role="alert">{error}</p> : null}
+          {!loading && !error && recent.length === 0 ? (
+            <p className="text-[11px] text-gray-500">Ingen meldinger ennå.</p>
+          ) : null}
+          {recent.map((message) => (
+            <div key={message.id} className="rounded-md border border-white/10 bg-black/20 px-2 py-1.5" data-step-message>
+              <div className="flex items-center justify-between gap-2 text-[11px] text-gray-400">
+                <span className="min-w-0 truncate text-gray-200">
+                  {message.sender}
+                  {message.role ? <span className="text-gray-500"> · {message.role}</span> : null}
+                </span>
+                <span className="shrink-0">{formatMessageWhen(message.at)}</span>
+              </div>
+              {message.text ? (
+                <p className="mt-0.5 text-xs text-gray-200 whitespace-pre-wrap break-words">{message.text}</p>
+              ) : null}
+              {message.fileCount ? (
+                <p className="mt-0.5 text-[11px] text-gray-500">
+                  {message.fileCount} vedlegg
+                </p>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function AfterWorkshopStep({
   client,
   onClient,
@@ -347,6 +429,7 @@ function AfterWorkshopStep({
           <WorkshopIterationLog client={client} canMarkDone onClient={onClient} />
         </div>
       </section>
+      <MeetingMessages client={client} />
       <NoteBox kind="iteration" client={client} text={text} files={files} onText={onText} onFiles={onFiles} />
       <section className={CARD}>
         <h3 className="text-sm font-semibold text-white">Sammendrag og handlinger</h3>

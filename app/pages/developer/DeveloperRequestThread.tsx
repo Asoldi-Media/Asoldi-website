@@ -19,7 +19,7 @@ type ThreadFile = {
   committed: CommitState;
 };
 
-type ThreadMessage = {
+export type ThreadMessage = {
   id: string;
   at: string;
   authorRole: 'admin' | 'developer' | 'client';
@@ -90,7 +90,7 @@ async function parseResponse(response: Response) {
   return data;
 }
 
-async function fetchThread(salesClientId: string, authHeaders: RequestAuthHeaders) {
+export async function fetchThread(salesClientId: string, authHeaders: RequestAuthHeaders) {
   const response = await fetch(`${API}/admin/dev-requests/${encodeURIComponent(salesClientId)}`, {
     headers: authHeaders,
   });
