@@ -32,12 +32,43 @@ const LIST_PATHS = [
   'website.outOfScope',
 ];
 
+// Avvis is checked on the server by comparing the stored candidate with the value sent. That only
+// works for fields whose stored candidate is a plain string. Phone and e-mail are compared by their
+// own normal form, the rest as words. Object, boolean and label fields (address, opening hours,
+// socials, online only, language) never match the shown text, so they get no Avvis.
+const PLAIN_STRING_PATHS = [
+  'business.companyName',
+  'business.industry',
+  'business.orgNumber',
+  'business.email',
+  'business.phone',
+  'business.businessWhat',
+  'business.audience',
+  'business.tone',
+  'website.goal.text',
+  'website.goal.url',
+  'website.domain.name',
+];
+
+// The guide cuts a shown value at 120 characters and ends it with an ellipsis.
+const SHOWN_VALUE_MAX = 120;
+
+/** True when the shown value is the whole stored string, so Avvis can match it on the server. */
+export function canRejectShownValue(path: string, value: unknown, redacted?: boolean) {
+  if (redacted) return false;
+  if (!PLAIN_STRING_PATHS.includes(String(path || '').trim())) return false;
+  const shown = String(value ?? '').trim();
+  if (!shown) return false;
+  return shown.length < SHOWN_VALUE_MAX && !shown.endsWith('…');
+}
+
 export type ReviewActions = {
   kind: 'choice' | 'list' | 'text';
   /** Bekreft is offered when the line already has a value. */
   accept: boolean;
-  /** Avvis sends the shown value, which only matches plain text fields. */
+  /** Avvis sends the shown value, which only matches plain string fields (see canRejectShownValue). */
   reject: boolean;
+  /** Ingen is stored and read back on list fields only. */
   none: boolean;
   /** A typed value may be sent with Bekreft. */
   freeText: boolean;
@@ -47,7 +78,7 @@ export function reviewActionsFor(path: string): ReviewActions {
   const clean = String(path || '').trim();
   if (CHOICE_PATHS.includes(clean)) return { kind: 'choice', accept: true, reject: false, none: false, freeText: false };
   if (LIST_PATHS.includes(clean)) return { kind: 'list', accept: true, reject: false, none: true, freeText: false };
-  return { kind: 'text', accept: true, reject: true, none: true, freeText: true };
+  return { kind: 'text', accept: true, reject: PLAIN_STRING_PATHS.includes(clean), none: false, freeText: true };
 }
 
 /** Lists of people are edited on the client card, not here. */
@@ -71,12 +102,17 @@ export function WorkshopGuideLineReview({ clientId, line, onSaved }: Props) {
   const internal = isInternalGuideLine(line);
   const allowed = reviewActionsFor(path);
   const hasValue = Boolean(String(line.value || '').trim()) && !line.redacted;
+  const showBekreft = hasValue || allowed.freeText;
+  const showAvvis = hasValue && allowed.reject && canRejectShownValue(path, line.value, line.redacted);
+  const showIngen = allowed.none;
   const [typing, setTyping] = useState(false);
   const [text, setText] = useState(hasValue ? String(line.value || '') : '');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
 
   if (!path || !clientId) return null;
+  // Nothing to confirm, reject or clear: no empty row.
+  if (!internal && !showBekreft && !showAvvis && !showIngen) return null;
 
   async function send(url: string, headers: Record<string, string>, body: Record<string, unknown>, key: string) {
     setBusy(key);
@@ -156,7 +192,7 @@ export function WorkshopGuideLineReview({ clientId, line, onSaved }: Props) {
                 Bekreft
               </button>
             ) : null}
-            {hasValue && allowed.reject ? (
+            {showAvvis ? (
               <button
                 type="button"
                 disabled={Boolean(busy)}
@@ -167,7 +203,7 @@ export function WorkshopGuideLineReview({ clientId, line, onSaved }: Props) {
                 Avvis
               </button>
             ) : null}
-            {allowed.none ? (
+            {showIngen ? (
               <button type="button" disabled={Boolean(busy)} onClick={() => review('none')} className={BUTTON}>
                 {spinner('none')}
                 Ingen

@@ -45,8 +45,9 @@ if (stepsExists) {
       loader: 'tsx',
       contents: [
         "export { WorkshopStepsPage } from './app/pages/Admin/sections/WorkshopStepsPage';",
-        "export { WorkshopGuideLineReview, reviewActionsFor } from './app/pages/Admin/sections/WorkshopGuideLineReview';",
+        "export { WorkshopGuideLineReview, reviewActionsFor, canRejectShownValue } from './app/pages/Admin/sections/WorkshopGuideLineReview';",
         "export { MeetingScriptAside } from './app/components/MeetingScriptAside';",
+        "export { guideNeeded, refreshesAfterNote } from './app/pages/Admin/sections/useWorkshopGuide';",
         "export { materialsChecklist } from './app/pages/Admin/sections/materialsChecklist';",
         "export { WorkshopMaterials } from './app/pages/Admin/sections/WorkshopMaterials';",
       ].join('\n'),
@@ -169,7 +170,7 @@ test('a guide line shows confirm, reject and none actions through the aside foot
       sections: [{
         title: 'Bli kjent',
         lines: [
-          { text: 'Hva heter firmaet?', fieldPath: 'business.name', status: 'filled', value: 'Eksempel Bakeri', source: 'kundekort' },
+          { text: 'Hva heter firmaet?', fieldPath: 'business.companyName', status: 'filled', value: 'Eksempel Bakeri', source: 'kundekort' },
           { text: 'Hvilken bransje?', fieldPath: 'business.industry', status: 'open' },
           { text: 'Les høyt', status: 'open' },
         ],
@@ -181,7 +182,8 @@ test('a guide line shows confirm, reject and none actions through the aside foot
   assert.match(html, /data-line-review="brief"/);
   assert.match(html, />Bekreft</);
   assert.match(html, />Avvis</);
-  assert.match(html, />Ingen</);
+  // Ingen is read back on list fields only, so a text line has none.
+  assert.equal(html.includes('>Ingen<'), false);
   // A line without a field path gets no controls.
   assert.equal(html.split('data-line-review').length - 1, 2);
 });
@@ -254,11 +256,50 @@ test('choice and list fields can only be confirmed as they stand or cleared', ()
   }
 });
 
-test('plain text fields keep Avvis and typed text', () => {
-  for (const path of ['business.name', 'business.industry', 'website.goal.text']) {
+const PLAIN_PATHS = [
+  'business.companyName', 'business.industry', 'business.orgNumber', 'business.email', 'business.phone',
+  'business.businessWhat', 'business.audience', 'business.tone',
+  'website.goal.text', 'website.goal.url', 'website.domain.name',
+];
+const SHAPED_PATHS = ['business.address', 'business.onlineOnly', 'business.openingHours', 'business.socials', 'business.language'];
+
+test('plain string fields keep Avvis and typed text, and no text field offers Ingen', () => {
+  for (const path of PLAIN_PATHS) {
     const actions = ui.reviewActionsFor(path);
-    assert.deepEqual(actions, { kind: 'text', accept: true, reject: true, none: true, freeText: true });
+    assert.deepEqual(actions, { kind: 'text', accept: true, reject: true, none: false, freeText: true }, path);
   }
+});
+
+test('object, boolean and label fields can be confirmed but never rejected or cleared', () => {
+  for (const path of SHAPED_PATHS) {
+    const actions = ui.reviewActionsFor(path);
+    assert.deepEqual(actions, { kind: 'text', accept: true, reject: false, none: false, freeText: true }, path);
+  }
+});
+
+test('Avvis is offered only for a whole plain string that is shown unclipped', () => {
+  assert.equal(ui.canRejectShownValue('business.companyName', 'Eksempel Bakeri'), true);
+  assert.equal(ui.canRejectShownValue('website.goal.text', 'x'.repeat(119)), true);
+  assert.equal(ui.canRejectShownValue('website.goal.text', 'x'.repeat(120)), false);
+  assert.equal(ui.canRejectShownValue('website.goal.text', 'Vi vil ha flere kunder og…'), false);
+  assert.equal(ui.canRejectShownValue('business.companyName', 'Eksempel Bakeri', true), false);
+  assert.equal(ui.canRejectShownValue('business.companyName', '   '), false);
+  assert.equal(ui.canRejectShownValue('business.openingHours', 'Man-fre 08-16'), false);
+  assert.equal(ui.canRejectShownValue('business.language', 'norsk'), false);
+  assert.equal(ui.canRejectShownValue('website.sections', 'Hjem'), false);
+});
+
+test('a text line shows Avvis for a whole string, not for a clipped one or an opening hours line', () => {
+  const render = (line) =>
+    renderToStaticMarkup(createElement(ui.WorkshopGuideLineReview, { clientId: client.id, line, onSaved() {} }));
+  assert.match(render({ fieldPath: 'business.companyName', status: 'filled', value: 'Eksempel Bakeri' }), />Avvis</);
+  const clipped = render({ fieldPath: 'business.businessWhat', status: 'filled', value: `${'ord '.repeat(30).trim()}…` });
+  assert.equal(clipped.includes('>Avvis<'), false);
+  assert.match(clipped, />Bekreft</);
+  const hours = render({ fieldPath: 'business.openingHours', status: 'filled', value: 'Man-fre 08-16' });
+  assert.equal(hours.includes('>Avvis<'), false);
+  assert.match(hours, />Bekreft</);
+  assert.equal(hours.includes('>Ingen<'), false);
 });
 
 test('a choice line shows Bekreft only, a list line also Ingen, never Avvis, and an open one has no typed text', () => {
@@ -274,10 +315,14 @@ test('a choice line shows Bekreft only, a list line also Ingen, never Avvis, and
   const open = render({ fieldPath: 'website.domain.setup', status: 'open' });
   assert.equal(open.includes('>Bekreft<'), false);
   assert.equal(open.includes('>Ingen<'), false);
+  // A choice line with no value has nothing to confirm: no empty row at all.
+  assert.equal(open, '');
   const openList = render({ fieldPath: 'website.sections', status: 'open' });
   assert.match(openList, />Ingen</);
-  const text = render({ fieldPath: 'business.name', status: 'filled', value: 'Eksempel Bakeri' });
+  assert.equal(openList.includes('>Bekreft<'), false);
+  const text = render({ fieldPath: 'business.companyName', status: 'filled', value: 'Eksempel Bakeri' });
   assert.match(text, />Avvis</);
+  assert.equal(text.includes('>Ingen<'), false);
 });
 
 test('a saved note or a reviewed line reads the needs list and the guide again', () => {
@@ -362,10 +407,10 @@ test('the checklist drops zero counts so an empty group stays open', () => {
   assert.equal(groups.images.done, false);
 });
 
-test('a need line counts as done only when checked or filled, and a received one says so', () => {
+test('a need line counts as done when filled, received or checked, and a received one says so', () => {
   const state = (status) => idx(ui.materialsChecklist([{ id: 'need.logo', title: 'Logo', status }])).logo;
   assert.equal(state('open').done, false);
-  assert.equal(state('received').done, false);
+  assert.equal(state('received').done, true);
   assert.equal(state('received').lines[0].note, 'Mottatt på e-post');
   assert.equal(state('checked').done, true);
   assert.equal(state('checked').lines[0].note, 'Avkrysset');
@@ -388,4 +433,18 @@ test('the Materialer component renders the four groups and the hint before data 
   assert.match(html, /data-materials-hint/);
   assert.match(html, /Noter dem i notatfeltet under\./);
   assert.equal(html.includes('Endringsliste'), false);
+});
+
+test('the guide is read, and read again after a note, only on step 2', () => {
+  assert.equal(ui.guideNeeded(1), false);
+  assert.equal(ui.guideNeeded(2), true);
+  assert.equal(ui.guideNeeded(3), false);
+  assert.equal(ui.refreshesAfterNote(1), false);
+  assert.equal(ui.refreshesAfterNote(2), true);
+  assert.equal(ui.refreshesAfterNote(3), false);
+  const page = read('app/pages/Admin/sections/WorkshopStepsPage.tsx');
+  assert.match(page, /useWorkshopGuide\(client\.id, guideNeeded\(step\)\)/);
+  assert.match(page, /if \(refreshesAfterNote\(step\)\) void refreshGuide\(\)/);
+  const hook = read('app/pages/Admin/sections/useWorkshopGuide.ts');
+  assert.match(hook, /if \(!enabled\) return undefined/);
 });

@@ -32,7 +32,7 @@ function clean(value: unknown) {
 
 function lineDone(id: string, status: string) {
   if (id.startsWith('have.')) return true;
-  if (id.startsWith('need.')) return status === 'filled' || status === 'checked';
+  if (id.startsWith('need.')) return status === 'filled' || status === 'received' || status === 'checked';
   return false;
 }
 

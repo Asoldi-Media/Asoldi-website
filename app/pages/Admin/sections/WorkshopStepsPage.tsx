@@ -11,6 +11,8 @@ import { WorkshopMaterials } from './WorkshopMaterials';
 import { WorkshopGuideLineReview } from './WorkshopGuideLineReview';
 import {
   guideCountsText,
+  guideNeeded,
+  refreshesAfterNote,
   toSections,
   toStaffBox,
   useWorkshopGuide,
@@ -397,7 +399,7 @@ export function WorkshopStepsPage({ client, step, onStep, onClose, onClient, onD
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const closeRef = useRef<() => void>(() => {});
-  const { guide, loading: guideLoading, error: guideError, load: loadGuide } = useWorkshopGuide(client.id);
+  const { guide, loading: guideLoading, error: guideError, load: loadGuide } = useWorkshopGuide(client.id, guideNeeded(step));
   const [refreshKey, setRefreshKey] = useState(0);
   // The needs list and the guide both depend on what was just saved, so both are read again.
   const refreshGuide = useCallback(async () => {
@@ -429,7 +431,7 @@ export function WorkshopStepsPage({ client, step, onStep, onClose, onClient, onD
       if ((data as { client?: SalesClient }).client) onClient((data as { client: SalesClient }).client);
       setDrafts((prev) => ({ ...prev, [kind]: '' }));
       setFiles((prev) => ({ ...prev, [kind]: [] }));
-      void refreshGuide();
+      if (refreshesAfterNote(step)) void refreshGuide();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Kunne ikke lagre notatet.');
     } finally {
