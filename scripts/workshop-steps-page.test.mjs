@@ -45,8 +45,11 @@ if (stepsExists) {
       loader: 'tsx',
       contents: [
         "export { WorkshopStepsPage } from './app/pages/Admin/sections/WorkshopStepsPage';",
-        "export { WorkshopGuideLineReview, reviewActionsFor } from './app/pages/Admin/sections/WorkshopGuideLineReview';",
+        "export { WorkshopGuideLineReview, reviewActionsFor, canRejectShownValue } from './app/pages/Admin/sections/WorkshopGuideLineReview';",
         "export { MeetingScriptAside } from './app/components/MeetingScriptAside';",
+        "export { guideNeeded, refreshesAfterNote } from './app/pages/Admin/sections/useWorkshopGuide';",
+        "export { materialsChecklist } from './app/pages/Admin/sections/materialsChecklist';",
+        "export { WorkshopMaterials } from './app/pages/Admin/sections/WorkshopMaterials';",
       ].join('\n'),
     },
     bundle: true,
@@ -106,7 +109,7 @@ test('the steps page mounts the question aside with the guide, the needs list an
   assert.match(src, /<MeetingScriptAside/);
   assert.match(src, /title="Spørsmål til workshop"/);
   assert.match(src, /useWorkshopGuide\(/);
-  assert.match(src, /<WorkshopNeedsPanel clientId=/);
+  assert.match(src, /<WorkshopMaterials clientId=/);
   assert.match(src, /<WorkshopIterationLog/);
   assert.match(src, /\/workshop\/notes/);
   assert.match(src, /guideCountsText\(/);
@@ -138,13 +141,17 @@ test('step 1 shows the client summary and contact facts with the three step labe
   assert.match(html, />Neste</);
 });
 
-test('step 2 has the needs list, the field status, a notes box and the guide aside', () => {
+test('step 2 has the Materialer checklist, its hint, the workshop notes box and the guide aside', () => {
   const html = renderPage(2);
-  assert.match(html, /Workshop-behov|Henter/);
-  assert.match(html, /data-field-status/);
+  assert.match(html, /data-materials/);
+  assert.match(html, />Materialer</);
+  assert.match(html, /data-materials-hint/);
+  assert.match(html, /data-guide-aside/);
   assert.match(html, /data-note-box="workshop"/);
   assert.match(html, /Første notat/);
-  assert.match(html, /data-guide-aside/);
+  assert.ok(html.indexOf('data-materials') < html.indexOf('data-note-box="workshop"'));
+  assert.equal(html.includes('data-field-status'), false);
+  assert.equal(html.includes('Workshop-behov'), false);
 });
 
 test('step 3 has the iteration log, an iteration note box and the summary actions', () => {
@@ -163,7 +170,7 @@ test('a guide line shows confirm, reject and none actions through the aside foot
       sections: [{
         title: 'Bli kjent',
         lines: [
-          { text: 'Hva heter firmaet?', fieldPath: 'business.name', status: 'filled', value: 'Eksempel Bakeri', source: 'kundekort' },
+          { text: 'Hva heter firmaet?', fieldPath: 'business.companyName', status: 'filled', value: 'Eksempel Bakeri', source: 'kundekort' },
           { text: 'Hvilken bransje?', fieldPath: 'business.industry', status: 'open' },
           { text: 'Les høyt', status: 'open' },
         ],
@@ -175,7 +182,8 @@ test('a guide line shows confirm, reject and none actions through the aside foot
   assert.match(html, /data-line-review="brief"/);
   assert.match(html, />Bekreft</);
   assert.match(html, />Avvis</);
-  assert.match(html, />Ingen</);
+  // Ingen is read back on list fields only, so a text line has none.
+  assert.equal(html.includes('>Ingen<'), false);
   // A line without a field path gets no controls.
   assert.equal(html.split('data-line-review').length - 1, 2);
 });
@@ -248,11 +256,50 @@ test('choice and list fields can only be confirmed as they stand or cleared', ()
   }
 });
 
-test('plain text fields keep Avvis and typed text', () => {
-  for (const path of ['business.name', 'business.industry', 'website.goal.text']) {
+const PLAIN_PATHS = [
+  'business.companyName', 'business.industry', 'business.orgNumber', 'business.email', 'business.phone',
+  'business.businessWhat', 'business.audience', 'business.tone',
+  'website.goal.text', 'website.goal.url', 'website.domain.name',
+];
+const SHAPED_PATHS = ['business.address', 'business.onlineOnly', 'business.openingHours', 'business.socials', 'business.language'];
+
+test('plain string fields keep Avvis and typed text, and no text field offers Ingen', () => {
+  for (const path of PLAIN_PATHS) {
     const actions = ui.reviewActionsFor(path);
-    assert.deepEqual(actions, { kind: 'text', accept: true, reject: true, none: true, freeText: true });
+    assert.deepEqual(actions, { kind: 'text', accept: true, reject: true, none: false, freeText: true }, path);
   }
+});
+
+test('object, boolean and label fields can be confirmed but never rejected or cleared', () => {
+  for (const path of SHAPED_PATHS) {
+    const actions = ui.reviewActionsFor(path);
+    assert.deepEqual(actions, { kind: 'text', accept: true, reject: false, none: false, freeText: true }, path);
+  }
+});
+
+test('Avvis is offered only for a whole plain string that is shown unclipped', () => {
+  assert.equal(ui.canRejectShownValue('business.companyName', 'Eksempel Bakeri'), true);
+  assert.equal(ui.canRejectShownValue('website.goal.text', 'x'.repeat(119)), true);
+  assert.equal(ui.canRejectShownValue('website.goal.text', 'x'.repeat(120)), false);
+  assert.equal(ui.canRejectShownValue('website.goal.text', 'Vi vil ha flere kunder og…'), false);
+  assert.equal(ui.canRejectShownValue('business.companyName', 'Eksempel Bakeri', true), false);
+  assert.equal(ui.canRejectShownValue('business.companyName', '   '), false);
+  assert.equal(ui.canRejectShownValue('business.openingHours', 'Man-fre 08-16'), false);
+  assert.equal(ui.canRejectShownValue('business.language', 'norsk'), false);
+  assert.equal(ui.canRejectShownValue('website.sections', 'Hjem'), false);
+});
+
+test('a text line shows Avvis for a whole string, not for a clipped one or an opening hours line', () => {
+  const render = (line) =>
+    renderToStaticMarkup(createElement(ui.WorkshopGuideLineReview, { clientId: client.id, line, onSaved() {} }));
+  assert.match(render({ fieldPath: 'business.companyName', status: 'filled', value: 'Eksempel Bakeri' }), />Avvis</);
+  const clipped = render({ fieldPath: 'business.businessWhat', status: 'filled', value: `${'ord '.repeat(30).trim()}…` });
+  assert.equal(clipped.includes('>Avvis<'), false);
+  assert.match(clipped, />Bekreft</);
+  const hours = render({ fieldPath: 'business.openingHours', status: 'filled', value: 'Man-fre 08-16' });
+  assert.equal(hours.includes('>Avvis<'), false);
+  assert.match(hours, />Bekreft</);
+  assert.equal(hours.includes('>Ingen<'), false);
 });
 
 test('a choice line shows Bekreft only, a list line also Ingen, never Avvis, and an open one has no typed text', () => {
@@ -268,21 +315,32 @@ test('a choice line shows Bekreft only, a list line also Ingen, never Avvis, and
   const open = render({ fieldPath: 'website.domain.setup', status: 'open' });
   assert.equal(open.includes('>Bekreft<'), false);
   assert.equal(open.includes('>Ingen<'), false);
+  // A choice line with no value has nothing to confirm: no empty row at all.
+  assert.equal(open, '');
   const openList = render({ fieldPath: 'website.sections', status: 'open' });
   assert.match(openList, />Ingen</);
-  const text = render({ fieldPath: 'business.name', status: 'filled', value: 'Eksempel Bakeri' });
+  assert.equal(openList.includes('>Bekreft<'), false);
+  const text = render({ fieldPath: 'business.companyName', status: 'filled', value: 'Eksempel Bakeri' });
   assert.match(text, />Avvis</);
+  assert.equal(text.includes('>Ingen<'), false);
 });
 
 test('a saved note or a reviewed line reads the needs list and the guide again', () => {
   const page = read('app/pages/Admin/sections/WorkshopStepsPage.tsx');
-  assert.match(page, /<WorkshopNeedsPanel clientId=\{client\.id\} refreshKey=\{refreshKey\}/);
+  assert.match(page, /<WorkshopMaterials clientId=\{client\.id\} refreshKey=\{refreshKey\}/);
   assert.match(page, /void refreshGuide\(\)/);
+  assert.match(page, /\/workshop\/notes/);
+  assert.match(page, /form\.append\('kind', kind\)/);
+  assert.match(page, /<NoteBox kind="workshop"/);
+  assert.match(page, /setRefreshKey\(\(value\) => value \+ 1\);\s*await loadGuide\(\)/);
   assert.match(page, /onSaved=\{onReviewed\}/);
   assert.match(page, /onReviewed=\{refreshGuide\}/);
   const needs = read('app/pages/Admin/sections/WorkshopNeedsPanel.tsx');
   assert.match(needs, /refreshKey\?: number/);
   assert.match(needs, /\[load, refreshKey\]/);
+  const materials = read('app/pages/Admin/sections/WorkshopMaterials.tsx');
+  assert.match(materials, /refreshKey\?: number|refreshKey = 0/);
+  assert.match(materials, /\[load, refreshKey\]/);
 });
 
 test('the guide hook applies only the latest response and nothing after unmount', () => {
@@ -292,4 +350,101 @@ test('the guide hook applies only the latest response and nothing after unmount'
   assert.match(hook, /alive\.current = false/);
   assert.match(hook, /if \(current\(\)\) setGuide\(/);
   assert.match(hook, /if \(current\(\)\) setLoading\(false\)/);
+});
+
+const idx = (rows) => Object.fromEntries(rows.map((row) => [row.key, row]));
+
+test('the checklist always gives four open groups in a fixed order, also without lines', () => {
+  for (const input of [undefined, null, [], 'x', [null, 3, {}]]) {
+    const groups = ui.materialsChecklist(input);
+    assert.deepEqual(groups.map((g) => g.key), ['logo', 'products', 'images', 'hours']);
+    assert.deepEqual(groups.map((g) => g.label), ['Logo', 'Produkter', 'Bilder', 'Åpningstider']);
+    assert.equal(groups.every((g) => g.done === false && g.lines.length === 0), true);
+  }
+});
+
+test('the checklist marks every group done when the have lines are present', () => {
+  const groups = ui.materialsChecklist([
+    { id: 'have.logo', title: 'Logo mottatt', detail: '', status: 'filled' },
+    { id: 'have.product-count', title: 'Produkter', detail: '5', status: 'filled' },
+    { id: 'have.media-count', title: 'Bilder', detail: '3', status: 'filled' },
+    { id: 'have.opening-hours', title: 'Åpningstider satt', detail: '', status: 'filled' },
+  ]);
+  assert.equal(groups.every((g) => g.done), true);
+  assert.equal(idx(groups).products.lines[0].text, 'Produkter: 5');
+});
+
+test('the checklist keeps every group open when only need and heard lines exist', () => {
+  const groups = ui.materialsChecklist([
+    { id: 'need.logo', title: 'Mangler logo', status: 'open' },
+    { id: 'need.products', title: 'Mangler produkter', status: 'open' },
+    { id: 'need.media', title: 'Mangler bilder', status: 'open' },
+    { id: 'heard.hours', title: 'Åpningstider nevnt', status: 'open' },
+  ]);
+  assert.equal(groups.some((g) => g.done), false);
+  assert.equal(groups.every((g) => g.lines.length === 1), true);
+});
+
+test('the checklist leaves out domain lines and unknown lines', () => {
+  const groups = ui.materialsChecklist([
+    { id: 'have.domain', title: 'Domene', status: 'filled' },
+    { id: 'need.domain', title: 'Mangler domene', status: 'open' },
+    { id: 'unknown.x', title: 'Ukjent', status: 'open' },
+    { title: 'Uten id' },
+  ]);
+  assert.equal(groups.flatMap((g) => g.lines).length, 0);
+});
+
+test('the checklist drops zero counts so an empty group stays open', () => {
+  const groups = idx(ui.materialsChecklist([
+    { id: 'have.product-count', title: 'Produkter', detail: '0', status: 'filled' },
+    { id: 'have.media-count', title: 'Bilder', detail: '0', status: 'filled' },
+    { id: 'have.maker-uploads', title: 'Opplastinger', detail: '0', status: 'filled' },
+  ]));
+  assert.equal(groups.products.lines.length, 0);
+  assert.equal(groups.products.done, false);
+  assert.equal(groups.images.lines.length, 0);
+  assert.equal(groups.images.done, false);
+});
+
+test('a need line counts as done when filled, received or checked, and a received one says so', () => {
+  const state = (status) => idx(ui.materialsChecklist([{ id: 'need.logo', title: 'Logo', status }])).logo;
+  assert.equal(state('open').done, false);
+  assert.equal(state('received').done, true);
+  assert.equal(state('received').lines[0].note, 'Mottatt på e-post');
+  assert.equal(state('checked').done, true);
+  assert.equal(state('checked').lines[0].note, 'Avkrysset');
+  assert.equal(state('filled').done, true);
+});
+
+test('a group with a have line and an open need line is not done', () => {
+  const group = idx(ui.materialsChecklist([
+    { id: 'have.media-count', title: 'Bilder', detail: '2' },
+    { id: 'need.media', title: 'Mangler bilder', status: 'open' },
+  ])).images;
+  assert.equal(group.lines.length, 2);
+  assert.equal(group.done, false);
+});
+
+test('the Materialer component renders the four groups and the hint before data arrives', () => {
+  const html = renderToStaticMarkup(createElement(ui.WorkshopMaterials, { clientId: client.id }));
+  assert.match(html, /Henter/);
+  for (const label of ['Logo', 'Produkter', 'Bilder', 'Åpningstider']) assert.match(html, new RegExp(label));
+  assert.match(html, /data-materials-hint/);
+  assert.match(html, /Noter dem i notatfeltet under\./);
+  assert.equal(html.includes('Endringsliste'), false);
+});
+
+test('the guide is read, and read again after a note, only on step 2', () => {
+  assert.equal(ui.guideNeeded(1), false);
+  assert.equal(ui.guideNeeded(2), true);
+  assert.equal(ui.guideNeeded(3), false);
+  assert.equal(ui.refreshesAfterNote(1), false);
+  assert.equal(ui.refreshesAfterNote(2), true);
+  assert.equal(ui.refreshesAfterNote(3), false);
+  const page = read('app/pages/Admin/sections/WorkshopStepsPage.tsx');
+  assert.match(page, /useWorkshopGuide\(client\.id, guideNeeded\(step\)\)/);
+  assert.match(page, /if \(refreshesAfterNote\(step\)\) void refreshGuide\(\)/);
+  const hook = read('app/pages/Admin/sections/useWorkshopGuide.ts');
+  assert.match(hook, /if \(!enabled\) return undefined/);
 });

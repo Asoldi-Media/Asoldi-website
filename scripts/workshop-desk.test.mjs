@@ -226,7 +226,7 @@ test('hover uses that meeting id, never meetings[0]', () => {
 test('T06 mounts T01 needs, T02 inbox, and T07 actions; Forespørsler is a header dropdown', () => {
   const adminSrc = readNearby('../app/pages/Admin/sections/AdminBoardSection.tsx');
   assert.equal(adminSrc.includes('<WorkshopNeedsPanel'), false);
-  assert.match(readNearby('../app/pages/Admin/sections/WorkshopStepsPage.tsx'), /<WorkshopNeedsPanel/);
+  assert.match(readNearby('../app/pages/Admin/sections/WorkshopStepsPage.tsx'), /<WorkshopMaterials/);
   assert.match(adminSrc, /AdminRequestInbox/);
   assert.match(adminSrc, /data-admin-card-actions/);
   assert.match(adminSrc, /WorkshopAdminActionRow/);

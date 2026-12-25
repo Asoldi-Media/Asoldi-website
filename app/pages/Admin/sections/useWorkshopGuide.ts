@@ -85,7 +85,17 @@ export function toStaffBox(guide: WorkshopGuide): ScriptSection | null {
   };
 }
 
-export function useWorkshopGuide(clientId: string) {
+/** The guide is read only while the page that shows it (step 2) is open. */
+export function guideNeeded(step: number) {
+  return step === 2;
+}
+
+/** A saved note changes the needs list and the guide only on the step that shows them. */
+export function refreshesAfterNote(step: number) {
+  return guideNeeded(step);
+}
+
+export function useWorkshopGuide(clientId: string, enabled = true) {
   const [guide, setGuide] = useState<WorkshopGuide | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -124,12 +134,13 @@ export function useWorkshopGuide(clientId: string) {
   }, [clientId]);
 
   useEffect(() => {
+    if (!enabled) return undefined;
     void load();
     return () => {
       // A response that arrives after a newer request or after unmount is dropped.
       requestId.current += 1;
     };
-  }, [load]);
+  }, [load, enabled]);
 
   return { guide, loading, error, load };
 }
