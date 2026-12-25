@@ -25,6 +25,7 @@ import {
   normalizeClientSearchText,
 } from '../clientSearch';
 import { AdminCardComms } from './AdminCardComms';
+import { clearThreadUnread, iterationSearchParams } from '../../../../lib/admin-comms.js';
 import { AdminRequestInbox } from './AdminRequestInbox';
 import { ClientRecordingsPanel } from './ClientRecordingsPanel';
 import { FirefliesKnockStrip, useKnockTitle } from './FirefliesKnockStrip';
@@ -360,6 +361,8 @@ function AdminBoardCard({
   onClient,
   onSteg,
   onIteration,
+  onThreadOpened,
+  onThreadLoaded,
   thread,
 }: {
   client: SalesClient;
@@ -369,6 +372,8 @@ function AdminBoardCard({
   onClient: (client: SalesClient) => void;
   onSteg: () => void;
   onIteration: () => void;
+  onThreadOpened: (clientId: string) => void;
+  onThreadLoaded: (clientId: string) => void;
   thread?: ThreadSummary;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -425,7 +430,13 @@ function AdminBoardCard({
             <WorkshopAdminActionRow client={client} onClient={onClient} />
           </div>
           <StepsButton onClick={onSteg} />
-          <AdminCardComms client={client} unread={thread?.unreadForAdmin || 0} onIteration={onIteration} />
+          <AdminCardComms
+          client={client}
+          unread={thread?.unreadForAdmin || 0}
+          onIteration={onIteration}
+          onThreadOpened={onThreadOpened}
+          onThreadLoaded={onThreadLoaded}
+        />
           <div className="flex items-center justify-between gap-2 mt-auto pt-1">
             <button
               type="button"
@@ -464,6 +475,8 @@ function AdminFocusCard({
   onClient,
   onSteg,
   onIteration,
+  onThreadOpened,
+  onThreadLoaded,
 }: {
   entry: AdminFocusEntry;
   pager: React.ReactNode;
@@ -472,6 +485,8 @@ function AdminFocusCard({
   onClient: (client: SalesClient) => void;
   onSteg: () => void;
   onIteration: () => void;
+  onThreadOpened: (clientId: string) => void;
+  onThreadLoaded: (clientId: string) => void;
 }) {
   const { client } = entry;
   const [detailsOpen, setDetailsOpen] = useState(true);
@@ -536,7 +551,13 @@ function AdminFocusCard({
 
         <StepsButton onClick={onSteg} />
 
-        <AdminCardComms client={client} unread={thread?.unreadForAdmin || 0} onIteration={onIteration} />
+        <AdminCardComms
+          client={client}
+          unread={thread?.unreadForAdmin || 0}
+          onIteration={onIteration}
+          onThreadOpened={onThreadOpened}
+          onThreadLoaded={onThreadLoaded}
+        />
 
         <div className="rounded-xl border border-white/10 bg-black/20 p-2.5">
           <button
@@ -657,6 +678,14 @@ export function AdminBoardSection({ active = true }: { active?: boolean } = {}) 
     }
   }, []);
 
+  // Opening a thread marks it read on the server, so the shown count clears at once.
+  const clearThreadBadge: (clientId: string) => void = useCallback((clientId: string) => {
+    setThreadMap((prev) => clearThreadUnread(prev, clientId) as Record<string, ThreadSummary>);
+  }, []);
+  const refreshThreadList: (clientId: string) => void = useCallback((_clientId: string) => {
+    void loadThreads();
+  }, [loadThreads]);
+
   useEffect(() => {
     void loadInboxStatus();
   }, [loadInboxStatus]);
@@ -704,6 +733,11 @@ export function AdminBoardSection({ active = true }: { active?: boolean } = {}) 
     next.set('steg', id);
     next.set('trinn', String(step));
     setSearchParams(next, { replace: true });
+  }
+
+  function openIteration(id: string) {
+    const next = iterationSearchParams(searchParams, id);
+    if (next) setSearchParams(next, { replace: true });
   }
 
   function setStepsStep(step: WorkshopStep) {
@@ -1031,7 +1065,9 @@ export function AdminBoardSection({ active = true }: { active?: boolean } = {}) 
                   thread={threadMap[entry.id]}
                   onClient={replaceClient}
                   onSteg={() => openSteps(entry.id)}
-                  onIteration={() => openSteps(entry.id, 3)}
+                  onIteration={() => openIteration(entry.id)}
+                  onThreadOpened={clearThreadBadge}
+                  onThreadLoaded={refreshThreadList}
                 />
               )}
             />
@@ -1093,7 +1129,9 @@ export function AdminBoardSection({ active = true }: { active?: boolean } = {}) 
                     onOpen={() => showOnBoard(client.id)}
                     onClient={replaceClient}
                     onSteg={() => openSteps(client.id)}
-                    onIteration={() => openSteps(client.id, 3)}
+                    onIteration={() => openIteration(client.id)}
+                    onThreadOpened={clearThreadBadge}
+                    onThreadLoaded={refreshThreadList}
                     thread={threadMap[client.id]}
                   />
                 ))}
@@ -1122,6 +1160,9 @@ export function AdminBoardSection({ active = true }: { active?: boolean } = {}) 
           onStep={setStepsStep}
           onClose={closeSteps}
           onClient={replaceClient}
+          unread={Number(threadMap[stepsClient.id]?.unreadForAdmin) || 0}
+          onThreadOpened={clearThreadBadge}
+          onThreadLoaded={refreshThreadList}
           onDeskEmail={(template) => navigate(
             `/sales/email?clientId=${encodeURIComponent(stepsClient.id)}&template=${encodeURIComponent(template)}&from=admin`,
           )}

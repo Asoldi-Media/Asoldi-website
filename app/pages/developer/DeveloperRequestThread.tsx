@@ -65,6 +65,8 @@ type PanelProps = {
   kindFilter?: ThreadKindFilter;
   /** Replaces the default heading; an empty string hides it. */
   heading?: string;
+  /** Called once, after the first successful read of the thread. */
+  onLoaded?: () => void;
 };
 
 function formatWhen(value = '') {
@@ -85,7 +87,11 @@ function isImageFile(file: ThreadFile) {
 async function parseResponse(response: Response) {
   const data = await response.json().catch(() => ({} as Record<string, unknown>));
   if (!response.ok) {
-    throw new Error(String((data as { message?: string }).message || `Forespørsel feilet (${response.status})`));
+    const failure = new Error(
+      String((data as { message?: string }).message || `Forespørsel feilet (${response.status})`),
+    ) as Error & { status?: number };
+    failure.status = response.status;
+    throw failure;
   }
   return data;
 }
@@ -123,6 +129,7 @@ export function RequestThreadPanel({
   extraMessages = [],
   kindFilter = 'all',
   heading,
+  onLoaded,
 }: PanelProps) {
   const [thread, setThread] = useState<ThreadPayload | null>(null);
   const [text, setText] = useState('');
@@ -131,6 +138,9 @@ export function RequestThreadPanel({
     makerRunId ? 'maker' : 'client-uploads'
   );
   const destinationTouched = useRef(false);
+  const loadedNotified = useRef(false);
+  const onLoadedRef = useRef(onLoaded);
+  onLoadedRef.current = onLoaded;
   const headersRef = useRef(authHeaders);
   headersRef.current = authHeaders;
   const [busy, setBusy] = useState(false);
@@ -146,6 +156,10 @@ export function RequestThreadPanel({
     if (!salesClientId) return;
     const next = await fetchThread(salesClientId, headersRef.current);
     setThread(next);
+    if (!loadedNotified.current) {
+      loadedNotified.current = true;
+      onLoadedRef.current?.();
+    }
     if (!destinationTouched.current && next.recommendedDestination) {
       setDestination(next.recommendedDestination);
     }

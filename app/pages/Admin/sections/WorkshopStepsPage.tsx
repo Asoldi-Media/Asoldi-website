@@ -3,7 +3,7 @@ import { Check, Loader2, Mail, Paperclip, Phone, UserRound } from 'lucide-react'
 import { MeetingScriptAside, type ScriptLine } from '../../../components/MeetingScriptAside';
 import { API, authHeaders, salesAuthHeaders, type SalesClient } from '../shared';
 import { RequestThreadPanel } from '../../developer/DeveloperRequestThread';
-import { lastThreadMessages } from '../../../../lib/admin-comms.js';
+import { hasMessageThread, hasUnread, lastThreadMessages, unreadCountLabel } from '../../../../lib/admin-comms.js';
 import { useClientThread } from './useClientThread';
 import { formatActionFormatLabel, SALES_ACTION_TIMEZONE } from '../../../../lib/sales-next-actions.js';
 import { getWorkshopAction, workshopInvitesClient } from '../../../../lib/workshop-action-shared.js';
@@ -33,6 +33,12 @@ type Props = {
   onClient: (client: SalesClient) => void;
   /** Opens the mail desk for this client with the given template. */
   onDeskEmail?: (template: string) => void;
+  /** Unread messages for this client, from the request list the page already has. */
+  unread?: number;
+  /** The messages were asked for: the server marks them read, so the count can clear. */
+  onThreadOpened?: (clientId: string) => void;
+  /** The messages were read: the request list can be refreshed. */
+  onThreadLoaded?: (clientId: string) => void;
 };
 
 const STEPS: { step: WorkshopStep; label: string }[] = [
@@ -300,18 +306,49 @@ function formatMessageWhen(value = '') {
   });
 }
 
-/** The last three messages between developer and sales, read-only, for the iteration meeting. */
-function MeetingMessages({ client }: { client: SalesClient }) {
+/**
+ * The last three messages between developer and sales, read-only, for the iteration
+ * meeting. Reading a thread as admin marks it read, so nothing is read until the person
+ * asks. SSU clients have no thread.
+ */
+function MeetingMessages({
+  client,
+  unread,
+  onThreadOpened,
+  onThreadLoaded,
+}: {
+  client: SalesClient;
+  unread: number;
+  onThreadOpened?: (clientId: string) => void;
+  onThreadLoaded?: (clientId: string) => void;
+}) {
   const [open, setOpen] = useState(false);
-  const { messages, loading, error } = useClientThread(client.id, !open);
+  const [asked, setAsked] = useState(false);
+  const available = hasMessageThread(client);
+  const { messages, loading, error } = useClientThread(
+    client.id,
+    available && asked && !open,
+    () => onThreadLoaded?.(client.id),
+  );
+  if (!available) return null;
   const recent = lastThreadMessages(messages);
+
+  function ask() {
+    onThreadOpened?.(client.id);
+    setAsked(true);
+  }
+  function togglePanel() {
+    if (!open) onThreadOpened?.(client.id);
+    setOpen((value) => !value);
+  }
+
   return (
     <section className={CARD} data-step-messages>
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-sm font-semibold text-white">Meldinger</h3>
         <button
           type="button"
-          onClick={() => setOpen((value) => !value)}
+          onClick={togglePanel}
           aria-expanded={open}
           data-open-messages-link
           className="text-xs text-[#FF5B00] hover:underline"
@@ -327,7 +364,24 @@ function MeetingMessages({ client }: { client: SalesClient }) {
             authHeaders={authHeaders()}
             allowCommit={false}
             heading=""
+            onLoaded={() => onThreadLoaded?.(client.id)}
           />
+        </div>
+      ) : !asked ? (
+        <div className="mt-2">
+          <button
+            type="button"
+            onClick={ask}
+            data-show-latest-messages
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 text-white text-xs hover:bg-white/15"
+          >
+            Vis siste meldinger
+            {hasUnread(unread) ? (
+              <span className="px-1.5 rounded-full text-[10px] tabular-nums bg-[#FF5B00] text-white" data-thread-unread={unread}>
+                {unreadCountLabel(unread)}
+              </span>
+            ) : null}
+          </button>
         </div>
       ) : (
         <div className="mt-2 space-y-1.5">
@@ -370,6 +424,9 @@ function AfterWorkshopStep({
   client,
   onClient,
   onDeskEmail,
+  unread,
+  onThreadOpened,
+  onThreadLoaded,
   text,
   files,
   onText,
@@ -378,6 +435,9 @@ function AfterWorkshopStep({
   client: SalesClient;
   onClient: (client: SalesClient) => void;
   onDeskEmail?: (template: string) => void;
+  unread: number;
+  onThreadOpened?: (clientId: string) => void;
+  onThreadLoaded?: (clientId: string) => void;
   text: string;
   files: File[];
   onText: (value: string) => void;
@@ -429,7 +489,7 @@ function AfterWorkshopStep({
           <WorkshopIterationLog client={client} canMarkDone onClient={onClient} />
         </div>
       </section>
-      <MeetingMessages client={client} />
+      <MeetingMessages client={client} unread={unread} onThreadOpened={onThreadOpened} onThreadLoaded={onThreadLoaded} />
       <NoteBox kind="iteration" client={client} text={text} files={files} onText={onText} onFiles={onFiles} />
       <section className={CARD}>
         <h3 className="text-sm font-semibold text-white">Sammendrag og handlinger</h3>
@@ -476,7 +536,17 @@ function AfterWorkshopStep({
 }
 
 /** Full-screen steps for one admin client: Kundekort, Workshopnotater, Etter workshop. */
-export function WorkshopStepsPage({ client, step, onStep, onClose, onClient, onDeskEmail }: Props) {
+export function WorkshopStepsPage({
+  client,
+  step,
+  onStep,
+  onClose,
+  onClient,
+  onDeskEmail,
+  unread = 0,
+  onThreadOpened,
+  onThreadLoaded,
+}: Props) {
   const [drafts, setDrafts] = useState<Record<NoteKind, string>>({ workshop: '', iteration: '' });
   const [files, setFiles] = useState<Record<NoteKind, File[]>>({ workshop: [], iteration: [] });
   const [saving, setSaving] = useState(false);
@@ -603,6 +673,9 @@ export function WorkshopStepsPage({ client, step, onStep, onClose, onClient, onD
               client={client}
               onClient={onClient}
               onDeskEmail={onDeskEmail}
+              unread={unread}
+              onThreadOpened={onThreadOpened}
+              onThreadLoaded={onThreadLoaded}
               text={drafts.iteration}
               files={files.iteration}
               onText={(value) => setDrafts((prev) => ({ ...prev, iteration: value }))}
