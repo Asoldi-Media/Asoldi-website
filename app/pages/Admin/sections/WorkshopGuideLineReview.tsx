@@ -20,6 +20,36 @@ export function isInternalGuideLine(line: ScriptLine) {
   return line.dataSet === 'internal' || path.startsWith('internal.');
 }
 
+// Choice and list fields keep a stored value that differs from the text the guide shows, so
+// a typed or echoed value would never match. They can only be confirmed as they stand, or cleared.
+const CHOICE_PATHS = ['website.goal.category', 'website.domain.ownership', 'website.domain.setup'];
+const LIST_PATHS = [
+  'website.sections',
+  'website.pages.important',
+  'website.pages.new',
+  'website.routing.nav',
+  'website.edits',
+  'website.outOfScope',
+];
+
+export type ReviewActions = {
+  kind: 'choice' | 'list' | 'text';
+  /** Bekreft is offered when the line already has a value. */
+  accept: boolean;
+  /** Avvis sends the shown value, which only matches plain text fields. */
+  reject: boolean;
+  none: boolean;
+  /** A typed value may be sent with Bekreft. */
+  freeText: boolean;
+};
+
+export function reviewActionsFor(path: string): ReviewActions {
+  const clean = String(path || '').trim();
+  if (CHOICE_PATHS.includes(clean)) return { kind: 'choice', accept: true, reject: false, none: false, freeText: false };
+  if (LIST_PATHS.includes(clean)) return { kind: 'list', accept: true, reject: false, none: true, freeText: false };
+  return { kind: 'text', accept: true, reject: true, none: true, freeText: true };
+}
+
 /** Lists of people are edited on the client card, not here. */
 function editablePath(line: ScriptLine) {
   const path = String(line.fieldPath || '').trim();
@@ -39,6 +69,7 @@ async function readError(response: Response, fallback: string) {
 export function WorkshopGuideLineReview({ clientId, line, onSaved }: Props) {
   const path = editablePath(line);
   const internal = isInternalGuideLine(line);
+  const allowed = reviewActionsFor(path);
   const hasValue = Boolean(String(line.value || '').trim()) && !line.redacted;
   const [typing, setTyping] = useState(false);
   const [text, setText] = useState(hasValue ? String(line.value || '') : '');
@@ -120,12 +151,12 @@ export function WorkshopGuideLineReview({ clientId, line, onSaved }: Props) {
                 {spinner('accepted')}
                 Bekreft
               </button>
-            ) : (
+            ) : allowed.freeText ? (
               <button type="button" disabled={Boolean(busy)} onClick={() => setTyping((prev) => !prev)} className={BUTTON}>
                 Bekreft
               </button>
-            )}
-            {hasValue ? (
+            ) : null}
+            {hasValue && allowed.reject ? (
               <button
                 type="button"
                 disabled={Boolean(busy)}
@@ -136,12 +167,14 @@ export function WorkshopGuideLineReview({ clientId, line, onSaved }: Props) {
                 Avvis
               </button>
             ) : null}
-            <button type="button" disabled={Boolean(busy)} onClick={() => review('none')} className={BUTTON}>
-              {spinner('none')}
-              Ingen
-            </button>
+            {allowed.none ? (
+              <button type="button" disabled={Boolean(busy)} onClick={() => review('none')} className={BUTTON}>
+                {spinner('none')}
+                Ingen
+              </button>
+            ) : null}
           </div>
-          {typing && !hasValue ? (
+          {typing && !hasValue && allowed.freeText ? (
             <div className="flex flex-wrap items-center gap-1.5">
               <input
                 value={text}

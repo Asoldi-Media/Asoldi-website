@@ -27,6 +27,8 @@ export type WorkshopNeedsDocument = {
 
 type Props = {
   clientId: string;
+  /** Changing this number reads the list again. */
+  refreshKey?: number;
 };
 
 const BUCKETS: { id: WorkshopNeedBucket; title: string; hint: string }[] = [
@@ -50,7 +52,7 @@ function formatMailAt(value = '') {
   return new Date(ms).toLocaleString('nb-NO', { timeZone: 'Europe/Oslo' });
 }
 
-export function WorkshopNeedsPanel({ clientId }: Props) {
+export function WorkshopNeedsPanel({ clientId, refreshKey = 0 }: Props) {
   const [document, setDocument] = useState<WorkshopNeedsDocument | null>(null);
   const [loading, setLoading] = useState(false);
   const [savingId, setSavingId] = useState('');
@@ -85,7 +87,7 @@ export function WorkshopNeedsPanel({ clientId }: Props) {
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, refreshKey]);
 
   const patchLine = useCallback(async (lineId: string, body: { checked?: boolean; wording?: string }) => {
     const id = String(clientId || '').trim();

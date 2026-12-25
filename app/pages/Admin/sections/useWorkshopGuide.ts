@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ScriptSection } from '../../../components/MeetingScriptAside';
 import { API, salesAuthHeaders } from '../shared';
 
@@ -89,10 +89,22 @@ export function useWorkshopGuide(clientId: string) {
   const [guide, setGuide] = useState<WorkshopGuide | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const requestId = useRef(0);
+  const alive = useRef(true);
+
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
 
   const load = useCallback(async () => {
     const id = String(clientId || '').trim();
     if (!id) return;
+    requestId.current += 1;
+    const mine = requestId.current;
+    const current = () => alive.current && mine === requestId.current;
     setLoading(true);
     setError('');
     try {
@@ -103,16 +115,20 @@ export function useWorkshopGuide(clientId: string) {
       if (!response.ok) {
         throw new Error(payload.message || 'Kunne ikke hente workshop-guiden.');
       }
-      setGuide(payload as WorkshopGuide);
+      if (current()) setGuide(payload as WorkshopGuide);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Kunne ikke hente workshop-guiden.');
+      if (current()) setError(err instanceof Error ? err.message : 'Kunne ikke hente workshop-guiden.');
     } finally {
-      setLoading(false);
+      if (current()) setLoading(false);
     }
   }, [clientId]);
 
   useEffect(() => {
     void load();
+    return () => {
+      // A response that arrives after a newer request or after unmount is dropped.
+      requestId.current += 1;
+    };
   }, [load]);
 
   return { guide, loading, error, load };

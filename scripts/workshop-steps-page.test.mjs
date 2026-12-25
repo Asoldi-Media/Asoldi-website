@@ -45,7 +45,7 @@ if (stepsExists) {
       loader: 'tsx',
       contents: [
         "export { WorkshopStepsPage } from './app/pages/Admin/sections/WorkshopStepsPage';",
-        "export { WorkshopGuideLineReview } from './app/pages/Admin/sections/WorkshopGuideLineReview';",
+        "export { WorkshopGuideLineReview, reviewActionsFor } from './app/pages/Admin/sections/WorkshopGuideLineReview';",
         "export { MeetingScriptAside } from './app/components/MeetingScriptAside';",
       ].join('\n'),
     },
@@ -224,4 +224,72 @@ test('the shared aside keeps its look when no footer is given', () => {
   );
   assert.match(html, /Hva heter firmaet\?/);
   assert.equal(html.includes('data-line-review'), false);
+});
+
+const CHOICE_PATHS = ['website.goal.category', 'website.domain.ownership', 'website.domain.setup'];
+const LIST_PATHS = [
+  'website.sections',
+  'website.pages.important',
+  'website.pages.new',
+  'website.routing.nav',
+  'website.edits',
+  'website.outOfScope',
+];
+
+test('choice and list fields can only be confirmed as they stand or cleared', () => {
+  for (const path of [...CHOICE_PATHS, ...LIST_PATHS]) {
+    const actions = ui.reviewActionsFor(path);
+    assert.equal(actions.reject, false, `${path} must not offer Avvis`);
+    assert.equal(actions.freeText, false, `${path} must not offer typed text`);
+    assert.equal(actions.accept, true, path);
+    // The server only reads a stored "none" on list fields, so a choice field gets no such button.
+    assert.equal(actions.none, LIST_PATHS.includes(path), path);
+    assert.equal(actions.kind, CHOICE_PATHS.includes(path) ? 'choice' : 'list');
+  }
+});
+
+test('plain text fields keep Avvis and typed text', () => {
+  for (const path of ['business.name', 'business.industry', 'website.goal.text']) {
+    const actions = ui.reviewActionsFor(path);
+    assert.deepEqual(actions, { kind: 'text', accept: true, reject: true, none: true, freeText: true });
+  }
+});
+
+test('a choice line shows Bekreft only, a list line also Ingen, never Avvis, and an open one has no typed text', () => {
+  const render = (line) =>
+    renderToStaticMarkup(createElement(ui.WorkshopGuideLineReview, { clientId: client.id, line, onSaved() {} }));
+  const filled = render({ fieldPath: 'website.goal.category', status: 'filled', value: 'Ringe oss' });
+  assert.match(filled, />Bekreft</);
+  assert.equal(filled.includes('>Ingen<'), false);
+  assert.equal(filled.includes('>Avvis<'), false);
+  const list = render({ fieldPath: 'website.sections', status: 'filled', value: 'Hjem, Kontakt' });
+  assert.match(list, />Ingen</);
+  assert.equal(list.includes('>Avvis<'), false);
+  const open = render({ fieldPath: 'website.domain.setup', status: 'open' });
+  assert.equal(open.includes('>Bekreft<'), false);
+  assert.equal(open.includes('>Ingen<'), false);
+  const openList = render({ fieldPath: 'website.sections', status: 'open' });
+  assert.match(openList, />Ingen</);
+  const text = render({ fieldPath: 'business.name', status: 'filled', value: 'Eksempel Bakeri' });
+  assert.match(text, />Avvis</);
+});
+
+test('a saved note or a reviewed line reads the needs list and the guide again', () => {
+  const page = read('app/pages/Admin/sections/WorkshopStepsPage.tsx');
+  assert.match(page, /<WorkshopNeedsPanel clientId=\{client\.id\} refreshKey=\{refreshKey\}/);
+  assert.match(page, /void refreshGuide\(\)/);
+  assert.match(page, /onSaved=\{onReviewed\}/);
+  assert.match(page, /onReviewed=\{refreshGuide\}/);
+  const needs = read('app/pages/Admin/sections/WorkshopNeedsPanel.tsx');
+  assert.match(needs, /refreshKey\?: number/);
+  assert.match(needs, /\[load, refreshKey\]/);
+});
+
+test('the guide hook applies only the latest response and nothing after unmount', () => {
+  const hook = read('app/pages/Admin/sections/useWorkshopGuide.ts');
+  assert.match(hook, /requestId\.current \+= 1/);
+  assert.match(hook, /mine === requestId\.current/);
+  assert.match(hook, /alive\.current = false/);
+  assert.match(hook, /if \(current\(\)\) setGuide\(/);
+  assert.match(hook, /if \(current\(\)\) setLoading\(false\)/);
 });
