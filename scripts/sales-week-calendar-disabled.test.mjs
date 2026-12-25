@@ -159,12 +159,13 @@ test('sales header Mail opens Hostinger webmail next to Client map', () => {
   assert.match(header.slice(mail), /target="_blank"/);
 });
 
-test('sales focus card header puts Åpne preview next to Rediger', () => {
+test('sales focus card header puts Åpne preview next to Steg', () => {
   const board = readFileSync(join(root, 'app/pages/Admin/sections/SalesFocusBoard.tsx'), 'utf8');
-  const rediger = board.indexOf('Rediger');
-  const preview = board.indexOf('Åpne preview', rediger);
+  const steg = board.indexOf('aria-label="Steg"');
+  const preview = board.indexOf('Åpne preview', steg);
   const sekundar = board.indexOf('Sekundær', preview);
-  assert.ok(rediger > 0 && preview > rediger && sekundar > preview);
+  assert.ok(steg > 0 && preview > steg && sekundar > preview);
+  assert.equal(board.includes('Rediger'), false);
 });
 
 test('sales focus chips show IRL/Online and skip category-restating labels', () => {

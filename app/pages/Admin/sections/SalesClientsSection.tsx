@@ -41,6 +41,7 @@ import { SalesGoalTimeline } from './SalesGoalTimeline';
 import { MeetingGuestsEditor } from './MeetingGuestsEditor';
 import { InboxPills, SignedContractPill } from './InboxBotPanel';
 import { SalesFocusBoard, type SalesFocusCategoryId } from './SalesFocusBoard';
+import { SalesNextUp } from './SalesNextUp';
 import { ClientSalesLog } from './ClientSalesLog';
 import { SalesCalendarWeek } from './SalesCalendarWeek';
 import { BookerRecordingPlayer } from '../../developer/DeveloperKundedata';
@@ -652,6 +653,8 @@ export function SalesClientsSection({ onLogout, showScriptsDock = false, active 
   const headerShellRef = useRef<HTMLDivElement | null>(null);
   const [headerBarPx, setHeaderBarPx] = useState(64);
   const [showAllClients, setShowAllClients] = useState(false);
+  /** Default view shows only the next action; «Alle kunder» opens the full board. A kategori link opens the board. */
+  const [salesView, setSalesView] = useState<'next' | 'all'>(() => (focusCategory ? 'all' : 'next'));
   /** null = follow the board category; '' = every client; a category id = that group only. */
   const [listCategoryOverride, setListCategoryOverride] = useState<string | null>(null);
   useEffect(() => {
@@ -810,6 +813,13 @@ export function SalesClientsSection({ onLogout, showScriptsDock = false, active 
   };
   /** Website: the board covers the screen and the full list opens on demand or when filtering. */
   const allClientsOpen = isSsuBracket || showAllClients || hasActiveFilters;
+  const nextUpView = !isSsuBracket && salesView === 'next' && !hasActiveFilters;
+  /** Reps only get their own clients from the server; the login key narrows it further when known. */
+  const nextUpRepKeys = useMemo(() => {
+    const login = String(calendarStatus?.loginAccountKey || '').trim();
+    if (login) return [login];
+    return Array.from(new Set(productClients.map((client) => String(client.ownerId || '').trim()).filter(Boolean)));
+  }, [calendarStatus?.loginAccountKey, productClients]);
   const timelineClients = useMemo(
     () => productClients.filter((client) => (
       client.status !== 'not-sold'
@@ -3922,6 +3932,77 @@ export function SalesClientsSection({ onLogout, showScriptsDock = false, active 
 
       {!isSsuBracket && !(loading && clients.length === 0) && (
         <div className="flex flex-col gap-3" style={{ minHeight: `calc(100dvh - ${headerBarPx}px - 2rem)` }}>
+        <div className="flex justify-center">
+          <div role="tablist" aria-label="Visning" className="inline-flex rounded-full bg-white/10 p-0.5 text-sm">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={nextUpView}
+              disabled={hasActiveFilters}
+              title={hasActiveFilters ? 'Søk eller filter er på. Fjern det for å se neste handling.' : undefined}
+              onClick={() => setSalesView('next')}
+              className={`rounded-full px-4 py-1.5 transition-colors disabled:opacity-50 ${nextUpView ? 'bg-[#FF5B00] text-white' : 'text-gray-300 hover:text-white'}`}
+            >
+              Neste handling
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!nextUpView}
+              onClick={() => setSalesView('all')}
+              className={`rounded-full px-4 py-1.5 transition-colors ${!nextUpView ? 'bg-[#FF5B00] text-white' : 'text-gray-300 hover:text-white'}`}
+            >
+              Alle kunder
+            </button>
+          </div>
+        </div>
+        {nextUpView ? (
+        <SalesNextUp
+          clients={focusBoardClients}
+          nowMs={meetingNowMs}
+          isAdmin={isSalesAdmin}
+          repKeys={nextUpRepKeys}
+          salesReps={salesRepOptions.map((owner) => ({ id: owner.accountKey, label: ownerLabel(owner) }))}
+          assigningId={assigningOwnerId}
+          progressBusyKey={progressBusyKey}
+          actionBusyId={nextActionBusyId}
+          sendingMailKey={sendingMailKey}
+          meetOpeningId={meetOpeningId}
+          readUpBusyId={readUpBusyId}
+          statusBusyId={statusBusyId}
+          meetLinkFor={salesMeetLink}
+          previewAvailable={clientHasPublicPreviewSnapshot}
+          onEdit={openEdit}
+          onOpenFlow={openClientFlow}
+          onReadUp={(client, done) => void setReadUp(client, done)}
+          onMissedStep={(client, step, done, note) => void setPlaybookStep(client, step, done, note)}
+          onToggleGoal={(client, key, extra) => void toggleProgress(client, key, extra)}
+          onMutateAction={mutateNextAction}
+          onSendConfirmation={(client) => void sendClientMail(client, 'thank-you')}
+          onOpenMeet={(client) => void openOwnedMeet(client)}
+          onOpenPreview={(client) => {
+            if (clientHasPublicPreviewSnapshot(client)) openPublicPreview(client);
+            else setNotice(`${client.businessName || 'Kunden'} har ingen preview ennå.`);
+          }}
+          onOpenContract={(client) => openPublicContract(client)}
+          onCopyContract={(client) => copyPublicContract(client)}
+          onApproveLetter={(client) => void approveOfferLetter(client)}
+          onAssign={(client, ownerId) => void assignClientOwner(client, ownerId)}
+          onSecondary={(client) => openSecondaryPicker([client])}
+          onNotSold={(client) => void markNotSold(client)}
+          onClient={applyUserClient}
+          renderLiveRecording={(client) => <FirefliesLiveStatus client={client} onClient={applyUserClient} />}
+          renderDetails={renderSalesClientDetails}
+          renderRecording={(client) => (
+            <BookerRecordingPlayer
+              latestRecordingUrl={client.myphoner?.latestRecordingUrl || ''}
+              authHeaders={salesAuthHeaders()}
+              recordingEndpoint={buildRecordingProxyUrl(client.id)}
+            />
+          )}
+          renderNotes={renderClientSalesLog}
+        />
+        ) : (<>
         <SalesFocusBoard
           clients={focusBoardClients}
           nowMs={meetingNowMs}
@@ -3988,6 +4069,7 @@ export function SalesClientsSection({ onLogout, showScriptsDock = false, active 
             <ChevronDown size={15} className={`transition-transform ${allClientsOpen ? 'rotate-180' : ''}`} />
           </button>
         </div>
+        </>)}
         </div>
       )}
 
@@ -4100,7 +4182,7 @@ export function SalesClientsSection({ onLogout, showScriptsDock = false, active 
       </div>
       )}
 
-      {allClientsOpen && (<>
+      {allClientsOpen && !nextUpView && (<>
       {!isSsuBracket && (
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
           <div>

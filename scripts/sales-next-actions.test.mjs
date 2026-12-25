@@ -64,7 +64,9 @@ import {
   suggestedDueAtForPreset,
   clientMatchesMeetingModeFilter,
   clientNextActionInDateRange,
+  SALES_PIPELINE_STATES,
 } from '../lib/sales-next-actions.js';
+import { SALES_FOCUS_CATEGORIES } from '../lib/sales-playbook.js';
 
 const HOUR_MS = 60 * 60 * 1000;
 const MEETING_AT = '2026-09-20T14:00:00.000Z';
@@ -1357,4 +1359,17 @@ test('tilbud checkup is 24h after the offer send, sms/ring, no calendar, not sti
   const created = checked.nextActions.find((action) => action.presetKey === 'contractCheckup' && !action.doneAt);
   assert.ok(created);
   assert.equal(salesGoalFilledCount({ progression: delivered.progression }), 2);
+});
+
+test('pipeline state labels never repeat a board tab label', () => {
+  const boardLabels = new Set(SALES_FOCUS_CATEGORIES.map((category) => category.label));
+  // Solgt is the one shared word: both the tab and the state mean the signed set.
+  for (const state of SALES_PIPELINE_STATES.filter((entry) => entry.id !== 'win')) {
+    assert.equal(boardLabels.has(state.label), false, `${state.id} reuses a board tab label`);
+  }
+  const awaiting = SALES_PIPELINE_STATES.find((state) => state.id === 'awaitingMeetingConfirm');
+  assert.equal(awaiting.label, 'Ikke bekreftet av kunde');
+  assert.equal(boardLabels.has('Venter møtebekreftelse'), true);
+  const labels = SALES_PIPELINE_STATES.map((state) => state.label);
+  assert.equal(new Set(labels).size, labels.length);
 });
