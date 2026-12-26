@@ -147,12 +147,20 @@ test('same-origin guard: a request from another site is refused before anything 
     assert.equal(mismatch.status, 403);
     const match = await hub.call(RUN, { headers: { ...auth, origin: 'http://127.0.0.1:3101', host: '127.0.0.1:3101' } });
     assert.equal(match.status, 202);
+    // Sec-Fetch-Site none (typed address, bookmark) is judged like a request without the header:
+    // no Origin passes, a matching Origin passes, a mismatching Origin is refused.
+    const noneBare = await hub.call(RUN, { headers: { ...auth, 'sec-fetch-site': 'none' } });
+    assert.equal(noneBare.status, 202);
+    const noneMatch = await hub.call(RUN, { headers: { ...auth, 'sec-fetch-site': 'none', origin: 'http://127.0.0.1:3101', host: '127.0.0.1:3101' } });
+    assert.equal(noneMatch.status, 202);
+    const noneMismatch = await hub.call(RUN, { headers: { ...auth, 'sec-fetch-site': 'none', origin: 'http://127.0.0.1:3100', host: '127.0.0.1:3101' } });
+    assert.equal(noneMismatch.status, 403);
     // Cross-site and same-site stay refused even when Origin and Host match.
     for (const site of ['cross-site', 'same-site']) {
       const refused = await hub.call(RUN, { headers: { ...auth, origin: 'http://127.0.0.1:3101', host: '127.0.0.1:3101', 'sec-fetch-site': site } });
       assert.equal(refused.status, 403, site);
     }
-    assert.equal(fetchImpl.calls.length, 4, 'only the own, script, proxied and matching requests reached the Maker');
+    assert.equal(fetchImpl.calls.length, 6, 'only the own, script, proxied, matching and none requests reached the Maker');
   } finally {
     await hub.close();
   }
@@ -320,6 +328,10 @@ test('an unavailable Maker answers not-available and never throws', async () => 
     'Maker answers 202 and queued nothing': { fetchImpl: spy(() => jsonResponse(202, queuedPayload({ enqueued: false, added: 0 }))), status: 409, code: 'not-enqueued', noMessage: true },
     'Maker answers 200 with ok false and an error slug': { fetchImpl: spy(() => jsonResponse(200, queuedPayload({ ok: false, enqueued: false, error: 'budget-exhausted' }))), status: 409, code: 'budget-exhausted', noMessage: true },
     'Maker answers 200 with ok false but enqueued true': { fetchImpl: spy(() => jsonResponse(200, queuedPayload({ ok: false }))), status: 409, code: 'not-enqueued', noMessage: true },
+    'Maker answers 200 with enqueued 1': { fetchImpl: spy(() => jsonResponse(200, queuedPayload({ enqueued: 1 }))), status: 409, code: 'not-enqueued', noMessage: true },
+    'Maker answers 200 with enqueued the string true': { fetchImpl: spy(() => jsonResponse(200, queuedPayload({ enqueued: 'true' }))), status: 409, code: 'not-enqueued', noMessage: true },
+    'Maker answers 202 with ok true and no enqueued': { fetchImpl: spy(() => jsonResponse(202, { ok: true, added: 4 })), status: 409, code: 'not-enqueued', noMessage: true },
+    'Maker answers 200 with a body that is an array': { fetchImpl: spy(() => jsonResponse(200, [])), status: 409, code: 'not-enqueued', noMessage: true },
     'Maker answers 200 with no body': { fetchImpl: spy(() => jsonResponse(200, {})), status: 409, code: 'not-enqueued', noMessage: true },
   };
   for (const [name, spec] of Object.entries(cases)) {
@@ -393,6 +405,48 @@ test('a Maker that never answers is cut off by the timeout and the in-flight ent
     assert.equal(fetchImpl.calls.length, 2, 'the second press made a new call');
   } finally {
     await hub.close();
+  }
+});
+
+test('a 200 or 202 whose body cannot be read answers like a Maker that did not answer; a clean body that says no stays not-enqueued', async () => {
+  const unreadable = {
+    'json parse fails on 200': spy(() => ({ status: 200, ok: true, json: async () => { throw new SyntaxError('Unexpected end of JSON input'); } })),
+    'json parse fails on 202': spy(() => ({ status: 202, ok: true, json: async () => { throw new SyntaxError('bad'); } })),
+    'body read aborted': spy(() => ({ status: 200, ok: true, json: async () => { throw new DOMException('aborted', 'AbortError'); } })),
+  };
+  for (const [name, fetchImpl] of Object.entries(unreadable)) {
+    const hub = await boot({ fetchImpl });
+    try {
+      const answer = await hub.call();
+      assert.equal(answer.status, 502, name);
+      assert.equal(answer.json.code, 'maker-unreachable', name);
+      assert.equal(answer.json.ok, false, name);
+      assert.match(answer.json.message, /did not answer\. Check the run before trying again/, name);
+    } finally {
+      await hub.close();
+    }
+  }
+  // An unreadable body on an answer that is not a success keeps its own answer.
+  const hub404 = await boot({ fetchImpl: spy(() => ({ status: 404, ok: false, json: async () => { throw new Error('html'); } })) });
+  try {
+    assert.equal((await hub404.call()).json.code, 'not-available');
+  } finally {
+    await hub404.close();
+  }
+  const clean = await boot({ fetchImpl: spy(() => jsonResponse(200, { ok: true, enqueued: false })) });
+  try {
+    const answer = await clean.call();
+    assert.equal(answer.status, 409);
+    assert.equal(answer.json.code, 'not-enqueued');
+  } finally {
+    await clean.close();
+  }
+  // A body that is an empty object is a clean answer too.
+  const empty = await boot({ fetchImpl: spy(() => jsonResponse(202, {})) });
+  try {
+    assert.equal((await empty.call()).json.code, 'not-enqueued');
+  } finally {
+    await empty.close();
   }
 });
 
@@ -502,12 +556,15 @@ test('the budget cap reader: a finite number above 0 from PRODUCTION_CONTINUE_BU
   const read = (value) => productionContinueBudgetCap(value === undefined ? {} : { PRODUCTION_CONTINUE_BUDGET_CAP_USD: value });
   assert.equal(read(undefined), null, 'no default');
   assert.equal(productionContinueBudgetCap({}), null);
-  for (const bad of ['', ' ', '0', '-1', 'abc', 'NaN', 'Infinity', '-Infinity', '0x', '1e999', 0, -2, NaN, Infinity, null, {}, []]) {
+  for (const bad of ['', ' ', '0', '-1', 'abc', 'NaN', 'Infinity', '-Infinity', '0x', '1e999', '0x10', '0b11', '0o7', '1e1', '+3', '-3', '.5', '3.', '5e-324', '1e308', '3abc', '3 4', '1,5', '0.0', '000', '9'.repeat(400), '١٢', 0, -2, NaN, Infinity, null, {}, []]) {
     assert.equal(read(bad), null, JSON.stringify(bad) ?? String(bad));
   }
   assert.equal(read('3'), 3);
   assert.equal(read(' 2.5 '), 2.5);
   assert.equal(read('0.01'), 0.01);
+  assert.equal(read('3'), 3);
+  assert.equal(read('003'), 3);
+  assert.equal(read('\t10\n'), 10);
   assert.equal(read(4), 4);
   const source = readFileSync(join(root, 'lib/production-continue.js'), 'utf8');
   assert.match(source, /PRODUCTION_CONTINUE_BUDGET_CAP_USD/);
@@ -671,6 +728,8 @@ test('the button asks for confirmation, posts only to the hub route and shows on
   assert.match(button, /\/admin\/production-continue\/\$\{encodeURIComponent\(runId\)\}/);
   assert.doesNotMatch(button, /body:/, 'the button sends no body');
   assert.match(button, /disabled=\{busy\}/);
+  assert.match(button, /budget cap/);
+  assert.doesNotMatch(button, /sends Maker only the run id/);
   assert.match(button, /Maker svarte ikke; sjekk kjøringen før du prøver igjen/);
   assert.doesNotMatch(button, /Fikk ikke kontakt/);
   assert.match(button, /'no-budget-cap': 'Ingen budsjettgrense er satt for videreføring/);

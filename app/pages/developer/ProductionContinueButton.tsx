@@ -26,7 +26,8 @@ const REFUSALS: Record<string, string> = {
 /**
  * "Fortsett til produksjon": asks Maker to carry a finished preview on through layout, CMS,
  * development and SEO. Renders nothing unless the stored run record is a finished preview. The
- * hub route is for the Superadmin and sends Maker only the run id.
+ * hub route is for the Superadmin. It sends Maker the run id and the budget cap set on the hub,
+ * and refuses to send anything when no cap is set. The button itself sends no body.
  */
 export function ProductionContinueButton({ makerRun, authHeaders, onError, onNotice }: Props) {
   const [busy, setBusy] = useState(false);
