@@ -142,6 +142,18 @@ test('a trailing dot on a private segment is refused', () => {
   refusedPaths(['/admin./x', '/admin%2e/x', '/preview../x', '/cms./', '/admin%2E%2e']);
 });
 
+test('a dot followed by a space on a private segment is refused', () => {
+  refusedPaths(['/%20admin/x', '/%09preview', '/admin.%20/x', '/preview.%20/', '/cms.%20.%20/y', '/admin.%09/x', '/admin%20.%20/x']);
+});
+
+test('a NUL byte inside a private segment is refused', () => {
+  refusedPaths(['/admin%00/x', '/preview%00', '/cms%00/y', '/admin%2500/x']);
+});
+
+test('a path that holds a NUL byte is refused even when no segment is private', () => {
+  refusedPaths(['/blog%00/x', '/a%00b', '/%00', '/about/%2500']);
+});
+
 test('a path parameter on a private segment is refused', () => {
   refusedPaths(['/admin;a=1/x', '/preview;x', '/cms;', '/admin%3Bx/y', '/admin.;x']);
 });

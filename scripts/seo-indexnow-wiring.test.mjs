@@ -742,9 +742,9 @@ test('the key can come from the stored document', async () => {
   assert.equal(store.docs.alpha.indexNow.key, KEY);
 });
 
-test('a store that fails does not fail the call, and says it did not record', async () => {
+test('a shadow call whose store fails still answers, and says it did not record', async () => {
   const store = { readSite: () => ({ siteKey: 'alpha' }), async updateSite() { throw new Error('disk /secret/place'); } };
-  const out = await submit({ settings: sw(LIVE), safeMode: false, fetchFn: fetchStub(), store });
+  const out = await submit({ settings: sw(SHADOW), safeMode: false, store });
   assert.equal(out.ok, true);
   assert.equal(out.recorded, false);
 });
@@ -837,12 +837,14 @@ test('the hold-back lasts exactly sixty seconds', async () => {
 test('only calls that got an answer enter the history; a held-back or failed call shows in last alone', async () => {
   const store = recordingStore();
   const stateMap = new Map();
-  const live = (extra = {}) => submit({ settings: sw(LIVE), safeMode: false, store, state: stateMap, ...extra });
+  let tick = 0;
+  // Each call is a minute later, so the stored hold-back does not hide what this test looks at.
+  const live = (extra = {}) => submit({ settings: sw(LIVE), safeMode: false, store, state: stateMap, now: NOW + (tick++) * 61_000, ...extra });
   await live({ fetchFn: fetchStub(200) });
   const real = store.docs.alpha.indexNow.history.slice();
   assert.equal(real.length, 1);
   // Held back: no new history entry, `last` shows it.
-  const held = await live({ fetchFn: fetchStub(200) });
+  const held = await live({ fetchFn: fetchStub(200), now: NOW + 1_000 });
   assert.equal(held.reason, 'throttled');
   assert.equal(held.recorded, true);
   assert.deepEqual(store.docs.alpha.indexNow.history, real);
@@ -1011,4 +1013,351 @@ test('the route runs nothing at import and has no timer', () => {
   const sender = readFileSync(fileURLToPath(new URL('../lib/seo-ops/indexnow-send.js', import.meta.url)), 'utf8');
   assert.doesNotMatch(sender, /setInterval|\bfetch\s*\(|redirect:\s*['"]follow|maxRedirects/);
   assert.doesNotMatch(sender, /process\.env/);
+});
+
+// --- the stored hold-back: one send per site and endpoint per minute, and a small daily count
+
+const MAIN = 'api.indexnow.org';
+const BING = 'www.bing.com';
+const stamps = (store) => store.docs.alpha?.indexNow?.throttle;
+const liveAt = (ms, extra = {}) => submit({ settings: sw(LIVE), safeMode: false, now: NOW + ms, state: new Map(), ...extra });
+const DAY = '2026-12-09';
+
+test('a restart does not reset the hold-back: a new process memory and the same store still hold', async () => {
+  const store = recordingStore();
+  const fetchFn = fetchStub();
+  assert.equal((await liveAt(0, { store, fetchFn })).ok, true);
+  const again = await liveAt(30_000, { store, fetchFn });
+  assert.equal(again.reason, 'throttled');
+  assert.equal(again.sent, 0);
+  assert.equal(fetchFn.calls.length, 1);
+});
+
+test('the stamp is on disk in the site file, so a second store instance sees it', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'asoldi-indexnow-stamp-'));
+  try {
+    const { createSeoOpsStore } = await import('../lib/seo-ops/store.js');
+    const first = createSeoOpsStore({ dataDir: dir });
+    const second = createSeoOpsStore({ dataDir: dir });
+    const fetchFn = fetchStub();
+    assert.equal((await liveAt(0, { store: first, fetchFn })).ok, true);
+    const held = await liveAt(10_000, { store: second, fetchFn });
+    assert.equal(held.reason, 'throttled');
+    assert.equal(fetchFn.calls.length, 1);
+    assert.equal(second.readSite('alpha').indexNow.throttle[MAIN].at, NOW);
+    assert.equal(second.readSite('alpha').indexNow.last.reason, 'throttled');
+    assert.equal((await liveAt(60_000, { store: second, fetchFn })).ok, true);
+    assert.equal(fetchFn.calls.length, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a missing site file counts as no stamp, and the first send writes one', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'asoldi-indexnow-missing-'));
+  try {
+    const { createSeoOpsStore } = await import('../lib/seo-ops/store.js');
+    const store = createSeoOpsStore({ dataDir: dir });
+    const fetchFn = fetchStub();
+    assert.equal(store.readSite('alpha').indexNow, undefined);
+    assert.equal((await liveAt(0, { store, fetchFn })).ok, true);
+    assert.deepEqual(store.readSite('alpha').indexNow.throttle, { [MAIN]: { at: NOW, day: DAY, count: 1 } });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the hold-back is exactly sixty seconds, from the stored stamp', async () => {
+  const store = recordingStore();
+  const fetchFn = fetchStub();
+  assert.equal((await liveAt(0, { store, fetchFn })).ok, true);
+  assert.equal((await liveAt(59_999, { store, fetchFn })).reason, 'throttled');
+  assert.equal((await liveAt(1, { store, fetchFn })).reason, 'throttled');
+  assert.equal(fetchFn.calls.length, 1);
+  assert.equal((await liveAt(60_000, { store, fetchFn })).ok, true);
+  assert.equal(fetchFn.calls.length, 2);
+});
+
+test('a held-back call writes no new stamp and no new count', async () => {
+  const store = recordingStore();
+  await liveAt(0, { store, fetchFn: fetchStub() });
+  const before = JSON.stringify(stamps(store));
+  await liveAt(5_000, { store, fetchFn: fetchStub() });
+  assert.equal(JSON.stringify(stamps(store)), before);
+  assert.equal(stamps(store)[MAIN].count, 1);
+});
+
+test('a failed call still holds the site for a minute, and the stamp is written before the call', async () => {
+  const store = recordingStore();
+  let seen = null;
+  const failing = async () => {
+    seen = JSON.parse(JSON.stringify(stamps(store) || null));
+    throw Object.assign(new Error('x'), { code: 'dns_failed' });
+  };
+  const out = await liveAt(0, { store, fetchFn: failing });
+  assert.equal(out.reason, 'dns_failed');
+  assert.deepEqual(seen, { [MAIN]: { at: NOW, day: DAY, count: 1 } });
+  const fetchFn = fetchStub();
+  assert.equal((await liveAt(1_000, { store, fetchFn })).reason, 'throttled');
+  assert.equal(fetchFn.calls.length, 0);
+});
+
+test('a stamp in the future beyond the window is ignored, one inside the window still holds', async () => {
+  const seed = (at) => recordingStore({ alpha: { siteKey: 'alpha', indexNow: { throttle: { [MAIN]: { at, day: DAY, count: 1 } } } } });
+  for (const [offset, expected] of [[1, 'throttled'], [30_000, 'throttled'], [59_999, 'throttled'], [60_000, 'ok'], [60_001, 'ok'], [86_400_000, 'ok']]) {
+    const fetchFn = fetchStub();
+    const out = await liveAt(0, { store: seed(NOW + offset), fetchFn });
+    assert.equal(out.reason === 'throttled' ? 'throttled' : (out.ok ? 'ok' : out.reason), expected, `offset ${offset}`);
+    assert.equal(fetchFn.calls.length, expected === 'ok' ? 1 : 0, `offset ${offset}`);
+  }
+});
+
+test('an unusable stored node counts as no stamp and is replaced by a clean one', async () => {
+  const bad = [
+    'text', 42, null, [], [1, 2],
+    { [MAIN]: 'x' }, { [MAIN]: null }, { [MAIN]: [] }, { [MAIN]: { at: 'soon' } }, { [MAIN]: { at: NaN, day: 5, count: 'many' } },
+    { [MAIN]: { at: -5, day: 'yesterday', count: -1 } }, { [MAIN]: { at: String(NOW), day: DAY, count: -4 } }, { [MAIN]: { at: Infinity, day: DAY, count: 1.5 } },
+  ];
+  for (const throttle of bad) {
+    const store = recordingStore({ alpha: { siteKey: 'alpha', indexNow: { throttle } } });
+    const fetchFn = fetchStub();
+    const out = await liveAt(0, { store, fetchFn });
+    assert.equal(out.ok, true, JSON.stringify(throttle));
+    assert.equal(fetchFn.calls.length, 1);
+    assert.deepEqual(stamps(store), { [MAIN]: { at: NOW, day: DAY, count: 1 } }, JSON.stringify(throttle));
+  }
+  // Rows for names that are not endpoints are dropped, and a good row for another endpoint is kept.
+  const store = recordingStore({ alpha: { siteKey: 'alpha', indexNow: { throttle: { 'evil.example': { at: 1, day: DAY, count: 1 }, [BING]: { at: 5, day: DAY, count: 2 } } } } });
+  await liveAt(0, { store, fetchFn: fetchStub() });
+  assert.deepEqual(stamps(store), { [BING]: { at: 5, day: DAY, count: 2 }, [MAIN]: { at: NOW, day: DAY, count: 1 } });
+  // A row that is kept is cleaned: an odd day text or count does not stay in the file.
+  const odd = recordingStore({ alpha: { siteKey: 'alpha', indexNow: { throttle: { [BING]: { at: 5, day: 'yesterday', count: -3, extra: 'x' } } } } });
+  await liveAt(0, { store: odd, fetchFn: fetchStub() });
+  assert.deepEqual(stamps(odd)[BING], { at: 5, day: '', count: 0 });
+});
+
+test('a stored row that is not an object is dropped, and a stored indexNow that is not an object is replaced', async () => {
+  const store = recordingStore({ alpha: { siteKey: 'alpha', indexNow: { throttle: { [BING]: 'junk', [MAIN]: ['x'] } } } });
+  await liveAt(0, { store, fetchFn: fetchStub() });
+  assert.deepEqual(stamps(store), { [MAIN]: { at: NOW, day: DAY, count: 1 } });
+  for (const indexNow of ['junk', ['a', 'b'], 7]) {
+    const other = recordingStore({ alpha: { siteKey: 'alpha', indexNow } });
+    await liveAt(0, { store: other, fetchFn: fetchStub() });
+    assert.deepEqual(Object.keys(other.docs.alpha.indexNow).sort(), ['history', 'last', 'throttle']);
+  }
+});
+
+test('a store that answers without running the update does not let the send through', async () => {
+  const idle = { readSite: () => ({ siteKey: 'alpha' }), async updateSite() { return null; } };
+  const fetchFn = fetchStub();
+  const out = await liveAt(0, { store: idle, fetchFn });
+  assert.equal(out.reason, 'store-failed');
+  assert.equal(fetchFn.calls.length, 0);
+});
+
+test('a stamp row without a time still counts toward the day', async () => {
+  const store = recordingStore({ alpha: { siteKey: 'alpha', indexNow: { throttle: { [MAIN]: { day: DAY, count: 10 } } } } });
+  const fetchFn = fetchStub();
+  assert.equal((await liveAt(0, { store, fetchFn })).reason, 'daily-cap');
+  assert.equal(fetchFn.calls.length, 0);
+});
+
+test('the stamp is kept per endpoint: one endpoint does not hold another', async () => {
+  const store = recordingStore();
+  const fetchFn = fetchStub();
+  assert.equal((await liveAt(0, { store, fetchFn })).ok, true);
+  assert.equal((await liveAt(1_000, { store, fetchFn, endpoint: `https://${BING}/indexnow` })).ok, true);
+  assert.equal(fetchFn.calls.length, 2);
+  assert.equal(fetchFn.calls[1].url, `https://${BING}/indexnow`);
+  assert.equal(stamps(store)[MAIN].at, NOW);
+  assert.equal(stamps(store)[BING].at, NOW + 1_000);
+  assert.equal((await liveAt(2_000, { store, fetchFn, endpoint: `https://${BING}/indexnow` })).reason, 'throttled');
+  assert.equal((await liveAt(2_000, { store, fetchFn })).reason, 'throttled');
+  assert.equal(fetchFn.calls.length, 2);
+});
+
+test('an endpoint off the list is refused before anything is stored or sent', async () => {
+  for (const endpoint of ['https://example.invalid/x', 'http://api.indexnow.org/indexnow', 'https://api.indexnow.org:8443/x', ['https:', '', 'name:word' + String.fromCharCode(64) + 'api.indexnow.org/x'].join('/'), 'nonsense', 5, {}]) {
+    const store = recordingStore();
+    const fetchFn = fetchStub();
+    const out = await liveAt(0, { store, fetchFn, endpoint });
+    assert.equal(out.reason, 'bad_endpoint', String(endpoint));
+    assert.equal(out.sent, 0);
+    assert.equal(fetchFn.calls.length, 0);
+    assert.deepEqual(store.writes(), []);
+  }
+});
+
+test('the daily count is per site and endpoint: the default is ten, then the eleventh is held back', async () => {
+  const store = recordingStore();
+  const fetchFn = fetchStub();
+  for (let i = 0; i < 10; i += 1) {
+    const out = await liveAt(i * 60_000, { store, fetchFn });
+    assert.equal(out.ok, true, `send ${i + 1}`);
+  }
+  assert.equal(stamps(store)[MAIN].count, 10);
+  const eleventh = await liveAt(10 * 60_000, { store, fetchFn });
+  assert.equal(eleventh.reason, 'daily-cap');
+  assert.equal(eleventh.sent, 0);
+  assert.equal(eleventh.ok, false);
+  assert.equal(fetchFn.calls.length, 10);
+  assert.equal(store.docs.alpha.indexNow.last.reason, 'daily-cap');
+  assert.equal(stamps(store)[MAIN].count, 10);
+  // Another endpoint of the same site has its own count, and so does another site.
+  assert.equal((await liveAt(10 * 60_000, { store, fetchFn, endpoint: `https://${BING}/indexnow` })).ok, true);
+  const other = recordingStore();
+  assert.equal((await liveAt(10 * 60_000, { store: other, fetchFn })).ok, true);
+});
+
+test('the daily count starts again on the next UTC day, and not before', async () => {
+  const day = (n) => ({ at: NOW - 3_600_000, day: n, count: 10 });
+  const store = recordingStore({ alpha: { siteKey: 'alpha', indexNow: { throttle: { [MAIN]: day(DAY) } } } });
+  assert.equal((await liveAt(0, { store, fetchFn: fetchStub() })).reason, 'daily-cap');
+  // 08:00 plus 16 hours is the next day.
+  const next = await liveAt(16 * 3_600_000, { store, fetchFn: fetchStub() });
+  assert.equal(next.ok, true);
+  assert.deepEqual(stamps(store)[MAIN], { at: NOW + 16 * 3_600_000, day: '2026-12-10', count: 1 });
+  // The last millisecond of the day still counts as that day; the first of the next one does not.
+  const edge = recordingStore({ alpha: { siteKey: 'alpha', indexNow: { throttle: { [MAIN]: { at: 0, day: DAY, count: 10 } } } } });
+  const endOfDay = Date.parse('2026-12-09T23:59:59.999Z') - NOW;
+  assert.equal((await liveAt(endOfDay, { store: edge, fetchFn: fetchStub() })).reason, 'daily-cap');
+  assert.equal((await liveAt(endOfDay + 1, { store: edge, fetchFn: fetchStub() })).ok, true);
+  // A stored day that lies ahead of the clock does not block today.
+  const ahead = recordingStore({ alpha: { siteKey: 'alpha', indexNow: { throttle: { [MAIN]: { at: 0, day: '2099-01-01', count: 10 } } } } });
+  assert.equal((await liveAt(0, { store: ahead, fetchFn: fetchStub() })).ok, true);
+});
+
+test('the daily cap can be lowered or raised by the caller, within bounds, and a bad value means the default', async () => {
+  const run = async (dailyCap, preloaded) => {
+    const store = recordingStore({ alpha: { siteKey: 'alpha', indexNow: { throttle: { [MAIN]: { at: 0, day: DAY, count: preloaded } } } } });
+    return liveAt(0, { store, fetchFn: fetchStub(), dailyCap });
+  };
+  assert.equal((await run(2, 1)).ok, true);
+  assert.equal((await run(2, 2)).reason, 'daily-cap');
+  assert.equal((await run(1, 1)).reason, 'daily-cap');
+  assert.equal((await run(25, 24)).ok, true);
+  assert.equal((await run(25, 25)).reason, 'daily-cap');
+  assert.equal((await run(50, 49)).ok, true);
+  assert.equal((await run(5000, 50)).reason, 'daily-cap');
+  for (const bad of [0, -3, 2.5, NaN, 'many', null, undefined]) {
+    assert.equal((await run(bad, 9)).ok, true, String(bad));
+    assert.equal((await run(bad, 10)).reason, 'daily-cap', String(bad));
+  }
+});
+
+test('a store that cannot be written stops the send, and says so', async () => {
+  const failing = { readSite: () => ({ siteKey: 'alpha' }), async updateSite() { throw new Error('disk /secret/place'); } };
+  const fetchFn = fetchStub();
+  const transport = fakeTransport();
+  const out = await liveAt(0, { store: failing, fetchFn });
+  assert.deepEqual(out, { ok: false, mode: 'live', reason: 'store-failed', sent: 0, recorded: false });
+  assert.equal(fetchFn.calls.length, 0);
+  assert.equal(JSON.stringify(out).includes('secret'), false);
+  const byTransport = await liveAt(0, { store: failing, transport, lookup: publicLookup });
+  assert.equal(byTransport.reason, 'store-failed');
+  assert.equal(transport.calls.length, 0);
+});
+
+test('with no store, or a store that cannot update, or a bad site key, nothing is sent', async () => {
+  for (const extra of [{ store: null }, { store: {} }, { store: { readSite: () => ({}) } }, { store: { updateSite: 'x' } }]) {
+    const fetchFn = fetchStub();
+    const out = await liveAt(0, { fetchFn, ...extra });
+    assert.equal(out.reason, 'store-failed');
+    assert.equal(out.sent, 0);
+    assert.equal(fetchFn.calls.length, 0);
+  }
+  const store = recordingStore();
+  const fetchFn = fetchStub();
+  const out = await liveAt(0, { store, fetchFn, siteKey: 'bad key/../x' });
+  assert.equal(out.reason, 'store-failed');
+  assert.equal(fetchFn.calls.length, 0);
+  assert.deepEqual(store.writes(), []);
+});
+
+test('a store that refuses a broken site file stops the send too', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'asoldi-indexnow-corrupt-'));
+  try {
+    const { createSeoOpsStore } = await import('../lib/seo-ops/store.js');
+    const store = createSeoOpsStore({ dataDir: dir });
+    const { mkdirSync, writeFileSync } = await import('node:fs');
+    mkdirSync(join(dir, 'seo-ops', 'sites'), { recursive: true });
+    writeFileSync(join(dir, 'seo-ops', 'sites', 'alpha.json'), '{ not json');
+    const fetchFn = fetchStub();
+    const out = await liveAt(0, { store, fetchFn });
+    // A broken site file reads as a lifecycle stop, so the call stops there; either way nothing is sent.
+    assert.equal(out.ok, false);
+    assert.equal(out.sent, 0);
+    assert.equal(fetchFn.calls.length, 0);
+    assert.equal(readFileSync(join(dir, 'seo-ops', 'sites', 'alpha.json'), 'utf8'), '{ not json');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('shadow and safe mode write no stamp and count nothing', async () => {
+  const store = recordingStore();
+  for (let i = 0; i < 12; i += 1) {
+    const out = await submit({ settings: sw(SHADOW), safeMode: false, store, now: NOW + i });
+    assert.equal(out.ok, true);
+  }
+  assert.equal(stamps(store), undefined);
+  const safe = await submit({ settings: sw(LIVE), safeMode: true, store, fetchFn: fetchStub() });
+  assert.equal(safe.reason, 'safe-mode');
+  assert.equal(stamps(store), undefined);
+  // Off, paused, a site that is not live and a missing key do not use up the day either.
+  const fetchFn = fetchStub();
+  await liveAt(0, { store, fetchFn, site: alphaSite({ isTest: true }) });
+  await liveAt(0, { store, fetchFn, key: 'x' });
+  assert.equal(stamps(store), undefined);
+  assert.equal(fetchFn.calls.length, 0);
+});
+
+test('the stored stamp survives the result record and holds no key value', async () => {
+  const store = recordingStore();
+  await liveAt(0, { store, fetchFn: fetchStub() });
+  assert.deepEqual(stamps(store), { [MAIN]: { at: NOW, day: DAY, count: 1 } });
+  assert.equal(store.docs.alpha.indexNow.last.ok, true);
+  assert.equal(JSON.stringify(store.docs).includes(KEY), false);
+  await liveAt(1_000, { store, fetchFn: fetchStub() });
+  assert.equal(stamps(store)[MAIN].count, 1);
+  assert.equal(store.docs.alpha.indexNow.history.length, 1);
+});
+
+test('the stamp is checked and written in one update, so two sends at once make one call', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'asoldi-indexnow-race-'));
+  try {
+    const { createSeoOpsStore } = await import('../lib/seo-ops/store.js');
+    const store = createSeoOpsStore({ dataDir: dir });
+    const fetchFn = fetchStub();
+    const outs = await Promise.all([0, 1, 2, 3].map(() => liveAt(0, { store, fetchFn })));
+    assert.equal(outs.filter((row) => row.ok).length, 1);
+    assert.equal(outs.filter((row) => row.reason === 'throttled').length, 3);
+    assert.equal(fetchFn.calls.length, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the route holds a second staff call after a new route memory, and nothing is sent at boot', async () => {
+  const store = recordingStore();
+  const fetchFn = fetchStub();
+  assert.deepEqual(store.calls, []);
+  await withApp({ settings: state(LIVE), store, fetchFn }, async ({ call }) => {
+    const out = await call(BODY);
+    assert.equal(out.data.ok, true);
+  });
+  assert.equal(fetchFn.calls.length, 1);
+  // A new server has a new in-memory map, and the stored stamp still holds.
+  await withApp({ settings: state(LIVE), store, fetchFn }, async ({ call }) => {
+    const out = await call(BODY);
+    assert.equal(out.data.reason, 'throttled');
+    assert.equal(out.data.sent, 0);
+  });
+  assert.equal(fetchFn.calls.length, 1);
+});
+
+test('the module source has one claim before the send and no timer', () => {
+  const sender = readFileSync(fileURLToPath(new URL('../lib/seo-ops/indexnow-send.js', import.meta.url)), 'utf8');
+  assert.equal((sender.match(/claimSend\(/g) || []).length, 2);
+  assert.ok(sender.indexOf('await claimSend(') < sender.indexOf('await pingIndexNow('));
 });
