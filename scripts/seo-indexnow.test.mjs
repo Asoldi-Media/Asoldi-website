@@ -90,6 +90,39 @@ test('a unicode host is stored as lowercase punycode and only matching URLs stay
   assert.deepEqual(dotted.urlList, ['https://www.example.invalid/a']);
 });
 
+test('a query string is dropped, so the same page with different queries is one entry', () => {
+  const key = '00112233445566778899aabbccddeeff';
+  const payload = buildIndexNowPayload({
+    host: HOST,
+    key,
+    urls: ['https://www.example.invalid/a?session=1', 'https://www.example.invalid/a?x=2#top', 'https://www.example.invalid/a', 'https://www.example.invalid/?q=1'],
+  });
+  assert.deepEqual(payload.urlList, ['https://www.example.invalid/a', 'https://www.example.invalid/']);
+});
+
+test('admin, preview and cms paths are refused at any depth, in any case and percent-encoded', () => {
+  const key = '00112233445566778899aabbccddeeff';
+  const refused = [
+    '/admin', '/admin/', '/admin/users', '/Admin/x', '/ADMIN', '/preview', '/preview/home', '/cms', '/cms/edit',
+    '/en/admin/x', '/a/preview', '/x/cms/y', '/%61dmin/x', '/pre%76iew', '/%63ms', '/admin?x=1',
+  ];
+  for (const path of refused) {
+    assert.equal(thrown(() => buildIndexNowPayload({ host: HOST, key, urls: [`https://www.example.invalid${path}`] })), 'no_urls', path);
+  }
+  const kept = buildIndexNowPayload({
+    host: HOST,
+    key,
+    urls: ['https://www.example.invalid/administrator', 'https://www.example.invalid/previews', 'https://www.example.invalid/cmsx', 'https://www.example.invalid/about', 'https://www.example.invalid/admin/x', 'https://www.example.invalid/blog?next=/admin'],
+  });
+  assert.deepEqual(kept.urlList, [
+    'https://www.example.invalid/administrator',
+    'https://www.example.invalid/previews',
+    'https://www.example.invalid/cmsx',
+    'https://www.example.invalid/about',
+    'https://www.example.invalid/blog',
+  ]);
+});
+
 test('unusable input throws bad_host, bad_key or no_urls, and a URL over 2048 chars is left out', () => {
   const key = '00112233445566778899aabbccddeeff';
   assert.equal(thrown(() => buildIndexNowPayload({ host: 'https://www.example.invalid', key, urls: ['https://www.example.invalid/a'] })), 'bad_host');

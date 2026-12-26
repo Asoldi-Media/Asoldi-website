@@ -392,8 +392,9 @@ test('the limits can be lowered by the caller but never raised past the fixed ce
   } finally {
     globalThis.setTimeout = realSetTimeout;
   }
-  assert.ok(delays.includes(send.SEND_LIMITS.timeoutMs));
-  assert.ok(!delays.some((ms) => ms > send.SEND_LIMITS.timeoutMs));
+  assert.ok(send.SEND_LIMITS.pinnedTimeoutMs < send.SEND_LIMITS.timeoutMs);
+  assert.ok(delays.includes(send.SEND_LIMITS.pinnedTimeoutMs));
+  assert.ok(!delays.some((ms) => ms > send.SEND_LIMITS.pinnedTimeoutMs));
   const big = fakeTransport({ chunks: ['a'.repeat(send.SEND_LIMITS.maxResponseBytes + 1)] });
   const out = await send.createPinnedPost({ lookup: publicLookup, transport: big, maxResponseBytes: 10 ** 9 })(GOOD_URL, GOOD_INIT);
   assert.equal(out.truncated, true);
@@ -721,9 +722,11 @@ test('a site without a public host, and a bad or missing key, send nothing', asy
   const fetchFn = fetchStub();
   const store = recordingStore();
   const noHost = await submit({ settings: sw(LIVE), safeMode: false, fetchFn, store, site: { site_key: 'alpha' } });
+  assert.equal(noHost.ok, false);
   assert.equal(noHost.reason, 'no-host');
   for (const key of ['', 'short', 'has space!!', 12345678, null]) {
     const out = await submit({ settings: sw(LIVE), safeMode: false, fetchFn, store, key });
+    assert.equal(out.ok, false, String(key));
     assert.equal(out.reason, 'no-key', String(key));
   }
   assert.equal(fetchFn.calls.length, 0);
@@ -740,10 +743,74 @@ test('the key can come from the stored document', async () => {
 });
 
 test('a store that fails does not fail the call, and says it did not record', async () => {
-  const store = { readSite() { throw new Error('disk'); }, async updateSite() { throw new Error('disk /secret/place'); } };
+  const store = { readSite: () => ({ siteKey: 'alpha' }), async updateSite() { throw new Error('disk /secret/place'); } };
   const out = await submit({ settings: sw(LIVE), safeMode: false, fetchFn: fetchStub(), store });
   assert.equal(out.ok, true);
   assert.equal(out.recorded, false);
+});
+
+// --- only a live site is pinged
+
+const NOT_LIVE_CASES = [
+  ['a test site', { site: alphaSite({ isTest: true }) }],
+  ['a site in development', { site: alphaSite({ deliveryPhase: 'development' }) }],
+  ['a site whose hub services are off', { site: alphaSite({ hubServicesActive: false }) }],
+  ['a site with a lifecycle stop', { store: recordingStore({ alpha: { siteKey: 'alpha', stopped: { 'seo.liveAudit': true } } }) }],
+  ['a site whose stop file cannot be read', { store: { readSite() { throw new Error('disk'); }, async updateSite() { throw new Error('disk'); } } }],
+  ['a site that carries the stop itself', { site: alphaSite({ stopped: { seo: true } }) }],
+];
+
+test('a site that is not live is not pinged, in live and in shadow mode', async () => {
+  for (const [label, extra] of NOT_LIVE_CASES) {
+    for (const node of [LIVE, SHADOW]) {
+      const fetchFn = fetchStub();
+      const store = extra.store || recordingStore();
+      const out = await submit({ settings: sw(node), safeMode: false, fetchFn, ...extra, store });
+      assert.deepEqual(out, { ok: false, mode: node.mode, reason: 'not-live', sent: 0 }, `${label} ${node.mode}`);
+      assert.equal(fetchFn.calls.length, 0, `${label} ${node.mode}`);
+      if (store.writes) assert.deepEqual(store.writes(), [], `${label} ${node.mode}`);
+    }
+  }
+});
+
+test('a stop on an unrelated feature does not hold a live site', async () => {
+  const store = recordingStore({ alpha: { siteKey: 'alpha', stopped: { 'seo.keywords': true } } });
+  const fetchFn = fetchStub();
+  const out = await submit({ settings: sw(LIVE), safeMode: false, fetchFn, store });
+  assert.equal(out.ok, true);
+  assert.equal(fetchFn.calls.length, 1);
+});
+
+test('the staff route refuses a site that is not live and sends and records nothing', async () => {
+  for (const node of [LIVE, SHADOW]) {
+    for (const site of [alphaSite({ isTest: true }), alphaSite({ deliveryPhase: 'development' }), alphaSite({ hubServicesActive: false })]) {
+      const fetchFn = fetchStub();
+      await withApp({ settings: state(node), fetchFn, getSiteByKey: () => site }, async (ctx) => {
+        const res = await ctx.call(BODY);
+        assert.equal(res.status, 200);
+        assert.equal(res.data.ok, false);
+        assert.equal(res.data.reason, 'not-live');
+        assert.equal(fetchFn.calls.length, 0);
+        assert.deepEqual(ctx.store.writes(), []);
+      });
+    }
+  }
+});
+
+test('a timeout in the pinned fetch is reported as a timeout, not as network', async () => {
+  const realSetTimeout = globalThis.setTimeout;
+  // Shorten the two limits and keep their order: the pinned fetch gives up before the ping does.
+  globalThis.setTimeout = (fn, ms, ...rest) => {
+    const shortened = ms === send.SEND_LIMITS.pinnedTimeoutMs ? 5 : ms === send.SEND_LIMITS.timeoutMs ? 60 : ms;
+    return realSetTimeout(fn, shortened, ...rest);
+  };
+  try {
+    const out = await submit({ settings: sw(LIVE), safeMode: false, store: recordingStore(), lookup: publicLookup, transport: fakeTransport({ silent: true }) });
+    assert.equal(out.ok, false);
+    assert.equal(out.reason, 'timeout');
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+  }
 });
 
 test('a second call for the same host inside a minute is held back', async () => {
