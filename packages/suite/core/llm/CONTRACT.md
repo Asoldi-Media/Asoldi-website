@@ -324,6 +324,10 @@ The core writes:
 - one `budget_blocked`, `loop_blocked` or `policy_blocked` row when a call is stopped before any provider.
   A `policy_blocked` row carries the route's first provider, the profile, and
   `policyRedirect: {from, to: null, reason, dataClass}`.
+A row may also carry `purpose`, copied from `ctx.step` when the caller set one (a blog draft passes
+`blog`). A call that sets no step omits the field, and older rows omit it, so `purpose` is not in the
+required field list above.
+
 v1 rows (`{at, provider, model, purpose, runId, step, inputTokens, outputTokens, usd}`) read as v2 with
 `task: "legacy:<purpose>"`. Non-LLM paid APIs use `buildApiSpendRow` (`kind: "api"`).
 

@@ -225,8 +225,9 @@ const NEWER_TASKS = Object.freeze({
   'cms.cta-arbiter': { repo: ['maker'], dataClass: 'business', family: 'arbiter', effort: 'low', owner: 'publish' },
   'cms.spec-writer': { repo: ['maker'], dataClass: 'transcript', family: 'brief', effort: 'medium', owner: 'CMS' },
   'cms-spec.email': { repo: ['maker'], dataClass: 'transcript', family: 'brief', effort: 'medium', owner: 'email' },
-  'seo.claims-extract': { repo: ['maker'], dataClass: 'business', family: 'compliance', effort: 'medium', owner: 'SEO' },
+  'seo.claims-extract': { repo: ['maker', 'hub'], dataClass: 'business', family: 'compliance', effort: 'medium', owner: 'SEO' },
   'seo.agreed-extract': { repo: ['hub'], dataClass: 'transcript', family: 'brief', effort: 'medium', owner: 'SEO' },
+  'seo.blog-generate': { repo: ['hub'], dataClass: 'business', family: 'copy', effort: 'medium', owner: 'SEO' },
 });
 
 test('newer tasks are registered for their repo with a data class, a family, an effort and an area owner', () => {
