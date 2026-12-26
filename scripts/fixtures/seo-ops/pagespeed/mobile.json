@@ -1,0 +1,162 @@
+{
+  "kind": "pagespeedonline#result",
+  "id": "https://harbor-lantern.example.invalid/start",
+  "captchaResult": "CAPTCHA_NOT_NEEDED",
+  "analysisUTCTimestamp": "2026-04-12T09:15:00.000Z",
+  "lighthouseResult": {
+    "requestedUrl": "https://harbor-lantern.example.invalid/start",
+    "finalUrl": "https://harbor-lantern.example.invalid/",
+    "finalDisplayedUrl": "https://harbor-lantern.example.invalid/home",
+    "lighthouseVersion": "12.2.0",
+    "fetchTime": "2026-04-12T09:15:00.000Z",
+    "userAgent": "Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile",
+    "configSettings": {
+      "formFactor": "mobile",
+      "emulatedFormFactor": "mobile",
+      "locale": "en-US",
+      "onlyCategories": ["performance", "accessibility", "best-practices", "seo"],
+      "channel": "lr"
+    },
+    "audits": {
+      "redirects": {
+        "id": "redirects",
+        "title": "Avoid multiple page redirects",
+        "score": 1,
+        "numericValue": 0,
+        "numericUnit": "millisecond",
+        "details": { "type": "opportunity", "overallSavingsMs": 0 }
+      },
+      "unused-css-rules": {
+        "id": "unused-css-rules",
+        "title": "Reduce unused CSS",
+        "score": 0.5,
+        "details": { "type": "opportunity", "overallSavingsMs": 210 }
+      },
+      "unused-javascript": {
+        "id": "unused-javascript",
+        "title": "Reduce unused JavaScript",
+        "score": 0,
+        "details": { "type": "opportunity", "overallSavingsMs": 1280, "overallSavingsBytes": 84211 }
+      },
+      "uses-text-compression": {
+        "id": "uses-text-compression",
+        "title": "Enable text compression",
+        "score": 0.5,
+        "details": { "type": "opportunity", "overallSavingsMs": 40 }
+      },
+      "render-blocking-resources": {
+        "id": "render-blocking-resources",
+        "title": "Eliminate render-blocking resources",
+        "score": 0,
+        "details": { "type": "opportunity", "overallSavingsMs": 740 }
+      },
+      "unminified-javascript": {
+        "id": "unminified-javascript",
+        "title": "Minify JavaScript",
+        "score": 0.5,
+        "details": { "type": "opportunity", "overallSavingsMs": 90 }
+      },
+      "offscreen-images": {
+        "id": "offscreen-images",
+        "title": "Defer offscreen images",
+        "score": 0.5,
+        "details": { "type": "opportunity", "overallSavingsMs": 360 }
+      },
+      "modern-image-formats": {
+        "id": "modern-image-formats",
+        "title": "Serve images in next-gen formats",
+        "score": 0.5,
+        "details": { "type": "opportunity", "overallSavingsMs": 430 }
+      },
+      "mainthread-work-breakdown": {
+        "id": "mainthread-work-breakdown",
+        "title": "Minimize main-thread work",
+        "score": 0,
+        "numericValue": 2400,
+        "numericUnit": "millisecond",
+        "details": { "type": "table" }
+      },
+      "first-contentful-paint": {
+        "id": "first-contentful-paint",
+        "title": "First Contentful Paint",
+        "score": 0.55,
+        "numericValue": 2410.4,
+        "numericUnit": "millisecond",
+        "displayValue": "2.4 s"
+      },
+      "largest-contentful-paint": {
+        "id": "largest-contentful-paint",
+        "title": "Largest Contentful Paint",
+        "score": 0.42,
+        "numericValue": 3820.7,
+        "numericUnit": "millisecond",
+        "displayValue": "3.8 s"
+      },
+      "total-blocking-time": {
+        "id": "total-blocking-time",
+        "title": "Total Blocking Time",
+        "score": 0.7,
+        "numericValue": 210,
+        "numericUnit": "millisecond",
+        "displayValue": "210 ms"
+      },
+      "cumulative-layout-shift": {
+        "id": "cumulative-layout-shift",
+        "title": "Cumulative Layout Shift",
+        "score": 0.95,
+        "numericValue": 0.042,
+        "numericUnit": "unitless",
+        "displayValue": "0.042"
+      },
+      "speed-index": {
+        "id": "speed-index",
+        "title": "Speed Index",
+        "score": 0.6,
+        "numericValue": 3100,
+        "numericUnit": "millisecond"
+      },
+      "server-response-time": {
+        "id": "server-response-time",
+        "title": "Initial server response time was short",
+        "score": 1,
+        "numericValue": 180.2,
+        "numericUnit": "millisecond",
+        "displayValue": "Root document took 180 ms"
+      },
+      "interaction-to-next-paint": {
+        "id": "interaction-to-next-paint",
+        "title": "Interaction to Next Paint",
+        "score": 0.8,
+        "numericValue": 186,
+        "numericUnit": "millisecond",
+        "displayValue": "190 ms"
+      }
+    },
+    "categories": {
+      "performance": { "id": "performance", "title": "Performance", "score": 0.61 },
+      "accessibility": { "id": "accessibility", "title": "Accessibility", "score": 0.88 },
+      "best-practices": { "id": "best-practices", "title": "Best Practices", "score": 0.96 },
+      "seo": { "id": "seo", "title": "SEO", "score": 0.92 }
+    }
+  },
+  "loadingExperience": {
+    "id": "https://harbor-lantern.example.invalid/",
+    "metrics": {
+      "LARGEST_CONTENTFUL_PAINT_MS": { "percentile": 3100, "category": "AVERAGE" },
+      "CUMULATIVE_LAYOUT_SHIFT_SCORE": {
+        "percentile": 8,
+        "distributions": [
+          { "min": 0, "max": 10, "proportion": 0.7 },
+          { "min": 10, "max": 25, "proportion": 0.2 },
+          { "min": 25, "proportion": 0.1 }
+        ],
+        "category": "FAST"
+      },
+      "INTERACTION_TO_NEXT_PAINT": { "percentile": 250, "category": "AVERAGE" },
+      "FIRST_CONTENTFUL_PAINT_MS": { "percentile": 2100, "category": "AVERAGE" },
+      "EXPERIMENTAL_TIME_TO_FIRST_BYTE": { "percentile": 600, "category": "AVERAGE" }
+    },
+    "overall_category": "AVERAGE",
+    "initial_url": "https://harbor-lantern.example.invalid/"
+  }
+}
