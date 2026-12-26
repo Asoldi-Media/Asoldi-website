@@ -356,6 +356,26 @@ test('admin GET returns the proof; other staff are refused before any read', asy
   }
 });
 
+test('without a staff check the route refuses with 401 and reads nothing', async () => {
+  let reads = 0;
+  const read = () => {
+    reads += 1;
+    return [];
+  };
+  for (const deps of [{}, { salesAuth: 'not-a-function' }]) {
+    const app = await boot({ ...deps, clients: read, sites: read, testimonials: read, cache: new Map() });
+    try {
+      const res = await fetch(`${app.base}/api/admin/sales/social-proof`);
+      assert.equal(res.status, 401);
+      assert.equal(res.headers.get('cache-control'), 'no-store');
+      assert.deepEqual(await res.json(), { message: 'Unauthorized' });
+      assert.equal(reads, 0);
+    } finally {
+      await app.close();
+    }
+  }
+});
+
 test('the social proof route registers, and anonymous and non-admin requests get no data', async () => {
   assert.ok(optionalRoutes.OPTIONAL_ROUTE_MODULES.includes('./sales-social-proof-routes.js'));
   let reads = 0;
