@@ -1156,6 +1156,68 @@ test('a probe in safe mode does not fetch', async () => {
   }
 });
 
+async function setLinkNetworkSwitch(node) {
+  const settings = await import('../data/automation-settings.js');
+  const current = settings.getAutomationSettings({ fresh: true });
+  settings.saveAutomationSettings({ ...current, seo: { ...current.seo, linkNetwork: node } }, { by: 'test' });
+  settings.invalidateAutomationSettingsCache();
+}
+
+/** A store that counts every call, a probe that counts calls, and a member list that counts every touch. */
+function untouchedTickParts() {
+  const calls = { store: [], probe: 0, members: 0 };
+  const store = {
+    readGlobal(name) { calls.store.push(`read:${name}`); return null; },
+    updateGlobal(name) { calls.store.push(`write:${name}`); return null; },
+    readSettings() { calls.store.push('settings'); return null; },
+  };
+  const members = new Proxy([], {
+    get(target, key, receiver) { calls.members += 1; return Reflect.get(target, key, receiver); },
+  });
+  const probe = async () => { calls.probe += 1; return true; };
+  return { calls, store, members, probe };
+}
+
+test('a tick with the switch off does nothing and writes nothing', async () => {
+  await setLinkNetworkSwitch({ enabled: false, mode: 'shadow', paused: null });
+  const { calls, store, members, probe } = untouchedTickParts();
+  const result = await net.runLinkNetworkTick({ store, now: atWeek(60), members, probe });
+  assert.deepEqual(result, { ran: false, reason: 'off' });
+  assert.equal(calls.probe, 0);
+  assert.equal(calls.members, 0);
+  assert.deepEqual(calls.store, []);
+});
+
+test('a tick with the switch paused does nothing and writes nothing', async () => {
+  await setLinkNetworkSwitch({ enabled: true, mode: 'auto', paused: { reason: 'checking' } });
+  try {
+    const { calls, store, members, probe } = untouchedTickParts();
+    const result = await net.runLinkNetworkTick({ store, now: atWeek(60), members, probe });
+    assert.deepEqual(result, { ran: false, reason: 'paused' });
+    assert.equal(calls.probe, 0);
+    assert.equal(calls.members, 0);
+    assert.deepEqual(calls.store, []);
+  } finally {
+    await setLinkNetworkSwitch({ enabled: false, mode: 'shadow', paused: null });
+  }
+});
+
+test('a tick in safe mode does nothing even with the switch on', async () => {
+  await setLinkNetworkSwitch({ enabled: true, mode: 'auto', paused: null });
+  safeMode.installSafeMode({ env: { HUB_SAFE_MODE: '1' }, dataDir, log: null, egress: false });
+  try {
+    const { calls, store, members, probe } = untouchedTickParts();
+    const result = await net.runLinkNetworkTick({ store, now: atWeek(60), members, probe });
+    assert.deepEqual(result, { ran: false, reason: 'safe-mode' });
+    assert.equal(calls.probe, 0);
+    assert.equal(calls.members, 0);
+    assert.deepEqual(calls.store, []);
+  } finally {
+    safeMode.resetSafeModeForTests();
+    await setLinkNetworkSwitch({ enabled: false, mode: 'shadow', paused: null });
+  }
+});
+
 test('erase removes a client named only in a stamped backup', async () => {
   const other = mkdtempSync(join(tmpdir(), 'asoldi-link-backup-only-'));
   try {
