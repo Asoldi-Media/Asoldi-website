@@ -1614,6 +1614,22 @@ test('a dry-run erase counts the live queue and leaves the file byte for byte as
   assert.equal(store.readSite(key).blogQueue.length, 0);
 });
 
+test('a site file that exists but cannot be read blocks the tick; a missing file does not', async () => {
+  let generated = 0;
+  const generate = () => { generated += 1; return { ok: true, title: 'Nei', html: '<p>x</p>' }; };
+  const bad = site('site-stop-unreadable', { postsPerWeek: 3 });
+  mkdirSync(dirname(store.sitePath(bad.site_key)), { recursive: true });
+  writeFileSync(store.sitePath(bad.site_key), '{"stopped": {"blog.autoPosts": tru', 'utf8');
+  const blocked = await tick({ site: bad, now: '2026-05-04T10:00:00.000Z', generate });
+  assert.equal(blocked.results[0].action, 'lifecycle-stopped');
+  assert.equal(blocked.results[0].reason, 'lifecycle-unreadable');
+  assert.equal(blocked.wrote, false);
+  assert.equal(generated, 0);
+  assert.equal(readFileSync(store.sitePath(bad.site_key), 'utf8'), '{"stopped": {"blog.autoPosts": tru');
+  const fresh = await tick({ site: site('site-stop-missing', { postsPerWeek: 3 }), now: '2026-05-04T10:00:00.000Z', generate });
+  assert.notEqual(fresh.results[0].action, 'lifecycle-stopped');
+});
+
 test.after(() => {
   rmSync(dataDir, { recursive: true, force: true });
 });

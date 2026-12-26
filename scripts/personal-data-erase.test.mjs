@@ -343,3 +343,16 @@ test('the purge on a fixed clock: a declined lead\'s archive goes 12 months afte
   assert.ok(existsSync(signed) && readdirSync(signed).length === 1, 'signed, contract running: kept');
   assert.equal(settingsStore.saveAutomationSettings({ privacy: { purge: { enabled: false, mode: 'shadow' } } }).ok, true);
 });
+
+test('an unreadable SEO site file is an incomplete erase', async () => {
+  put('seo-ops/clients/pe-seo-gap.json', { salesClientId: 'pe-seo-gap', agreedKeywords: ['brod oslo'] });
+  const siteRel = 'seo-ops/sites/site-gap.json';
+  put(siteRel, '{"blogQueue":[');
+  await personalData.loadStoreModules();
+  const store = personalData.getStore('seo-client');
+  const result = await store.erase('pe-seo-gap', { dataDir: DATA_DIR, dryRun: false, now: new Date() });
+  assert.equal(result.reason, 'unreadable-copy');
+  assert.ok(result.kept.includes(siteRel));
+  assert.equal(existsSync(join(DATA_DIR, siteRel)), true);
+  assert.equal(existsSync(join(DATA_DIR, 'seo-ops/clients/pe-seo-gap.json')), false);
+});
