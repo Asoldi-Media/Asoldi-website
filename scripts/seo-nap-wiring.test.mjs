@@ -340,11 +340,12 @@ test('with the switch on, one read of the home page gives the comparison and not
       const out = await ctx.call();
       assert.equal(out.status, 200);
       assert.equal(out.cache, 'no-store');
-      assert.deepEqual(Object.keys(out.data).sort(), ['fields', 'mismatches', 'ok', 'status']);
+      assert.deepEqual(Object.keys(out.data).sort(), ['fields', 'mismatches', 'notes', 'ok', 'status']);
       assert.equal(out.data.ok, true);
       assert.equal(out.data.status, 'consistent');
-      assert.deepEqual(out.data.fields, { name: 'consistent', phone: 'consistent', address: 'consistent', postalCode: 'consistent' });
+      assert.deepEqual(out.data.fields, { name: 'consistent', address: 'consistent', postalCode: 'consistent' });
       assert.deepEqual(out.data.mismatches, []);
+      assert.deepEqual(out.data.notes, []);
       assert.equal(page.calls.length, 1);
       assert.ok(!out.text.includes('PAGE-BODY-MARKER'));
       assert.ok(!out.text.includes('<script'));
@@ -373,7 +374,7 @@ test('the one fetch goes to the https home page through the shared options', asy
   });
 });
 
-test('a page that shows other details gives mismatches for the fields that differ', async () => {
+test('a page that shows other details gives mismatches for the fields that differ, and the phone only as a note', async () => {
   const other = {
     ...LISTING,
     telephone: '+47 99 88 77 66',
@@ -385,11 +386,15 @@ test('a page that shows other details gives mismatches for the fields that diffe
     assert.equal(out.data.ok, true);
     assert.equal(out.data.status, 'inconsistent');
     assert.equal(out.data.fields.name, 'consistent');
-    assert.equal(out.data.fields.phone, 'inconsistent');
     assert.equal(out.data.fields.address, 'inconsistent');
     assert.equal(out.data.fields.postalCode, 'inconsistent');
-    assert.deepEqual(out.data.mismatches.map((row) => row.field).sort(), ['address', 'phone', 'postalCode']);
+    assert.ok(!('phone' in out.data.fields));
+    assert.deepEqual(out.data.mismatches.map((row) => row.field).sort(), ['address', 'postalCode']);
     assert.ok(out.data.mismatches.every((row) => row.source === 'site'));
+    assert.equal(out.data.notes.length, 1);
+    assert.equal(out.data.notes[0].field, 'phone');
+    assert.equal(out.data.notes[0].kind, 'contact-phone-differs');
+    assert.ok(out.data.notes[0].found && out.data.notes[0].expected);
   });
 });
 
@@ -415,7 +420,10 @@ test('the business details come from the sales card linked to the site by its ke
   });
   try {
     const out = await ctx.call();
-    assert.equal(out.data.fields.phone, 'inconsistent');
+    // The card's phone differs from the page, which is a note, not a mismatch.
+    assert.deepEqual(out.data.notes.map((note) => note.field), ['phone']);
+    assert.deepEqual(out.data.mismatches, []);
+    assert.equal(out.data.status, 'consistent');
     assert.equal(out.data.fields.name, 'consistent');
     assert.equal(out.data.fields.address, 'consistent');
   } finally {
@@ -423,14 +431,16 @@ test('the business details come from the sales card linked to the site by its ke
   }
 });
 
-test('a site with no sales card is compared on its name only, and a failing card lookup is not an error', async () => {
+test('a site with no sales card has nothing to compare: the name is insufficient, not the site label', async () => {
   for (const getClient of [() => null, () => { throw new Error('boom'); }]) {
     const page = pageFetch();
     await withApp({ settings: state(SHADOW), fetchImpl: page.impl, getClient: () => { try { return getClient(); } catch { return null; } } }, async (ctx) => {
       const out = await ctx.call();
       assert.equal(out.status, 200);
-      assert.equal(out.data.fields.name, 'consistent');
-      assert.equal(out.data.fields.phone, 'insufficient');
+      // The site label is Nordlys Testverksted too, and must not stand in for the business name.
+      assert.deepEqual(out.data.fields, { name: 'insufficient', address: 'insufficient', postalCode: 'insufficient' });
+      assert.deepEqual(out.data.mismatches, []);
+      assert.deepEqual(out.data.notes, []);
       assert.equal(out.data.status, 'insufficient');
     });
   }
@@ -445,7 +455,7 @@ test('a site with no sales card is compared on its name only, and a failing card
   try {
     const out = await ctx.call();
     assert.equal(out.status, 200);
-    assert.equal(out.data.fields.name, 'consistent');
+    assert.equal(out.data.fields.name, 'insufficient');
   } finally {
     await ctx.close();
   }
@@ -619,11 +629,28 @@ test('the block reader skips a block over the size limit and stops at the total 
   assert.ok(read.length >= 1 && read.length <= 6, String(read.length));
 });
 
-test('the block reader gives up after 500 script tags', () => {
-  const tags = '<script src="a.js"></script>'.repeat(routes.NAP_PAGE_LIMITS.maxScriptTags);
+test('the block reader counts only ld+json script tags toward the 500 tag limit', () => {
+  const bad = '<script type="application/ld+json">{</script>';
+  const tags = bad.repeat(routes.NAP_PAGE_LIMITS.maxScriptTags);
   assert.deepEqual(routes.jsonLdBlocks(html(tags, ld({ late: 1 }))), []);
-  const fewer = '<script src="a.js"></script>'.repeat(routes.NAP_PAGE_LIMITS.maxScriptTags - 10);
+  const fewer = bad.repeat(routes.NAP_PAGE_LIMITS.maxScriptTags - 10);
   assert.equal(routes.jsonLdBlocks(html(fewer, ld({ late: 1 }))).length, 1);
+});
+
+test('600 plain scripts before a valid structured data block do not hide it', () => {
+  const plain = '<script src="a.js"></script>'.repeat(600);
+  const blocks = routes.jsonLdBlocks(html(plain, ld({ late: 1 })));
+  assert.equal(blocks.length, 1);
+  assert.equal(blocks[0].late, 1);
+});
+
+test('a page of endless plain scripts is read within a fixed bound and gives nothing', () => {
+  const limit = routes.NAP_PAGE_LIMITS.maxTagsLooked;
+  const plain = '<script src="a.js"></script>'.repeat(limit);
+  assert.deepEqual(routes.jsonLdBlocks(html(plain, ld({ late: 1 }))), []);
+  const started = Date.now();
+  assert.deepEqual(routes.jsonLdBlocks(`${'<script'.repeat(200_000)}${ld({ late: 1 })}`), []);
+  assert.ok(Date.now() - started < 2000);
 });
 
 test('the block reader ignores a very long tag and an unclosed one', () => {
@@ -669,7 +696,7 @@ test('a page that holds a thousand listings still answers with a small, fixed sh
   await withApp({ settings: state(SHADOW), fetchImpl: page.impl }, async (ctx) => {
     const out = await ctx.call();
     assert.equal(out.status, 200);
-    assert.deepEqual(Object.keys(out.data).sort(), ['fields', 'mismatches', 'ok', 'status']);
+    assert.deepEqual(Object.keys(out.data).sort(), ['fields', 'mismatches', 'notes', 'ok', 'status']);
     assert.ok(out.text.length < 4000);
   });
 });
@@ -683,7 +710,31 @@ test('the business address line is split into street, postal code and place', ()
     ['Storgata 5 0150 Oslo', { street: 'Storgata 5', postalCode: '0150', city: 'Oslo' }],
     ['Postboks 1234, 0150 Oslo', { street: 'Postboks 1234', postalCode: '0150', city: 'Oslo' }],
     ['Kirkeveien 9; 5003 Bergen', { street: 'Kirkeveien 9', postalCode: '5003', city: 'Bergen' }],
+    ['Storgata 5, 0182 Oslo, Norge', { street: 'Storgata 5', postalCode: '0182', city: 'Oslo' }],
+    ['Storgata 5, 0182 Oslo, Norway', { street: 'Storgata 5', postalCode: '0182', city: 'Oslo' }],
+    ['Storgata 5, 0182 Oslo NO', { street: 'Storgata 5', postalCode: '0182', city: 'Oslo' }],
+    ['Storgata 5, 0182 Oslo, norge ', { street: 'Storgata 5', postalCode: '0182', city: 'Oslo' }],
+    ['Storgata 5, N-0182 Oslo', { street: 'Storgata 5', postalCode: '0182', city: 'Oslo' }],
+    ['Storgata 5, NO-0182 Oslo', { street: 'Storgata 5', postalCode: '0182', city: 'Oslo' }],
+    ['Storgata 5 n - 0182 Oslo', { street: 'Storgata 5', postalCode: '0182', city: 'Oslo' }],
+    ['Storgata 5, N-0182 Oslo, Norge', { street: 'Storgata 5', postalCode: '0182', city: 'Oslo' }],
+    ['0182 Oslo Norway', { street: '', postalCode: '0182', city: 'Oslo' }],
+    ['Storgata 5, 0182 Oslo 2', { street: 'Storgata 5', postalCode: '0182', city: 'Oslo' }],
+    ['Storgata 5, 0182 Oslo 2, Norge', { street: 'Storgata 5', postalCode: '0182', city: 'Oslo' }],
+    // A five-digit code is not a Norwegian code: street only, nothing guessed.
+    ['Storgata 5, 01820 Oslo', { street: 'Storgata 5', postalCode: '', city: '' }],
+    ['Storgata 5, N-01820 Oslo, Norge', { street: 'Storgata 5', postalCode: '', city: '' }],
+    // A code with no readable place is not split either.
+    ['Storgata 5, 0182', { street: 'Storgata 5', postalCode: '', city: '' }],
+    ['Storgata 5, 0182 Oslo 7 8', { street: 'Storgata 5', postalCode: '', city: '' }],
     ['Storgata 5', { street: 'Storgata 5', postalCode: '', city: '' }],
+    ['Storgata 5, Norge', { street: 'Storgata 5', postalCode: '', city: '' }],
+    ['Kano 5', { street: 'Kano 5', postalCode: '', city: '' }],
+    // A place that merely ends in the letters of a country word keeps them.
+    ['Storgata 5, 4321 Sanno', { street: 'Storgata 5', postalCode: '4321', city: 'Sanno' }],
+    ['Storgata 5, 4321 Lillenorge', { street: 'Storgata 5', postalCode: '4321', city: 'Lillenorge' }],
+    ['Storgata 5, 4321 Hvitnorway', { street: 'Storgata 5', postalCode: '4321', city: 'Hvitnorway' }],
+    ['Norge', { street: '', postalCode: '', city: '' }],
     ['', { street: '', postalCode: '', city: '' }],
   ];
   for (const [businessAddress, want] of cases) {
@@ -695,20 +746,211 @@ test('the business address line is split into street, postal code and place', ()
   }
 });
 
-test('the business name falls back to the site name, but not to a placeholder, and values are bounded', () => {
+test('an address line that cannot be read in full gives no false mismatch against the page', async () => {
+  // The page shows the same street, a code and a place; the card's line has a five-digit code.
+  for (const businessAddress of ['Storgata 5, 01820 Oslo', 'Storgata 5, 0182']) {
+    const card = { ...CLIENT, businessAddress };
+    const page = pageFetch({ status: 200, text: html(ld({ ...LISTING, address: { '@type': 'PostalAddress', streetAddress: 'Storgata 5', postalCode: '0182', addressLocality: 'Oslo' } })) });
+    await withApp({ settings: state(SHADOW), fetchImpl: page.impl, getClient: () => card }, async (ctx) => {
+      const out = await ctx.call();
+      assert.equal(out.data.fields.address, 'consistent', businessAddress);
+      assert.equal(out.data.fields.postalCode, 'insufficient', businessAddress);
+      assert.deepEqual(out.data.mismatches, [], businessAddress);
+      assert.equal(out.data.status, 'insufficient');
+    });
+  }
+});
+
+test('the address forms with a country word or an N- mark match the page they describe', async () => {
+  for (const businessAddress of ['Storgata 5, 0150 Oslo, Norge', 'Storgata 5, N-0150 Oslo', 'Storgata 5, 0150 Oslo Norway', 'Storgata 5, 0150 Oslo 1']) {
+    const page = pageFetch();
+    await withApp({ settings: state(SHADOW), fetchImpl: page.impl, getClient: () => ({ ...CLIENT, businessAddress }) }, async (ctx) => {
+      const out = await ctx.call();
+      assert.equal(out.data.status, 'consistent', businessAddress);
+      assert.deepEqual(out.data.mismatches, [], businessAddress);
+    });
+  }
+});
+
+test('the address parse is linear on hostile lines', () => {
+  const started = Date.now();
+  for (const line of [
+    '1234 '.repeat(5000),
+    `${'N-'.repeat(5000)}1234`,
+    `${' '.repeat(5000)}Norge`,
+    `${',Norge'.repeat(2000)}`,
+    `Storgata ${'0'.repeat(5000)} Oslo`,
+    `${'no- '.repeat(3000)}0182 Oslo`,
+    '\u0000'.repeat(5000),
+  ]) {
+    const got = routes.parseAddressLine(line);
+    assert.equal(typeof got.street, 'string');
+  }
+  assert.deepEqual(routes.parseAddressLine(undefined), { street: '', postalCode: '', city: '' });
+  assert.deepEqual(routes.parseAddressLine({}), { street: '', postalCode: '', city: '' });
+  assert.ok(Date.now() - started < 2000);
+});
+
+test('the business name comes from the card only: no card or an empty name gives no name, and values are bounded', () => {
   assert.equal(routes.businessDetails({ name: 'Site name' }, { businessName: 'Card name' }).name, 'Card name');
-  assert.equal(routes.businessDetails({ name: 'Site name' }, null).name, 'Site name');
+  assert.equal(routes.businessDetails({ name: 'Site name' }, null).name, '');
+  assert.equal(routes.businessDetails({ name: 'Site name' }, { businessName: '  ' }).name, '');
   assert.equal(routes.businessDetails({ name: 'Unnamed site' }, null).name, '');
   assert.equal(routes.businessDetails(null, null).name, '');
-  const long = routes.businessDetails({ name: 'n'.repeat(5000) }, { contactPhone: '1'.repeat(5000), businessAddress: 'a'.repeat(5000) });
+  const long = routes.businessDetails({ name: 'n'.repeat(5000) }, { businessName: 'n'.repeat(5000), contactPhone: '1'.repeat(5000), businessAddress: 'a'.repeat(5000) });
   assert.ok(long.name.length <= 200);
-  assert.ok(routes.businessDetails({ name: 'x' }, { businessName: 'n'.repeat(5000) }).name.length <= 200);
   assert.ok(long.phone.length <= 60);
   assert.ok(long.street.length <= 300);
   const odd = routes.businessDetails({ name: 7 }, { businessName: 7, contactPhone: {}, businessAddress: [] });
   assert.deepEqual(odd, { source: 'bank', name: '', phone: '', street: '', postalCode: '', city: '' });
   const slow = routes.businessDetails({}, { businessAddress: `${'1234 '.repeat(60)}x` });
   assert.equal(typeof slow.street, 'string');
+});
+
+// --- the phone is advisory
+
+test('a different phone is a note only: no mismatch, no inconsistent field, and the status stays consistent', async () => {
+  const other = { ...LISTING, telephone: '+47 99 88 77 66' };
+  const page = pageFetch({ status: 200, text: html(ld(other)) });
+  await withApp({ settings: state(SHADOW), fetchImpl: page.impl }, async (ctx) => {
+    const out = await ctx.call();
+    assert.equal(out.data.status, 'consistent');
+    assert.deepEqual(out.data.mismatches, []);
+    assert.deepEqual(out.data.fields, { name: 'consistent', address: 'consistent', postalCode: 'consistent' });
+    assert.equal(out.data.notes.length, 1);
+    assert.deepEqual(Object.keys(out.data.notes[0]).sort(), ['expected', 'field', 'found', 'kind']);
+    assert.equal(out.data.notes[0].field, 'phone');
+    assert.equal(out.data.notes[0].kind, 'contact-phone-differs');
+  });
+});
+
+test('a different phone does not hide a real mismatch, and a real mismatch is not turned into a note', async () => {
+  const other = { ...LISTING, name: 'Helt Annen Bedrift', telephone: '+47 99 88 77 66' };
+  const page = pageFetch({ status: 200, text: html(ld(other)) });
+  await withApp({ settings: state(SHADOW), fetchImpl: page.impl }, async (ctx) => {
+    const out = await ctx.call();
+    assert.equal(out.data.status, 'inconsistent');
+    assert.deepEqual(out.data.mismatches.map((row) => row.field), ['name']);
+    assert.deepEqual(out.data.notes.map((note) => note.field), ['phone']);
+  });
+});
+
+test('a matching phone, or a page without one, gives no note', async () => {
+  const { telephone: _telephone, ...noPhone } = LISTING;
+  for (const listing of [LISTING, noPhone]) {
+    const page = pageFetch({ status: 200, text: html(ld(listing)) });
+    await withApp({ settings: state(SHADOW), fetchImpl: page.impl }, async (ctx) => {
+      const out = await ctx.call();
+      assert.deepEqual(out.data.notes, []);
+      assert.equal(out.data.status, 'consistent');
+    });
+  }
+});
+
+test('the route file says the card has no business line', () => {
+  const file = fileURLToPath(new URL('../lib/routes/seo-nap-routes.js', import.meta.url));
+  assert.match(readFileSync(file, 'utf8'), /no business line/);
+});
+
+// --- the answer shape
+
+test('the answer carries only ok, status, fields, mismatches and notes, never the page', async () => {
+  const noisy = { ...LISTING, raw: 'RAW-FIELD-MARKER', description: 'DESC-MARKER', telephone: '+47 99 88 77 66' };
+  const page = pageFetch({ status: 200, text: html(ld(noisy)) });
+  await withApp({ settings: state(SHADOW), fetchImpl: page.impl }, async (ctx) => {
+    const out = await ctx.call();
+    assert.deepEqual(Object.keys(out.data).sort(), ['fields', 'mismatches', 'notes', 'ok', 'status']);
+    assert.ok(!('raw' in out.data));
+    for (const marker of ['RAW-FIELD-MARKER', 'DESC-MARKER', 'PAGE-BODY-MARKER', '<script', '<html']) assert.ok(!out.text.includes(marker), marker);
+  });
+  const differs = { ...LISTING, name: 'Annen Bedrift', address: { '@type': 'PostalAddress', streetAddress: 'Kirkeveien 9', postalCode: '5003', addressLocality: 'Bergen' }, telephone: '+47 99 88 77 66' };
+  await withApp({ settings: state(SHADOW), fetchImpl: pageFetch({ status: 200, text: html(ld(differs)) }).impl }, async (ctx) => {
+    const out = await ctx.call();
+    for (const row of out.data.mismatches) assert.deepEqual(Object.keys(row).sort(), ['expected', 'field', 'found', 'source']);
+    for (const row of out.data.notes) assert.deepEqual(Object.keys(row).sort(), ['expected', 'field', 'found', 'kind']);
+    assert.ok(out.data.mismatches.length >= 3);
+  });
+});
+
+// --- a reply that cannot be written
+
+function fakeApp() {
+  const handlers = {};
+  return { post(path, ...fns) { handlers[path] = fns; }, handlers };
+}
+
+function fakeRes({ jsonThrows = 0, headersSent = false } = {}) {
+  const out = { headers: {}, statuses: [], bodies: [], throws: jsonThrows, headersSent };
+  out.set = (key, value) => { out.headers[key] = value; return out; };
+  out.status = (code) => { out.statuses.push(code); return out; };
+  out.json = (body) => {
+    if (out.throws > 0) {
+      out.throws -= 1;
+      throw new Error('write failed');
+    }
+    out.bodies.push(body);
+    return out;
+  };
+  return out;
+}
+
+async function directHandler() {
+  const app = fakeApp();
+  routes.register(app, {
+    adminAuth: (_req, _res, next) => next(),
+    settings: () => state(SHADOW).current,
+    fetchImpl: pageFetch().impl,
+    getSiteByKey: () => alphaSite(),
+    getClient: () => CLIENT,
+    now: NOW,
+  });
+  const fns = app.handlers[ROUTE];
+  return fns[fns.length - 1];
+}
+
+test('a reply that fails to write once is answered with a plain 500 and nothing throws', async () => {
+  const handler = await directHandler();
+  const res = fakeRes({ jsonThrows: 1 });
+  await handler({ body: { siteKey: 'alpha' } }, res);
+  assert.deepEqual(res.statuses, [500]);
+  assert.deepEqual(res.bodies, [{ message: 'Could not run the check.' }]);
+});
+
+test('a reply that cannot be written at all does not throw out of the handler', async () => {
+  const handler = await directHandler();
+  const res = fakeRes({ jsonThrows: 10 });
+  await handler({ body: { siteKey: 'alpha' } }, res);
+  assert.deepEqual(res.bodies, []);
+  // The slot was freed: the next check from the same caller is not held up.
+  const next = fakeRes();
+  await handler({ body: { siteKey: 'alpha' } }, next);
+  assert.equal(next.bodies[0].ok, true);
+});
+
+test('a failure before the fetch, such as a reply that throws on the first write, does not throw out of the handler', async () => {
+  const handler = await directHandler();
+  // A bad key answers 400 through res.json, which throws here; the handler must still end quietly.
+  const bad = fakeRes({ jsonThrows: 1 });
+  await handler({ body: {} }, bad);
+  assert.deepEqual(bad.bodies, [{ message: 'Could not run the check.' }]);
+  // A reply object whose header call throws.
+  const noHeaders = fakeRes();
+  noHeaders.set = () => { throw new Error('closed'); };
+  await handler({ body: { siteKey: 'alpha' } }, noHeaders);
+  assert.deepEqual(noHeaders.bodies, [{ message: 'Could not run the check.' }]);
+});
+
+test('when the reply was already sent, the failure path writes nothing more', async () => {
+  const handler = await directHandler();
+  const res = fakeRes({ jsonThrows: 1, headersSent: true });
+  await handler({ body: { siteKey: 'alpha' } }, res);
+  assert.deepEqual(res.statuses, []);
+  assert.deepEqual(res.bodies, []);
+  // A res whose status throws does not make the handler throw either.
+  const broken = fakeRes({ jsonThrows: 1 });
+  broken.status = () => { throw new Error('closed'); };
+  await handler({ body: { siteKey: 'alpha' } }, broken);
+  assert.deepEqual(broken.bodies, []);
 });
 
 // --- the rate limit
@@ -781,13 +1023,17 @@ test('one check runs at a time per user: a second one while the first reads is 4
   await withApp({ settings: state(SHADOW), fetchImpl: page.impl }, async (ctx) => {
     const user = { accountKey: 'k1' };
     const running = ctx.call(undefined, { user });
-    await begun;
-    const second = await ctx.call(undefined, { user });
-    assert.equal(second.status, 429);
-    assert.equal(second.retryAfter, '5');
-    // Another user is not held up by it.
-    assert.equal((await ctx.call(undefined, { user: { accountKey: 'k2' } })).status, 200);
-    open();
+    try {
+      await begun;
+      const second = await ctx.call(undefined, { user });
+      assert.equal(second.status, 429);
+      assert.equal(second.retryAfter, '5');
+      // Another user is not held up by it.
+      assert.equal((await ctx.call(undefined, { user: { accountKey: 'k2' } })).status, 200);
+    } finally {
+      // Release the held fetch whatever happened above, so a failed guard fails the test instead of hanging it.
+      open();
+    }
     assert.equal((await running).status, 200);
     assert.equal((await ctx.call(undefined, { user })).status, 200);
     assert.equal(page.calls.length, 3);
