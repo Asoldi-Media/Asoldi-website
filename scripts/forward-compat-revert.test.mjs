@@ -73,6 +73,8 @@ const OWNED_SAMPLES = {
   cmsSpec: { rev: 2, sections: { 'shop.seller': { legalName: 'Forward Compat AS' } }, force: [], updatedAt: AT, updatedBy: 'admin:test' },
   cmsSpecHistory: [{ at: AT, by: 'admin:test', featureSpecRev: 3, cmsSpecRev: 2 }],
   featureEnforcement: 'log',
+  postsPerWeek: 1,
+  cadence: 1,
   featuresRev: 3,
   clientFeaturesRev: 1,
   settingsRevApplied: 2,
