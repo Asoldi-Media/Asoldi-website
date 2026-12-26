@@ -408,7 +408,7 @@ test('a finished row stamped up to a day ahead of now (clock skew) still counts 
     statuses: [{ status: 'draft', at: new Date(now - 30 * DAY).toISOString() }],
   };
   for (const cap of [1, 3]) assert.equal(queue.blogCadenceAllows([row], now, cap), false, `cap ${cap}`);
-  assert.equal(queue.keywordUses([row], 'kafé', now).recent, 1);
+  assert.deepEqual(queue.keywordUses([row], 'kafé', now), { recent: 1, inWindow: 1, last: now });
   assert.equal(queue.keywordBlock('kafé', [row], now), 'cooldown-30d');
   // A time more than a day ahead is not trusted: the row counts from its older readable time.
   const far = new Date(now + 2 * DAY).toISOString();
@@ -435,6 +435,57 @@ test('a publish entry far in the future counts from the row time without skew, a
   assert.equal(queue.keywordUses([mixed], 'kafé', now).recent, 1);
   // An entry a few seconds ahead counts as now.
   assert.equal(queue.keywordUses([row(40, new Date(now + 2000).toISOString())], 'kafé', now).recent, 1);
+});
+
+test('the one-day allowance for a time ahead of now holds at the edge and not a millisecond beyond', () => {
+  const now = Date.parse('2026-06-01T10:00:00.000Z');
+  const old = new Date(now - 40 * DAY).toISOString();
+  const rowAt = (ms) => ({
+    id: 'edge',
+    keyword: 'kafé',
+    status: 'published',
+    createdAt: new Date(ms).toISOString(),
+    updatedAt: new Date(ms).toISOString(),
+    statuses: [{ status: 'draft', at: old }],
+  });
+  // Exactly one day ahead is trusted: it counts as now and holds its slot and the keyword.
+  const edge = rowAt(now + DAY);
+  assert.equal(queue.blogCadenceAllows([edge], now, 1), false);
+  assert.equal(queue.blogCadenceAllows([edge], now, 3), false);
+  assert.deepEqual(queue.keywordUses([edge], 'kafé', now), { recent: 1, inWindow: 1, last: now });
+  // One millisecond more is not trusted: the row counts from its older readable time.
+  const beyond = rowAt(now + DAY + 1);
+  assert.equal(queue.blogCadenceAllows([beyond], now, 1), true);
+  assert.equal(queue.blogCadenceAllows([beyond], now, 3), true);
+  assert.deepEqual(queue.keywordUses([beyond], 'kafé', now), { recent: 0, inWindow: 1, last: now - 40 * DAY });
+  // The same pair for a publish entry, with the row times far in the past.
+  const entryAt = (ms) => ({
+    id: 'entry',
+    keyword: 'kafé',
+    status: 'published',
+    createdAt: old,
+    updatedAt: new Date(now - 35 * DAY).toISOString(),
+    statuses: [{ status: 'published', at: new Date(ms).toISOString() }],
+  });
+  assert.equal(queue.keywordUses([entryAt(now + DAY)], 'kafé', now).recent, 1);
+  assert.equal(queue.keywordUses([entryAt(now + DAY + 1)], 'kafé', now).recent, 0);
+});
+
+test('with no usable publish entry the row counts from updatedAt before createdAt', () => {
+  const now = Date.parse('2026-06-01T10:00:00.000Z');
+  const row = (extra) => ({
+    id: 'order',
+    keyword: 'kafé',
+    status: 'published',
+    createdAt: new Date(now - 40 * DAY).toISOString(),
+    updatedAt: new Date(now - 5 * DAY).toISOString(),
+    statuses: [{ status: 'published', at: '2099-01-01T00:00:00.000Z' }],
+    ...extra,
+  });
+  assert.equal(queue.keywordUses([row()], 'kafé', now).recent, 1);
+  assert.equal(queue.keywordBlock('kafé', [row()], now), 'cooldown-30d');
+  // Once updatedAt is old as well, the keyword is free again.
+  assert.equal(queue.keywordUses([row({ updatedAt: new Date(now - 35 * DAY).toISOString() })], 'kafé', now).recent, 0);
 });
 
 test('a finished row with an unreadable createdAt is counted in the weekly, rolling and keyword counts', () => {
