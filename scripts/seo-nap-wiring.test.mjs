@@ -4,7 +4,7 @@
 // Run: HUB_SAFE_MODE=1 node --test scripts/seo-nap-wiring.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -365,12 +365,21 @@ test('the one fetch goes to the https home page through the shared options', asy
     assert.equal(opts.timeoutMs, 10_000);
     assert.equal(opts.maxRedirects, 5);
     assert.equal(typeof opts.acceptRedirect, 'function');
-    assert.equal(opts.acceptRedirect(new URL('https://other.example.invalid/')), true);
-    assert.equal(opts.acceptRedirect(new URL('http://other.example.invalid/')), true);
-    assert.equal(opts.acceptRedirect(new URL('https://other.example.invalid:8443/')), false);
-    assert.equal(opts.acceptRedirect(new URL('http://other.example.invalid:22/')), false);
-    assert.equal(opts.acceptRedirect(new URL('https://other.example.invalid:80/')), true);
-    assert.equal(opts.acceptRedirect({}), true);
+    const accept = (target) => opts.acceptRedirect(new URL(target));
+    // The home host and its www or apex twin, over https on the default port, are followed.
+    assert.equal(accept('https://nordlys.example.invalid/om-oss'), true);
+    assert.equal(accept('https://www.nordlys.example.invalid/'), true);
+    assert.equal(accept('https://NORDLYS.example.invalid:443/'), true);
+    // Another host, a downgrade to http, or another port is refused.
+    assert.equal(accept('https://other.example.invalid/'), false);
+    assert.equal(accept('https://nordlys.example.invalid.other.example.invalid/'), false);
+    assert.equal(accept('https://xnordlys.example.invalid/'), false);
+    assert.equal(accept('http://nordlys.example.invalid/'), false);
+    assert.equal(accept('http://www.nordlys.example.invalid:80/'), false);
+    assert.equal(accept('https://nordlys.example.invalid:8443/'), false);
+    assert.equal(accept('https://nordlys.example.invalid:80/'), false);
+    assert.equal(opts.acceptRedirect({}), false);
+    assert.equal(opts.acceptRedirect(null), false);
   });
 });
 
@@ -416,7 +425,7 @@ test('the business details come from the sales card linked to the site by its ke
     settings: state(SHADOW),
     fetchImpl: page.impl,
     getClient: null,
-    extra: { sales: { getSalesClients: () => [{ id: 'c0', businessName: 'Other', hubSite: { siteKey: 'beta' } }, card] } },
+    extra: { salesClients: () => [{ id: 'c0', businessName: 'Other', hubSite: { siteKey: 'beta' } }, card] },
   });
   try {
     const out = await ctx.call();
@@ -428,6 +437,33 @@ test('the business details come from the sales card linked to the site by its ke
     assert.equal(out.data.fields.address, 'consistent');
   } finally {
     await ctx.close();
+  }
+});
+
+test('the default client lookup reads the sales file without changing it', async () => {
+  // A stored row that the sales store's own reader would migrate and write back.
+  const salesFile = join(dataDir, 'sales-clients.json');
+  const raw = JSON.stringify([{ id: 'c0', businessName: 'Nordlys Testverksted', businessAddress: 'Storgata 5, 0150 Oslo', hubSite: { siteKey: 'alpha' }, status: 'won' }]);
+  writeFileSync(salesFile, raw);
+  try {
+    const page = pageFetch();
+    const ctx = await routeApp({ settings: state(SHADOW), fetchImpl: page.impl, getClient: null });
+    try {
+      const out = await ctx.call();
+      assert.equal(out.status, 200);
+      // The card was found: the name and the address are compared, not insufficient.
+      assert.equal(out.data.fields.name, 'consistent');
+      assert.equal(out.data.fields.address, 'consistent');
+    } finally {
+      await ctx.close();
+    }
+    assert.equal(readFileSync(salesFile, 'utf8'), raw);
+    // The sales store's own reader does write here, so the check above is able to fail.
+    const sales = await import('../data/sales.js');
+    sales.getSalesClients();
+    assert.notEqual(readFileSync(salesFile, 'utf8'), raw);
+  } finally {
+    writeFileSync(salesFile, '[]');
   }
 });
 
@@ -450,7 +486,7 @@ test('a site with no sales card has nothing to compare: the name is insufficient
     settings: state(SHADOW),
     fetchImpl: page.impl,
     getClient: null,
-    extra: { sales: { getSalesClients: () => { throw new Error('boom'); } } },
+    extra: { salesClients: () => { throw new Error('boom'); } },
   });
   try {
     const out = await ctx.call();
