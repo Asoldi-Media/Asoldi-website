@@ -71,7 +71,7 @@ function fetchStub(status = 200) {
 }
 
 /** Stands in for https.request. Records the options and the body, answers like a server would. */
-function fakeTransport({ status = 200, chunks = [], silent = false, location = '' } = {}) {
+function fakeTransport({ status = 200, chunks = [], silent = false, location = '', drop = false } = {}) {
   const calls = [];
   const transport = (options, onResponse) => {
     const call = { options, body: null, reqDestroyed: false, resDestroyed: false };
@@ -91,7 +91,17 @@ function fakeTransport({ status = 200, chunks = [], silent = false, location = '
           if (call.resDestroyed) return;
           res.emit('data', Buffer.from(chunk));
         }
-        if (!call.resDestroyed) res.emit('end');
+        if (drop) {
+          // The connection ends before the whole answer arrived.
+          res.complete = false;
+          res.emit('close');
+          return;
+        }
+        if (!call.resDestroyed) {
+          res.complete = true;
+          res.emit('end');
+          res.emit('close');
+        }
       });
     };
     return req;
@@ -394,6 +404,83 @@ test('the limits can be lowered by the caller but never raised past the fixed ce
   );
 });
 
+test('the pinned fetch connects to the first IPv4 address, else the first address', async () => {
+  const pick = async (rows) => {
+    const transport = fakeTransport();
+    await send.createPinnedPost({ lookup: async () => rows, transport })(GOOD_URL, GOOD_INIT);
+    const { options } = transport.calls[0];
+    return new Promise((resolve) => options.lookup('api.indexnow.org', {}, (_e, address, family) => resolve({ address, family })));
+  };
+  const v6a = { address: '2606:4700:4700::1111', family: 6 };
+  const v6b = { address: '2606:4700:4700::1001', family: 6 };
+  const v4a = { address: '93.184.216.34', family: 4 };
+  const v4b = { address: '93.184.216.35', family: 4 };
+  assert.deepEqual(await pick([v6a, v4a]), { address: v4a.address, family: 4 });
+  assert.deepEqual(await pick([v4a, v6a]), { address: v4a.address, family: 4 });
+  assert.deepEqual(await pick([v6a, v4a, v4b]), { address: v4a.address, family: 4 });
+  assert.deepEqual(await pick([v6a, v6b]), { address: v6a.address, family: 6 });
+  // A row with no family is read from the address.
+  assert.deepEqual(await pick([v6a, { address: '93.184.216.36' }]), { address: '93.184.216.36', family: 4 });
+  // A blocked address anywhere in the answer still refuses the whole host.
+  await assert.rejects(
+    send.createPinnedPost({ lookup: async () => [v6a, v4a, { address: '10.0.0.5', family: 4 }], transport: fakeTransport() })(GOOD_URL, GOOD_INIT),
+    (e) => e.code === 'blocked_address',
+  );
+});
+
+test('the pinned fetch leaves TLS checks at their defaults and names the host for them', async () => {
+  for (const host of send.ALLOWED_HOSTS) {
+    const transport = fakeTransport();
+    await send.createPinnedPost({ lookup: publicLookup, transport })(`https://${host}/indexnow`, GOOD_INIT);
+    const { options } = transport.calls[0];
+    assert.equal(options.servername, host);
+    assert.equal(options.hostname, host);
+    for (const name of ['rejectUnauthorized', 'checkServerIdentity', 'ca', 'secureContext', 'minVersion', 'ciphers']) {
+      assert.equal(Object.hasOwn(options, name), false, `${host} ${name}`);
+    }
+    assert.equal(options.agent, false);
+  }
+});
+
+test('a connection that drops after a 2xx status line is not an ok answer', async () => {
+  const transport = fakeTransport({ status: 200, chunks: ['par'], drop: true });
+  await assert.rejects(
+    send.createPinnedPost({ lookup: publicLookup, transport })(GOOD_URL, GOOD_INIT),
+    (e) => e.code === 'network',
+  );
+  // Through the submit function it is a failed call, not a success, and it is not kept in the history.
+  const store = recordingStore();
+  const out = await submit({ settings: sw(LIVE), safeMode: false, store, transport: fakeTransport({ status: 202, drop: true }), lookup: publicLookup });
+  assert.equal(out.ok, false);
+  assert.equal(out.reason, 'network');
+  assert.equal(store.docs.alpha.indexNow.history ?? undefined, undefined);
+  assert.equal(store.docs.alpha.indexNow.last.ok, false);
+});
+
+test('a complete answer that ends and then closes is ok once', async () => {
+  const transport = fakeTransport({ status: 200, chunks: ['{}'] });
+  const out = await send.createPinnedPost({ lookup: publicLookup, transport })(GOOD_URL, GOOD_INIT);
+  assert.equal(out.ok, true);
+  assert.equal(out.bytes, 2);
+});
+
+test('an error on the answer after the status line is a failure', async () => {
+  const transport = (_options, onResponse) => {
+    const req = new EventEmitter();
+    req.destroy = () => {};
+    req.end = () => setImmediate(() => {
+      const res = new EventEmitter();
+      res.statusCode = 200;
+      res.headers = {};
+      res.destroy = () => {};
+      onResponse(res);
+      res.emit('error', new Error('reset'));
+    });
+    return req;
+  };
+  await assert.rejects(send.createPinnedPost({ lookup: publicLookup, transport })(GOOD_URL, GOOD_INIT), (e) => e.code === 'network');
+});
+
 test('the pinned fetch reports a request error as a network failure', async () => {
   const transport = (_options, _cb) => {
     const req = new EventEmitter();
@@ -472,12 +559,15 @@ test('shadow records what would be sent and makes no call, not even a lookup', a
     at: '2026-12-09T08:00:00.000Z',
     mode: 'shadow',
     host: 'www.example.invalid',
-    keyLocation: `https://www.example.invalid/${KEY}.txt`,
+    keyPresent: true,
     wouldSend: 1,
     dropped: 3,
     urls: ['https://www.example.invalid/a'],
   });
   assert.equal(JSON.stringify(store.docs).includes('"key"'), false);
+  // The record carries no key value and no key file address, and the answer does not either.
+  assert.equal(JSON.stringify(store.docs).includes(KEY), false);
+  assert.equal(JSON.stringify(out).includes(KEY), false);
 });
 
 test('shadow without a pinned-fetch stub still never reaches a transport', async () => {
@@ -505,12 +595,38 @@ test('shadow keeps the last ten entries and the stored key', async () => {
   assert.deepEqual(doc.last, doc.history.at(-1));
 });
 
-test('shadow caps the recorded sample at twenty urls', async () => {
-  const urls = Array.from({ length: 30 }, (_v, i) => `https://www.example.invalid/p${i}`);
+test('shadow caps the recorded sample at exactly five urls', async () => {
+  for (const [count, kept] of [[4, 4], [5, 5], [6, 5], [30, 5]]) {
+    const urls = Array.from({ length: count }, (_v, i) => `https://www.example.invalid/p${i}`);
+    const store = recordingStore();
+    const out = await submit({ settings: sw(SHADOW), safeMode: false, store, urls });
+    assert.equal(out.wouldSend, count);
+    const sample = store.docs.alpha.indexNow.last.urls;
+    assert.equal(sample.length, kept, `count ${count}`);
+    assert.deepEqual(sample, urls.slice(0, kept));
+  }
+});
+
+test('shadow cuts each recorded url at exactly two hundred characters', async () => {
+  const base = 'https://www.example.invalid/';
+  const make = (total) => `${base}${'a'.repeat(total - base.length)}`;
+  const urls = [make(199), make(200), make(201), make(2000)];
   const store = recordingStore();
   const out = await submit({ settings: sw(SHADOW), safeMode: false, store, urls });
-  assert.equal(out.wouldSend, 30);
-  assert.equal(store.docs.alpha.indexNow.last.urls.length, 20);
+  assert.equal(out.wouldSend, 4);
+  const sample = store.docs.alpha.indexNow.last.urls;
+  assert.deepEqual(sample.map((row) => row.length), [199, 200, 200, 200]);
+  assert.equal(sample[2], make(201).slice(0, 200));
+});
+
+test('a full shadow record stays small: at most ten entries of five short urls', async () => {
+  const store = recordingStore();
+  const base = 'https://www.example.invalid/';
+  const urls = Array.from({ length: 50 }, (_v, i) => `${base}${String(i).padStart(3, '0')}${'x'.repeat(1900)}`);
+  for (let i = 0; i < 12; i += 1) await submit({ settings: sw(SHADOW), safeMode: false, store, urls });
+  const doc = store.docs.alpha.indexNow;
+  assert.equal(doc.history.length, 10);
+  assert.ok(JSON.stringify(doc).length < 14_000);
 });
 
 test('live makes one call to the default endpoint with the site host in the body only', async () => {
@@ -550,9 +666,36 @@ test('live with a private lookup answer fails as a network error and records it'
   const store = recordingStore();
   const out = await submit({ settings: sw(LIVE), safeMode: false, store, transport, lookup: async () => [{ address: '10.0.0.5', family: 4 }] });
   assert.equal(out.ok, false);
-  assert.equal(out.reason, 'network');
+  assert.equal(out.reason, 'blocked_address');
   assert.equal(transport.calls.length, 0);
   assert.equal(store.docs.alpha.indexNow.last.ok, false);
+  assert.equal(store.docs.alpha.indexNow.last.reason, 'blocked_address');
+});
+
+test('the reason keeps the code the pinned fetch raised, and a plain failure stays network', async () => {
+  const cases = [
+    [async () => { throw new Error('x'); }, 'dns_failed'],
+    [async () => [], 'dns_failed'],
+    [async () => [{ address: '127.0.0.1', family: 4 }], 'blocked_address'],
+  ];
+  for (const [lookup, reason] of cases) {
+    const out = await submit({ settings: sw(LIVE), safeMode: false, store: recordingStore(), transport: fakeTransport(), lookup });
+    assert.equal(out.reason, reason);
+    assert.equal(out.ok, false);
+  }
+  const refused = await submit({ settings: sw(LIVE), safeMode: false, store: recordingStore(), transport: fakeTransport({ status: 202, drop: true }), lookup: publicLookup });
+  assert.equal(refused.reason, 'network');
+});
+
+test('a fetch that fails with a code not on the list shows as network', async () => {
+  const fetchFn = async () => { throw Object.assign(new Error('x'), { code: 'EWHATEVER' }); };
+  const out = await submit({ settings: sw(LIVE), safeMode: false, store: recordingStore(), fetchFn });
+  assert.equal(out.reason, 'network');
+  for (const code of ['host_not_allowed', 'timeout', 'blocked_address', 'dns_failed']) {
+    const named = async () => { throw Object.assign(new Error('x'), { code }); };
+    const named2 = await submit({ settings: sw(LIVE), safeMode: false, store: recordingStore(), fetchFn: named });
+    assert.equal(named2.reason, code);
+  }
 });
 
 test('a refused status is recorded with its reason', async () => {
@@ -611,6 +754,60 @@ test('a second call for the same host inside a minute is held back', async () =>
   assert.equal(first.ok, true);
   assert.equal(second.reason, 'throttled');
   assert.equal(fetchFn.calls.length, 1);
+});
+
+test('the hold-back lasts exactly sixty seconds', async () => {
+  const fetchFn = fetchStub();
+  const stateMap = new Map();
+  const at = (ms) => submit({ settings: sw(LIVE), safeMode: false, fetchFn, store: recordingStore(), state: stateMap, now: NOW + ms });
+  assert.equal((await at(0)).ok, true);
+  assert.equal((await at(59_999)).reason, 'throttled');
+  assert.equal(fetchFn.calls.length, 1);
+  assert.equal((await at(60_000)).ok, true);
+  assert.equal(fetchFn.calls.length, 2);
+});
+
+test('only calls that got an answer enter the history; a held-back or failed call shows in last alone', async () => {
+  const store = recordingStore();
+  const stateMap = new Map();
+  const live = (extra = {}) => submit({ settings: sw(LIVE), safeMode: false, store, state: stateMap, ...extra });
+  await live({ fetchFn: fetchStub(200) });
+  const real = store.docs.alpha.indexNow.history.slice();
+  assert.equal(real.length, 1);
+  // Held back: no new history entry, `last` shows it.
+  const held = await live({ fetchFn: fetchStub(200) });
+  assert.equal(held.reason, 'throttled');
+  assert.equal(held.recorded, true);
+  assert.deepEqual(store.docs.alpha.indexNow.history, real);
+  assert.equal(store.docs.alpha.indexNow.last.reason, 'throttled');
+  assert.equal(store.docs.alpha.indexNow.last.sent, 0);
+  // Failed before an answer: same.
+  const failed = await live({ state: new Map(), transport: fakeTransport(), lookup: async () => { throw new Error('x'); } });
+  assert.equal(failed.reason, 'dns_failed');
+  assert.deepEqual(store.docs.alpha.indexNow.history, real);
+  assert.equal(store.docs.alpha.indexNow.last.reason, 'dns_failed');
+  // A refused status did get an answer, so it is kept.
+  await live({ state: new Map(), fetchFn: fetchStub(403) });
+  assert.equal(store.docs.alpha.indexNow.history.length, 2);
+  assert.deepEqual(store.docs.alpha.indexNow.history.at(-1), store.docs.alpha.indexNow.last);
+});
+
+test('repeated held-back calls do not push real results out of a full history', async () => {
+  const history = Array.from({ length: 10 }, (_v, i) => ({ n: i }));
+  const store = recordingStore({ alpha: { siteKey: 'alpha', indexNow: { history } } });
+  const stateMap = new Map([['www.example.invalid', NOW]]);
+  for (let i = 0; i < 5; i += 1) {
+    const out = await submit({ settings: sw(LIVE), safeMode: false, store, state: stateMap, fetchFn: fetchStub() });
+    assert.equal(out.reason, 'throttled');
+  }
+  assert.deepEqual(store.docs.alpha.indexNow.history, history);
+});
+
+test('the live record carries no key value and the answer does not echo it', async () => {
+  const store = recordingStore();
+  const out = await submit({ settings: sw(LIVE), safeMode: false, store, fetchFn: fetchStub() });
+  assert.equal(JSON.stringify(store.docs).includes(KEY), false);
+  assert.equal(JSON.stringify(out).includes(KEY), false);
 });
 
 // --- the route

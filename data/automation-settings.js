@@ -265,8 +265,8 @@ export function defaultAutomationSettings() {
       reportBuilder: { enabled: false, mode: 'shadow', paused: null },
       // indexNow: tell the search engines about a site's public pages after a publish
       // (lib/seo-ops/indexnow-send.js, served by lib/routes/seo-indexnow-routes.js). Off or paused: the
-      // route answers 404. Shadow records what would be sent and sends nothing. Live sends one signed
-      // request to a fixed list of search hosts. Safe mode never sends.
+      // route answers 404. Shadow records what would be sent and sends nothing. Live sends one request
+      // carrying the site key to a fixed list of search hosts. Safe mode never sends.
       indexNow: { enabled: false, mode: 'shadow', paused: null },
     },
     // delivery loop: the 60 s delivery tick and the Maker job queue. Off by default; 'shadow'
