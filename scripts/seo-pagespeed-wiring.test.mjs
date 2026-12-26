@@ -767,14 +767,31 @@ test('a second run while one is going is 409 busy, and the lock is released afte
   const fetchImpl = fakeFetch({ gate });
   await withApp({ settings: state(SHADOW), fetchImpl }, async (ctx) => {
     const first = ctx.run('alpha');
-    while (fetchImpl.urls.length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
-    const second = await ctx.run('alpha');
-    assert.equal(second.status, 409);
-    assert.deepEqual(second.data, { ok: false, code: 'busy' });
-    // Another site is refused too: the lock is per process.
-    assert.equal((await ctx.run('alpha-old')).status, 409);
-    assert.equal(fetchImpl.urls.length, 1);
-    release();
+    try {
+      for (let waited = 0; fetchImpl.urls.length === 0; waited += 5) {
+        assert.ok(waited < 2000, 'the first run never reached the fetch');
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      // Without the lock a second run would wait on the held fetch too, so give it a short time to answer.
+      const answer = async (promise) => {
+        let timer;
+        const late = new Promise((resolve) => { timer = setTimeout(() => resolve({ status: 'no answer while the first run is held' }), 1000); });
+        try {
+          return await Promise.race([promise, late]);
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+      const second = await answer(ctx.run('alpha'));
+      assert.equal(second.status, 409);
+      assert.deepEqual(second.data, { ok: false, code: 'busy' });
+      // Another site is refused too: the lock is per process.
+      assert.equal((await answer(ctx.run('alpha-old'))).status, 409);
+      assert.equal(fetchImpl.urls.length, 1);
+    } finally {
+      // Always let the held fetch go, so a failed assertion above ends at once instead of waiting for the server to close.
+      release();
+    }
     assert.equal((await first).data.stored, 2);
     assert.equal((await ctx.run('alpha')).status, 200);
   });
@@ -913,6 +930,33 @@ test('the read route returns the rows of the newest run, and nothing before any 
     assert.equal(store.docs.alpha.pagespeed.length, 4);
     assert.deepEqual(ctx.fetchImpl.urls.length, 4);
   });
+});
+
+test('the read route ignores a row stamped after the clock, and a row stamped exactly now counts', async () => {
+  const stamp = (at) => new Date(at).toISOString();
+  const read = async (pagespeed) => {
+    const store = recordingStore({ alpha: { siteKey: 'alpha', pagespeed } });
+    let out;
+    await withApp({ settings: state(SHADOW), store }, async (ctx) => {
+      out = await ctx.call('GET', `${READ}?siteKey=alpha`);
+      assert.deepEqual(store.calls, ['read:alpha']);
+    });
+    return out;
+  };
+  // A future row does not hide the newest real run.
+  for (const ahead of [1, DAY, 400 * DAY]) {
+    const out = await read([...runRows(NOW - DAY), ...runRows(NOW + ahead, [HOME], ['mobile'])]);
+    assert.equal(out.data.measuredAt, stamp(NOW - DAY), String(ahead));
+    assert.equal(out.data.results.length, 2, String(ahead));
+    assert.ok(out.data.results.every((row) => row.measuredAt === stamp(NOW - DAY)), String(ahead));
+  }
+  // A row stamped exactly at the clock is real.
+  const exact = await read([...runRows(NOW - DAY), ...runRows(NOW)]);
+  assert.equal(exact.data.measuredAt, stamp(NOW));
+  assert.equal(exact.data.results.length, 2);
+  // A site with only future rows shows nothing.
+  const only = await read(runRows(NOW + DAY));
+  assert.deepEqual(only.data, { ok: true, mode: 'shadow', measuredAt: null, results: [] });
 });
 
 test('the read route never writes or fetches, and a hostile stored list does not break it', async () => {

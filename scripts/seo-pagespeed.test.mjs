@@ -226,7 +226,7 @@ test('one GET returns the parsed body, a 429, a thrown fetch, or a bad response,
     strategy: 'mobile',
     key: 'test-key',
     fetchFn: async (url, init) => {
-      seen = { url, method: init.method, timeoutMs: init.timeoutMs, maxBytes: init.maxBytes, signal: init.signal };
+      seen = { url, method: init.method, timeoutMs: init.timeoutMs, maxBytes: init.maxBytes, maxRedirects: init.maxRedirects, signal: init.signal };
       return { ok: true, status: 200, json: async () => fixture };
     },
   });
@@ -237,6 +237,7 @@ test('one GET returns the parsed body, a 429, a thrown fetch, or a bad response,
   assert.equal(seen.method, 'GET');
   assert.equal(seen.timeoutMs, 60_000);
   assert.equal(seen.maxBytes, 8 * 1024 * 1024);
+  assert.equal(seen.maxRedirects, 0);
   assert.equal(seen.signal instanceof AbortSignal, true);
 
   const textBody = JSON.stringify(fixture);
