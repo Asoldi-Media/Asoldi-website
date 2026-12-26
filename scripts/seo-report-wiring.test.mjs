@@ -333,3 +333,14 @@ test('surrounding spaces on the siteKey are trimmed before the lookup', async ()
     assert.deepEqual(lookups, ['alpha']);
   });
 });
+
+test('a stored key that is not a plain key is ignored, and the requested key is read', async () => {
+  for (const bad of ['../other', 'two words', 'x'.repeat(81), 5, '']) {
+    const store = recordingStore({ beta: rankedDoc() });
+    await withApp({ settings: state(SHADOW), store, getSiteByKey: () => alphaSite({ site_key: bad }) }, async (ctx) => {
+      const out = await ctx.call('/api/admin/seo/report?siteKey=beta');
+      assert.equal(out.status, 200, String(bad));
+      assert.deepEqual(store.calls, ['read:beta'], String(bad));
+    });
+  }
+});
