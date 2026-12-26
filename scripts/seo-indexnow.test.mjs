@@ -201,6 +201,18 @@ test('other format characters are refused too: direction overrides and isolates,
   refusedPaths(['/%E2%80%AEtxt.html', '/about%E2%80%AE']);
 });
 
+test('a subdivision flag emoji in a path is refused: its tag characters are format characters (intended)', () => {
+  // A black flag followed by tag letters and the cancel tag (U+E0067 U+E0062 U+E0065 U+E006E U+E0067 U+E007F, the
+  // England flag). The tag range U+E0020 to U+E007F is category Cf, so the whole path is refused. This is
+  // deliberate: tag characters are invisible and can carry hidden text. The plain flag without tags stays accepted.
+  const flag = String.fromCodePoint(0x1F3F4);
+  const tags = [0xE0067, 0xE0062, 0xE0065, 0xE006E, 0xE0067, 0xE007F].map((cp) => String.fromCodePoint(cp)).join('');
+  refusedPaths([`/${encodeURIComponent(flag + tags)}`, `/a/${encodeURIComponent(flag + tags)}b`, `/${encodeURIComponent(String.fromCodePoint(0xE007F))}`, `/${encodeURIComponent(String.fromCodePoint(0xE0020))}`]);
+  const key = '00112233445566778899aabbccddeeff';
+  const out = buildIndexNowPayload({ host: HOST, key, urls: [`https://www.example.invalid/${encodeURIComponent(flag)}`] });
+  assert.equal(out.urlList.length, 1);
+});
+
 test('accents, euro, emoji, CJK, the Norwegian letters and the soft hyphen stay accepted in a path', () => {
   const key = '00112233445566778899aabbccddeeff';
   const paths = ['/caf%C3%A9', '/p/%E2%82%AC10', '/%F0%9F%98%80', '/%E6%97%A5%E6%9C%AC%E8%AA%9E', '/%C3%A6%C3%B8%C3%A5', '/%C3%86%C3%98%C3%85/x', '/co%C2%ADoperate', '/\u00e6\u00f8\u00e5/\u65e5\u672c', '/\u00ad'];
