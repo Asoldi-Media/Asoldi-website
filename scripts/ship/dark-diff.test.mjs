@@ -641,7 +641,7 @@ describe('dark-diff on a seeded data folder', { skip: !canBoot && 'no hub depend
     trees.changed = copyTree(join(root, 'tree-changed'), {
       replace: [
         ["app.get('/api/hub/site-config', (req, res) => {", "app.get('/api/hub/dark-diff-seeded', (_req, res) => res.json({ ok: true }));\napp.get('/api/hub/site-config', (req, res) => {"],
-        ['return res.json(withGoals(config, siteKey));', 'return res.json({ ...withGoals(config, siteKey), seededChange: true });'],
+        ['return res.json({ ...withGoals(applyLinkNetworkSiteConfig(config, site), siteKey), blogQueue: blogQueuePublicConfig(site) });', 'return res.json({ ...withGoals(applyLinkNetworkSiteConfig(config, site), siteKey), blogQueue: blogQueuePublicConfig(site), seededChange: true });'],
       ],
     });
     trees.secret = copyTree(join(root, 'tree-secret'), {

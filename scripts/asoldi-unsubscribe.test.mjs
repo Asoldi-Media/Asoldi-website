@@ -60,7 +60,8 @@ test('Marketing unsubscribe: sales mail links are signed with the unsubKey and v
   assert.ok(match, url);
   assert.equal(unsub.verifyAsoldiUnsubscribe('c_1', match[1]), true);
   assert.equal(unsub.verifyAsoldiUnsubscribe('c_2', match[1]), false);
-  assert.equal(unsub.verifyAsoldiUnsubscribe('c_1', `${match[1].slice(0, -1)}x`), false);
+  // The last character always changes (a random signature can already end in "x").
+  assert.equal(unsub.verifyAsoldiUnsubscribe('c_1', `${match[1].slice(0, -1)}${match[1].endsWith('x') ? 'y' : 'x'}`), false);
   assert.equal(unsub.verifyAsoldiUnsubscribe('c_1', ''), false);
   assert.equal(unsub.asoldiUnsubscribeUrl(''), 'https://asoldi.com/email/avmeld');
   assert.equal(unsub.asoldiUnsubscribeUrl('c 1', 'http://127.0.0.1:3001/'), `http://127.0.0.1:3001/email/avmeld?c=c%201&s=${unsub.signAsoldiUnsubscribe('c 1')}`);
