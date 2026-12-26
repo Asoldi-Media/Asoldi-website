@@ -1,0 +1,95 @@
+{
+  "kind": "pagespeedonline#result",
+  "id": "https://north-pier.example.invalid/",
+  "captchaResult": "CAPTCHA_NOT_NEEDED",
+  "analysisUTCTimestamp": "2026-04-12T09:16:00.000Z",
+  "lighthouseResult": {
+    "requestedUrl": "https://north-pier.example.invalid/",
+    "finalUrl": "https://north-pier.example.invalid/",
+    "finalDisplayedUrl": "https://north-pier.example.invalid/",
+    "lighthouseVersion": "12.2.0",
+    "fetchTime": "2026-04-12T09:16:00.000Z",
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0",
+    "configSettings": {
+      "formFactor": "desktop",
+      "emulatedFormFactor": "desktop",
+      "locale": "en-US",
+      "onlyCategories": ["performance", "accessibility", "best-practices", "seo"],
+      "channel": "lr"
+    },
+    "audits": {
+      "first-contentful-paint": {
+        "id": "first-contentful-paint",
+        "title": "First Contentful Paint",
+        "score": 0.9,
+        "numericValue": 1400,
+        "numericUnit": "millisecond"
+      },
+      "largest-contentful-paint": {
+        "id": "largest-contentful-paint",
+        "title": "Largest Contentful Paint",
+        "score": 0.85,
+        "numericValue": 2010,
+        "numericUnit": "millisecond"
+      },
+      "total-blocking-time": {
+        "id": "total-blocking-time",
+        "title": "Total Blocking Time",
+        "score": 1,
+        "numericValue": 40,
+        "numericUnit": "millisecond"
+      },
+      "cumulative-layout-shift": {
+        "id": "cumulative-layout-shift",
+        "title": "Cumulative Layout Shift",
+        "score": 1,
+        "numericValue": 0.01,
+        "numericUnit": "unitless"
+      },
+      "server-response-time": {
+        "id": "server-response-time",
+        "title": "Initial server response time was short",
+        "score": 1,
+        "numericValue": 90,
+        "numericUnit": "millisecond"
+      },
+      "interaction-to-next-paint": {
+        "id": "interaction-to-next-paint",
+        "title": "Interaction to Next Paint",
+        "score": 0.9,
+        "numericValue": 120,
+        "numericUnit": "millisecond"
+      },
+      "unused-javascript": {
+        "id": "unused-javascript",
+        "title": "Reduce unused JavaScript",
+        "score": 0.5,
+        "details": { "type": "opportunity", "overallSavingsMs": 300 }
+      },
+      "offscreen-images": {
+        "id": "offscreen-images",
+        "title": "Defer offscreen images",
+        "score": 0.5,
+        "details": { "type": "opportunity", "overallSavingsMs": 150 }
+      }
+    },
+    "categories": {
+      "performance": { "id": "performance", "title": "Performance", "score": 0.94 },
+      "accessibility": { "id": "accessibility", "title": "Accessibility", "score": 0.91 },
+      "best-practices": { "id": "best-practices", "title": "Best Practices", "score": 0.83 },
+      "seo": { "id": "seo", "title": "SEO", "score": 1 }
+    }
+  },
+  "loadingExperience": {
+    "id": "https://north-pier.example.invalid/",
+    "metrics": {
+      "LARGEST_CONTENTFUL_PAINT_MS": { "percentile": 1800, "category": "FAST" },
+      "CUMULATIVE_LAYOUT_SHIFT_SCORE": { "percentile": 0.02, "category": "FAST" },
+      "INTERACTION_TO_NEXT_PAINT": { "percentile": 140, "category": "FAST" },
+      "FIRST_CONTENTFUL_PAINT_MS": { "percentile": 1200, "category": "FAST" },
+      "EXPERIMENTAL_TIME_TO_FIRST_BYTE": { "percentile": 200, "category": "FAST" }
+    },
+    "overall_category": "FAST",
+    "initial_url": "https://north-pier.example.invalid/"
+  }
+}
