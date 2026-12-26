@@ -410,6 +410,21 @@ test('a budget or ledger that cannot be read skips the site as cap', async () =>
   }
 });
 
+test('a site with no agreed keywords and a budget that cannot be read is skipped as cap, not as no_keywords', async () => {
+  const noLedger = recordingStore();
+  noLedger.readLedger = () => { throw new Error('unreadable'); };
+  await withApp({ settings: state(SHADOW), store: noLedger, clientRecordFor: withKeywords([]) }, async (ctx) => {
+    const out = await ctx.call(URL_OK);
+    assert.equal(out.status, 200);
+    assert.deepEqual(out.data.checks, []);
+    assert.deepEqual(out.data.skipped, [{ siteId: 'alpha', reason: 'cap' }]);
+  });
+  // With a readable budget the same site is skipped as no_keywords, so the case above is able to fail.
+  await withApp({ settings: state(SHADOW), clientRecordFor: withKeywords([]) }, async (ctx) => {
+    assert.deepEqual((await ctx.call(URL_OK)).data.skipped, [{ siteId: 'alpha', reason: 'no_keywords' }]);
+  });
+});
+
 test('a missing ledger document counts as nothing spent', async () => {
   const store = recordingStore();
   store.readLedger = () => null;
