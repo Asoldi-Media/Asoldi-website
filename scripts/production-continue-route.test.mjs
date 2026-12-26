@@ -566,7 +566,7 @@ test('the budget cap reader: a finite number above 0 from PRODUCTION_CONTINUE_BU
   for (const bad of ['', ' ', '0', '-1', 'abc', 'NaN', 'Infinity', '-Infinity', '0x', '1e999', '0x10', '0b11', '0o7', '1e1', '+3', '-3', '.5', '3.', '5e-324', '1e308', '3abc', '3 4', '1,5', '0.0', '000', '9'.repeat(400), '١٢', 0, -2, NaN, Infinity, null, {}, []]) {
     assert.equal(read(bad), null, JSON.stringify(bad) ?? String(bad));
   }
-  // The Maker answers 400 for a cap below 0.000001, so the hub treats it as not configured.
+  // A cap below 0.000001 is not a usable cap, so the hub treats it as not configured.
   assert.equal(read('0.000001'), 0.000001);
   assert.equal(read('0.0000009'), null);
   assert.equal(read('0.0000001'), null);
@@ -775,8 +775,8 @@ test('the button asks for confirmation, posts only to the hub route and shows on
   assert.doesNotMatch(button, /sends Maker only the run id/);
   assert.match(button, /Maker svarte ikke; sjekk kjøringen før du prøver igjen/);
   assert.doesNotMatch(button, /Fikk ikke kontakt/);
-  assert.match(button, /'unknown-run': 'Maker kjenner ikke denne kjøringen\.'/);
-  assert.doesNotMatch(button, /Fant ingen kunde/);
+  assert.match(button, /'unknown-run': 'Fant ikke denne kjøringen\.'/);
+  assert.doesNotMatch(button, /Fant ingen kunde|Maker kjenner ikke/);
   assert.match(button, /'no-budget-cap': 'Ingen budsjettgrense er satt for videreføring/);
   const runTools = readFileSync(join(root, 'app/pages/developer/MakerRunTools.tsx'), 'utf8');
   assert.match(runTools, /canContinueProduction && \(\s*<ProductionContinueButton/);
