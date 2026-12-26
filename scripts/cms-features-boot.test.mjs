@@ -130,10 +130,11 @@ test('local hub in safe mode: site-config unchanged while dark, cms-spec writes,
     const darkTrusted = await siteConfig('site_key=boot-key-shop', withCredential);
     const darkDomain = await siteConfig('domain=boot-shop.test');
     assert.equal(darkKey.status, 200);
-    assert.deepEqual(Object.keys(darkKey.body).sort(), ['analyticsGoals', 'analyticsLevel', 'desiredCmsVersion', 'domain', 'ecommerceCatalogType', 'features', 'id', 'name', 'websitePlan']);
+    assert.deepEqual(Object.keys(darkKey.body).sort(), ['analyticsGoals', 'analyticsLevel', 'blogQueue', 'desiredCmsVersion', 'domain', 'ecommerceCatalogType', 'features', 'id', 'name', 'websitePlan']);
     assert.equal(darkTrusted.status, 200);
-    assert.deepEqual(Object.keys(darkTrusted.body).sort(), ['analyticsGoals', 'analyticsLevel', 'clientAdmin', 'desiredCmsVersion', 'domain', 'ecommerceCatalogType', 'features', 'id', 'name', 'pendingAdmin', 'websitePlan']);
-    assert.deepEqual(Object.keys(darkDomain.body).sort(), ['analyticsGoals', 'analyticsLevel', 'desiredCmsVersion', 'domain', 'ecommerceCatalogType', 'features', 'id', 'name', 'websitePlan']);
+    assert.deepEqual(Object.keys(darkTrusted.body).sort(), ['analyticsGoals', 'analyticsLevel', 'blogQueue', 'clientAdmin', 'desiredCmsVersion', 'domain', 'ecommerceCatalogType', 'features', 'id', 'name', 'pendingAdmin', 'websitePlan']);
+    assert.deepEqual(Object.keys(darkDomain.body).sort(), ['analyticsGoals', 'analyticsLevel', 'blogQueue', 'desiredCmsVersion', 'domain', 'ecommerceCatalogType', 'features', 'id', 'name', 'websitePlan']);
+    assert.deepEqual(darkKey.body.blogQueue, { enabled: false });
     assert.equal(darkKey.body.features.socialSync, true);
     // Every field of the dark domain answer is public, so switching a site on keeps all of them.
     assert.deepEqual(Object.keys(darkDomain.body).filter((key) => !PUBLIC_SITE_CONFIG_FIELDS.includes(key)), []);
