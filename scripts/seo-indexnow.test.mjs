@@ -130,6 +130,32 @@ function refusedPaths(paths) {
   }
 }
 
+// The shop and account pages of a client site, under the default route of each site language.
+const SHOP_SEGMENTS = [
+  'cart', 'handlekurv', 'varukorg', 'kurv', 'warenkorb',
+  'checkout', 'kasse', 'kassa',
+  'account', 'min-side', 'mina-sidor', 'min-konto', 'konto',
+];
+
+for (const segment of SHOP_SEGMENTS) {
+  test(`the shop or account segment ${segment} is refused at any depth, in any case and percent-encoded`, () => {
+    const encoded = segment.replace(/^./, (c) => `%${c.charCodeAt(0).toString(16)}`);
+    refusedPaths([`/${segment}`, `/${segment}/`, `/${segment}/x`, `/en/${segment}/x`, `/${segment.toUpperCase()}`, `/${encoded}/x`, `/${segment}?x=1`]);
+  });
+}
+
+test('names that only start like a shop or account segment stay', () => {
+  const key = '00112233445566778899aabbccddeeff';
+  const near = ['/kassett', '/cartoons', '/kontor', '/accounting', '/checkouts', '/kassabok', '/min-sidekick', '/kurver', '/my-cart', '/konto-info'];
+  const kept = buildIndexNowPayload({ host: HOST, key, urls: near.map((path) => `https://www.example.invalid${path}`) });
+  assert.deepEqual(kept.urlList, near.map((path) => `https://www.example.invalid${path}`));
+});
+
+test('a space in front of a private segment is refused, so each segment is trimmed before the compare', () => {
+  // A tab is a control character and is refused on its own; only the spaces need the trim.
+  refusedPaths(['/%20admin/x', '/%20%20cms', '/%C2%A0preview/x', '/%E3%80%80admin', '/%20kasse', '/x/%20min-side/y']);
+});
+
 test('a double-encoded private segment is refused', () => {
   refusedPaths(['/%2561dmin/x', '/%252561dmin', '/pre%2576iew', '/%2563ms/x', '/%25252561dmin']);
 });

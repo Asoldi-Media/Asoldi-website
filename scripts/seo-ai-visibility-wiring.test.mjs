@@ -610,6 +610,70 @@ test('the balance floor limits the list by the last known balance', async () => 
   }
 });
 
+// The same preview for a site that has no agreed keywords.
+async function previewWithoutKeywords(store) {
+  let out = null;
+  await withApp({ settings: state(SHADOW), store, clientRecordFor: withKeywords([]) }, async (ctx) => { out = (await ctx.call(URL_OK)).data; });
+  return out;
+}
+
+test('a booked amount for the purpose that cannot be read skips the site as cap, with or without keywords', async () => {
+  const NO_KEYWORDS = [{ siteId: 'alpha', reason: 'no_keywords' }];
+  for (const spent of [null, '', 'x', true, [1], -1, {}, '1e2']) {
+    const ledger = { totals: { byPurpose: { aiVisibility: spent } } };
+    const withKw = await planned(budgetStore({ ledger }));
+    assert.deepEqual(withKw.checks, [], JSON.stringify(spent));
+    assert.deepEqual(withKw.skipped, CAP_SKIP, JSON.stringify(spent));
+    // The budget is judged before the keywords, so the answer is the same with none.
+    assert.deepEqual((await previewWithoutKeywords(budgetStore({ ledger }))).skipped, CAP_SKIP, JSON.stringify(spent));
+  }
+  // A purpose cap that cannot be read is the same answer.
+  for (const cap of [null, '', 'x', true, [1], -1]) {
+    assert.deepEqual((await previewWithoutKeywords(recordingStore({ cap }))).skipped, CAP_SKIP, JSON.stringify(cap));
+  }
+  // A booking that is absent counts as nothing, and then the keywords decide.
+  for (const byPurpose of [undefined, {}]) {
+    const ledger = { totals: { byPurpose } };
+    assert.equal((await planned(budgetStore({ ledger }))).checks.length, 2);
+    assert.deepEqual((await previewWithoutKeywords(budgetStore({ ledger }))).skipped, NO_KEYWORDS);
+  }
+});
+
+test('a last known balance whose amount cannot be read skips the site as cap, with or without keywords', async () => {
+  const mk = (balance) => budgetStore({ settings: { balanceFloorUsd: 5 }, ledger: { totals: { byPurpose: {} }, balance } });
+  for (const balance of [{ usd: 'x' }, { usd: null }, { usd: undefined }, {}, { usd: -3 }, { usd: true }, { usd: [9] }, { usd: '1e2' }, 5, 'many', []]) {
+    assert.deepEqual((await planned(mk(balance))).checks, [], JSON.stringify(balance));
+    assert.deepEqual((await planned(mk(balance))).skipped, CAP_SKIP, JSON.stringify(balance));
+    assert.deepEqual((await previewWithoutKeywords(mk(balance))).skipped, CAP_SKIP, JSON.stringify(balance));
+  }
+  // No balance known at all is not an unreadable one.
+  for (const balance of [undefined, null]) {
+    assert.equal((await planned(mk(balance))).checks.length, 2);
+    assert.deepEqual((await previewWithoutKeywords(mk(balance))).skipped, [{ siteId: 'alpha', reason: 'no_keywords' }]);
+  }
+});
+
+test('a monthly cap that cannot be read gives cap for a site with no keywords, and a readable one gives no_keywords', async () => {
+  for (const monthlyUsd of [null, '', 'x', -1, true, [3], '1e2', {}]) {
+    const out = await previewWithoutKeywords(budgetStore({ settings: { budgets: { monthlyUsd } } }));
+    assert.deepEqual(out.checks, [], JSON.stringify(monthlyUsd));
+    assert.deepEqual(out.skipped, CAP_SKIP, JSON.stringify(monthlyUsd));
+  }
+  // A total of the month that cannot be read against a readable cap is the same answer.
+  for (const usd of [null, 'x', -1, true]) {
+    const out = await previewWithoutKeywords(budgetStore({ settings: { budgets: { monthlyUsd: 20 } }, ledger: { totals: { usd, byPurpose: {} } } }));
+    assert.deepEqual(out.skipped, CAP_SKIP, JSON.stringify(usd));
+  }
+  for (const monthlyUsd of [undefined, 20, '20']) {
+    const out = await previewWithoutKeywords(budgetStore({ settings: { budgets: { monthlyUsd } } }));
+    assert.deepEqual(out.skipped, [{ siteId: 'alpha', reason: 'no_keywords' }], String(monthlyUsd));
+  }
+  // A readable cap that is already used up is not an unreadable one: the keywords still decide.
+  const used = budgetStore({ settings: { budgets: { monthlyUsd: 0.1 } }, ledger: { totals: { usd: 5, byPurpose: {} } } });
+  assert.deepEqual((await previewWithoutKeywords(used)).skipped, [{ siteId: 'alpha', reason: 'no_keywords' }]);
+  assert.deepEqual((await planned(used)).skipped, CAP_SKIP);
+});
+
 test('the tightest of the caps decides', async () => {
   const settings = { balanceFloorUsd: 5, budgets: { monthlyUsd: 0.5, perSiteMonthlyUsd: { 'tier-2-seo': 0.5 } } };
   const store = budgetStore({ settings, ledger: { totals: { usd: 0.1, byPurpose: { aiVisibility: 0.1 }, bySite: { alpha: 0.1 } }, balance: { usd: 5.03 } } });
