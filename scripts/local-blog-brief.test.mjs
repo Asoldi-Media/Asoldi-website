@@ -1,14 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { featuresFromPlan, normalizeSite, publicLocalBlog } from '../data/hub-model.js';
-import {
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+
+const dataDir = mkdtempSync(join(tmpdir(), 'asoldi-local-blog-brief-'));
+process.env.APP_DATA_DIR = dataDir;
+test.after(() => rmSync(dataDir, { recursive: true, force: true }));
+const { featuresFromPlan, normalizeSite, publicLocalBlog } = await import('../data/hub-model.js');
+const {
   buildLocalBlogBrief,
   localBlogAutoPostsEnabled,
   salesClientForSite,
   siteServices,
-} from '../lib/local-blog-brief.js';
-import { hashLocalBlogToken, localBlogTokensMatch } from '../lib/local-blog-token.js';
-import { legacyFlagsForServices, servicesForTier } from '../packages/suite/core/delivery/vocab.js';
+} = await import('../lib/local-blog-brief.js');
+const { hashLocalBlogToken, localBlogTokensMatch } = await import('../lib/local-blog-token.js');
+const { legacyFlagsForServices, servicesForTier } = await import('../packages/suite/core/delivery/vocab.js');
 
 test('the service brief keeps services and the town, and drops private fields', () => {
   const brief = buildLocalBlogBrief({
@@ -130,4 +137,18 @@ test('flags derived from the vocabulary (service vocabulary) never turn on autom
   assert.equal(siteOnly.features.blog, true);
   assert.equal(localBlogAutoPostsEnabled(siteOnly), false);
   assert.equal(localBlogAutoPostsEnabled({ ...siteOnly, planSource: undefined }), false, 'without planSource the custom flags decide');
+});
+
+test('a site whose seo-ops file stopped the automatic posts gets no auto-post brief', async () => {
+  const { createSeoOpsStore } = await import('../lib/seo-ops/store.js');
+  const store = createSeoOpsStore();
+  const site = { name: 'Kafe', site_key: 'site-brief-stop', websitePlan: 'tier-2-seo', features: { blog: true } };
+  assert.equal(buildLocalBlogBrief({ site }).blogEnabled, true, 'no file: allowed');
+  mkdirSync(dirname(store.sitePath(site.site_key)), { recursive: true });
+  writeFileSync(store.sitePath(site.site_key), JSON.stringify({ siteKey: site.site_key, stopped: { 'blog.autoPosts': true } }));
+  assert.equal(buildLocalBlogBrief({ site }).blogEnabled, false, 'stopped');
+  writeFileSync(store.sitePath(site.site_key), '{"stopped": {"blog.autoPosts": tr');
+  assert.equal(buildLocalBlogBrief({ site }).blogEnabled, false, 'unreadable file blocks');
+  writeFileSync(store.sitePath(site.site_key), JSON.stringify({ siteKey: site.site_key, stopped: {} }));
+  assert.equal(buildLocalBlogBrief({ site }).blogEnabled, true, 'nothing stopped');
 });
