@@ -1,6 +1,8 @@
 // Production continue, hub side: POST /api/admin/production-continue/:runId and the run page button.
-// One test per guard. Each guard has a mutant check in the task that removed it: with the guard gone,
-// the matching test here fails.
+// Covers the admin and same-origin guards, the run id check, safe mode, the finished-preview check,
+// the single shared call for a repeated press, the exact request sent to the Maker (path, body,
+// no redirect following, timeout), the answers for an unavailable or failing Maker, the order of
+// the checks, and that nothing starts at boot. Each test fails when its guard is removed.
 //
 // Run: node --test scripts/production-continue-route.test.mjs
 import test from 'node:test';
@@ -56,16 +58,17 @@ function spy(handler) {
   return impl;
 }
 
-async function boot({ clients = [{ id: 'c1', makerRun: previewRun() }], fetchImpl, makerBase = () => 'http://maker.example:3000', blocked = () => false } = {}) {
+async function boot({ clients = [{ id: 'c1', makerRun: previewRun() }], fetchImpl, makerBase = () => 'http://maker.example:3000', makerHeaders = () => ({ 'x-api-key': 'test-key' }), blocked = () => false, timeoutMs } = {}) {
   const app = express();
   app.use(express.json());
   routes.register(app, {
     adminAuth,
     sales: { getSalesClients: () => clients },
     makerBase,
-    makerHeaders: () => ({ 'x-api-key': 'test-key' }),
+    makerHeaders,
     makerHostBlocked: blocked,
     fetchImpl,
+    ...(timeoutMs ? { timeoutMs } : {}),
   });
   const server = await new Promise((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
@@ -270,6 +273,8 @@ test('the Maker is sent the run id in the path and exactly { confirm: true }', a
     assert.equal(call.url, `http://maker.example:3000/api/runs/${RUN}/production-continue`);
     assert.equal(call.init.method, 'POST');
     assert.equal(call.init.body, '{"confirm":true}');
+    assert.equal(call.init.redirect, 'manual');
+    assert.ok(call.init.signal instanceof AbortSignal);
     assert.equal(call.init.headers['x-api-key'], 'test-key');
     assert.equal(call.init.headers['Content-Type'], 'application/json');
     assert.equal(Object.keys(call.init.headers).some((key) => /cookie|authorization/i.test(key)), false);
@@ -300,6 +305,116 @@ test('an unavailable Maker answers not-available and never throws', async () => 
     } finally {
       await hub.close();
     }
+  }
+});
+
+test('a redirect from the Maker is not followed and answers maker-error', async () => {
+  const fetchImpl = spy(() => jsonResponse(307, {}));
+  const hub = await boot({ fetchImpl });
+  try {
+    const answer = await hub.call();
+    assert.equal(answer.status, 502);
+    assert.equal(answer.json.code, 'maker-error');
+    assert.equal(fetchImpl.calls.length, 1);
+    assert.equal(fetchImpl.calls[0].init.redirect, 'manual');
+  } finally {
+    await hub.close();
+  }
+  // A real redirect is handed back as it is and never fetched again.
+  const target = http.createServer((_req, res) => { res.statusCode = 200; res.end('{}'); });
+  await new Promise((resolve) => target.listen(0, '127.0.0.1', resolve));
+  let targetHits = 0;
+  target.on('request', () => { targetHits += 1; });
+  const maker = http.createServer((_req, res) => {
+    res.statusCode = 307;
+    res.setHeader('location', `http://127.0.0.1:${target.address().port}/elsewhere`);
+    res.end();
+  });
+  await new Promise((resolve) => maker.listen(0, '127.0.0.1', resolve));
+  const real = await boot({ fetchImpl: globalThis.fetch, makerBase: () => `http://127.0.0.1:${maker.address().port}` });
+  try {
+    const answer = await real.call();
+    assert.equal(answer.status, 502);
+    assert.equal(answer.json.code, 'maker-error');
+    assert.equal(targetHits, 0);
+  } finally {
+    await real.close();
+    await new Promise((resolve) => maker.close(resolve));
+    await new Promise((resolve) => target.close(resolve));
+  }
+});
+
+test('a Maker that never answers is cut off by the timeout and the in-flight entry is released', async () => {
+  // Hangs until the request's own signal fires; if that takes more than a second it gives up with a success.
+  const fetchImpl = spy((_url, init) => new Promise((resolve, reject) => {
+    const late = setTimeout(() => resolve(jsonResponse(202, { ok: true })), 1000);
+    init.signal?.addEventListener('abort', () => { clearTimeout(late); reject(init.signal.reason || new Error('aborted')); });
+  }));
+  const hub = await boot({ fetchImpl, timeoutMs: 40 });
+  try {
+    const first = await hub.call();
+    assert.equal(first.status, 502);
+    assert.equal(first.json.code, 'maker-unreachable');
+    const second = await hub.call();
+    assert.equal(second.status, 502);
+    assert.equal(second.json.alreadyRequested, undefined);
+    assert.equal(fetchImpl.calls.length, 2, 'the second press made a new call');
+  } finally {
+    await hub.close();
+  }
+});
+
+test('a Maker address or header lookup that throws gives a clean answer and releases the in-flight entry', async () => {
+  for (const [name, spec] of Object.entries({
+    'address lookup throws': { makerBase: () => { throw new Error('no address'); } },
+    'header lookup throws': { makerHeaders: () => { throw new Error('no headers'); } },
+  })) {
+    const fetchImpl = okMaker();
+    const hub = await boot({ fetchImpl, ...spec });
+    try {
+      const first = await hub.call();
+      assert.equal(first.status, 502, name);
+      assert.equal(first.json.code, 'maker-unreachable', name);
+      const second = await hub.call();
+      assert.equal(second.status, 502, name);
+      assert.equal(second.json.alreadyRequested, undefined, name);
+      assert.equal(fetchImpl.calls.length, 0, name);
+    } finally {
+      await hub.close();
+    }
+  }
+});
+
+test('the checks run in a fixed order', async () => {
+  const fetchImpl = okMaker();
+  const hub = await boot({ fetchImpl });
+  try {
+    const auth = { authorization: `Bearer ${TOKEN}` };
+    // Safe mode answers before the unknown-run check.
+    installSafeMode({ env: { HUB_SAFE_MODE: '1' }, dataDir: DATA_DIR, log: quiet, egress: false });
+    try {
+      const safe = await hub.call(OTHER_RUN);
+      assert.equal(safe.status, 423);
+      assert.equal(safe.json.code, 'safe-mode');
+      // The run id check answers before safe mode.
+      const bad = await hub.call('abc');
+      assert.equal(bad.status, 400);
+    } finally {
+      resetSafeModeForTests();
+    }
+    const unknown = await hub.call(OTHER_RUN);
+    assert.equal(unknown.status, 404, 'without safe mode the same id is unknown');
+    // The same-origin refusal answers before the run id check.
+    const foreign = await hub.call('abc', { headers: { ...auth, origin: 'https://other.example' } });
+    assert.equal(foreign.status, 403);
+    assert.equal(foreign.json.code, 'cross-origin');
+    // The admin guard answers before the same-origin refusal.
+    const anon = await hub.call('abc', { headers: { origin: 'https://other.example' } });
+    assert.equal(anon.status, 401);
+    assert.equal(fetchImpl.calls.length, 0);
+  } finally {
+    resetSafeModeForTests();
+    await hub.close();
   }
 });
 
