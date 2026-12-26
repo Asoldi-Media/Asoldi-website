@@ -37,7 +37,14 @@ export function PresalesResultView({ result }: { result: PresalesResult | null }
   if (result.graded === false && result.reason === 'robots-disallowed') {
     return (
       <p className="mt-3 border-t border-white/10 pt-3 text-xs text-gray-300">
-        Nettstedet blokkerer automatiske besøk i robots.txt, så vi fikk ikke lest forsiden og gir ingen karakter.
+        Vi fikk ikke lest nettstedets regler for automatiske besøk (robots.txt), eller nettstedet ber om å ikke bli sjekket, så vi gir ingen karakter.
+      </p>
+    );
+  }
+  if (result.graded === false && result.reason === 'redirect-refused') {
+    return (
+      <p className="mt-3 border-t border-white/10 pt-3 text-xs text-gray-300">
+        Forsiden sendte oss videre til en adresse vi ikke følger, så vi fikk ikke lest den og gir ingen karakter.
       </p>
     );
   }

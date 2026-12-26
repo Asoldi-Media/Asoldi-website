@@ -3,7 +3,8 @@
 // node --test scripts/sales-presales-check.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
@@ -11,6 +12,7 @@ import * as routes from '../lib/routes/sales-presales-check-routes.js';
 import * as check from '../lib/sales-presales-check.js';
 import * as optionalRoutes from '../lib/routes/optional-routes.js';
 import { SafeFetchError } from '../lib/seo-ops/safe-fetch.js';
+import { installSafeMode, resetSafeModeForTests } from '../lib/safe-mode.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
@@ -71,13 +73,14 @@ function post(base, body) {
   });
 }
 
-const admin = { id: 'a1', role: 'admin', isAdmin: true };
+// The admin user the hub's staff check sets: an account key and a username, no id and no e-mail.
+const admin = { accountKey: 'admin:alice', isAdmin: true, role: 'admin', username: 'alice' };
 
 test('401 for anonymous and 403 for other staff, before any fetch', async () => {
   const { impl, calls } = stubFetch();
   const shared = { fetchImpl: impl, safeMode: false };
   const anonymous = await boot({ ...shared, salesAuth: staff(null) });
-  const seller = await boot({ ...shared, salesAuth: staff({ id: 's1', role: 'sales', isAdmin: false }) });
+  const seller = await boot({ ...shared, salesAuth: staff({ accountKey: 'sales:sam', role: 'sales', isAdmin: false, username: 'sam' }) });
   try {
     assert.equal((await post(anonymous.base, { url: HOME })).status, 401);
     const res = await post(seller.base, { url: HOME });
@@ -116,6 +119,23 @@ test('safe mode answers without fetching', async () => {
     assert.equal(calls.length, 0);
   } finally {
     await app.close();
+  }
+});
+
+test('the production safe mode check answers without fetching when the route is given no safeMode setting', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'presales-safe-mode-'));
+  const { impl, calls } = stubFetch();
+  installSafeMode({ env: { HUB_SAFE_MODE: '1' }, dataDir, log: null, egress: false });
+  const app = await boot({ salesAuth: staff(admin), fetchImpl: impl });
+  try {
+    const res = await post(app.base, { url: HOME });
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { ok: false, reason: 'safe-mode' });
+    assert.equal(calls.length, 0);
+  } finally {
+    resetSafeModeForTests();
+    await app.close();
+    rmSync(dataDir, { recursive: true, force: true });
   }
 });
 
@@ -230,10 +250,16 @@ test('rate limit: ten checks in ten minutes per staff user, others are not held 
     const blocked = await post(app.base, { url: HOME });
     assert.equal(blocked.status, 429);
     assert.ok(Number(blocked.headers.get('retry-after')) >= 1);
-    user = { id: 'a2', role: 'admin', isAdmin: true };
+    // Another account has its own allowance, even with the same user name.
+    user = { accountKey: 'admin:bob', isAdmin: true, role: 'admin', username: 'alice' };
     assert.equal((await post(app.base, { url: HOME })).status, 200);
+    // The same account key shares one allowance, whatever else the object holds.
+    user = { ...admin };
+    assert.equal((await post(app.base, { url: HOME })).status, 429);
     user = admin;
-    now += 10 * 60 * 1000;
+    now += 9 * 60 * 1000;
+    assert.equal((await post(app.base, { url: HOME })).status, 429);
+    now += 60 * 1000;
     assert.equal((await post(app.base, { url: HOME })).status, 200);
   } finally {
     await app.close();
@@ -242,15 +268,22 @@ test('rate limit: ten checks in ten minutes per staff user, others are not held 
 
 test('a bad address does not use up a slot, and a second call while one runs is refused', async () => {
   let release;
+  let markStarted;
   const gate = new Promise((resolve) => { release = resolve; });
-  const { impl } = stubFetch({ '/': async (url) => { await gate; return answer(url, 200, PAGE); } });
+  const started = new Promise((resolve) => { markStarted = resolve; });
+  const { impl } = stubFetch({ '/': async (url) => { markStarted(); await gate; return answer(url, 200, PAGE); } });
   const limiter = check.createCheckLimiter({ max: 2 });
   const app = await boot({ salesAuth: staff(admin), fetchImpl: impl, safeMode: false, limiter });
   try {
     for (let i = 0; i < 5; i += 1) assert.equal((await post(app.base, { url: 'nope' })).status, 400);
     const first = post(app.base, { url: HOME });
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    assert.equal((await post(app.base, { url: HOME })).status, 429);
+    await started;
+    const second = await Promise.race([
+      post(app.base, { url: HOME }),
+      new Promise((resolve) => setTimeout(() => resolve(null), 2000)),
+    ]);
+    assert.ok(second, 'the second call was not answered while the first was running');
+    assert.equal(second.status, 429);
     release();
     assert.equal((await first).status, 200);
     assert.equal((await post(app.base, { url: HOME })).status, 200);
@@ -310,6 +343,7 @@ test('a redirect may only go on to the default web ports', async () => {
     await post(app.base, { url: HOME });
     assert.equal(calls.length, 3);
     for (const call of calls) {
+      assert.equal(call.options.maxRedirects, 5, call.url);
       assert.equal(typeof call.options.acceptRedirect, 'function', call.url);
       assert.equal(call.options.acceptRedirect(new URL('https://example.com:8080/')), false);
       assert.equal(call.options.acceptRedirect(new URL('https://example.com/')), true);
@@ -334,7 +368,41 @@ test('a robots.txt refusal of the start page is reported as a refusal, not an ou
   }
   const card = readFileSync(join(root, 'app/pages/sales/PresalesCheckCard.tsx'), 'utf8');
   assert.match(card, /result\.reason === 'robots-disallowed'/);
-  assert.match(card, /blokkerer automatiske besøk i robots\.txt/);
+  assert.match(card, /ikke lest nettstedets regler for automatiske besøk \(robots\.txt\)/);
+  assert.doesNotMatch(card, /blokkerer automatiske besøk/);
+});
+
+test('a redirect that safeFetch refuses is reported as not read, not graded', async () => {
+  // safeFetch answers with the redirect itself and an empty body when acceptRedirect refuses a hop.
+  const refused = stubFetch({ '/': (url) => answer(url, 301, '', { location: 'https://example.com:8443/' }) });
+  const app = await boot({ salesAuth: staff(admin), fetchImpl: refused.impl, safeMode: false });
+  try {
+    const res = await post(app.base, { url: HOME });
+    const body = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(body.ok, true);
+    assert.equal(body.graded, false);
+    assert.equal(body.reason, 'redirect-refused');
+    assert.equal(body.score, 0);
+    assert.ok(body.findings.some((f) => f.code === 'page-unreachable'));
+  } finally {
+    await app.close();
+  }
+  for (const status of [302, 303, 307, 308]) {
+    const page = await check.runPresalesCheck(HOME, { fetchImpl: stubFetch({ '/': (url) => answer(url, status, '') }).impl });
+    assert.equal(page.graded, false, String(status));
+    assert.equal(page.reason, 'redirect-refused', String(status));
+  }
+  const card = readFileSync(join(root, 'app/pages/sales/PresalesCheckCard.tsx'), 'utf8');
+  assert.match(card, /result\.reason === 'redirect-refused'/);
+});
+
+test('a redirect that safeFetch followed to a final answer is graded as before', async () => {
+  const followed = stubFetch({ '/': () => answer('https://www.example.com/', 200, PAGE) });
+  const result = await check.runPresalesCheck(HOME, { fetchImpl: followed.impl });
+  assert.equal(result.reason, '');
+  assert.equal(result.graded, true);
+  assert.equal(result.url, HOME);
 });
 
 test('IP literals and a trailing-dot local name are accepted as entered but refused by safeFetch; IPv6 literals are invalid', async () => {
