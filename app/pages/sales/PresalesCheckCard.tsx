@@ -34,6 +34,13 @@ export function PresalesResultView({ result }: { result: PresalesResult | null }
       </p>
     );
   }
+  if (result.graded === false && result.reason === 'robots-disallowed') {
+    return (
+      <p className="mt-3 border-t border-white/10 pt-3 text-xs text-gray-300">
+        Nettstedet blokkerer automatiske besøk i robots.txt, så vi fikk ikke lest forsiden og gir ingen karakter.
+      </p>
+    );
+  }
   const issues = result.topIssues || [];
   const total = result.findings?.length ?? issues.length;
   return (

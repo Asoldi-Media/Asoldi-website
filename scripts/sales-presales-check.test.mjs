@@ -260,10 +260,103 @@ test('a bad address does not use up a slot, and a second call while one runs is 
   }
 });
 
-test('the limiter keeps a bounded number of users', () => {
-  const limiter = check.createCheckLimiter({ maxUsers: 3 });
-  for (let i = 0; i < 10; i += 1) limiter.take(`u${i}`, 1).release();
-  assert.equal(limiter.take('u0', 2).ok, true);
+test('the limiter keeps a bounded number of users: an evicted user starts over, a newer one keeps the count', () => {
+  const limiter = check.createCheckLimiter({ max: 1, maxUsers: 2 });
+  for (const id of ['u0', 'u1', 'u2']) {
+    const slot = limiter.take(id, 1);
+    assert.equal(slot.ok, true, id);
+    slot.release();
+  }
+  // u0 was the oldest of three with a cap of two, so it was dropped and has a full allowance again.
+  // Without the cap u0 would still be at its limit here and this would be refused.
+  const again = limiter.take('u0', 2);
+  assert.equal(again.ok, true);
+  again.release();
+  // u2 is newer, was not dropped, and has used its one check in the window.
+  assert.equal(limiter.take('u2', 2).ok, false);
+});
+
+test('a check that throws answers 500 and frees the slot', async () => {
+  const { impl } = stubFetch();
+  let calls = 0;
+  const runCheck = async (url, options) => {
+    calls += 1;
+    if (calls === 1) throw new Error('boom');
+    return check.runPresalesCheck(url, options);
+  };
+  const app = await boot({ salesAuth: staff(admin), fetchImpl: impl, runCheck, safeMode: false });
+  try {
+    const failed = await post(app.base, { url: HOME });
+    assert.equal(failed.status, 500);
+    assert.equal(failed.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await failed.json(), { message: 'Failed' });
+    const next = await post(app.base, { url: HOME });
+    assert.equal(next.status, 200);
+    assert.equal((await next.json()).ok, true);
+    assert.equal(calls, 2);
+  } finally {
+    await app.close();
+  }
+});
+
+test('a redirect may only go on to the default web ports', async () => {
+  const allowed = ['https://example.com/a', 'http://example.com:80/', 'https://example.com:443/', 'https://cdn.example.net/'];
+  const refused = ['https://example.com:8080/', 'http://example.com:3000/', 'https://example.com:22/'];
+  for (const href of allowed) assert.equal(check.redirectPortAllowed(new URL(href)), true, href);
+  for (const href of refused) assert.equal(check.redirectPortAllowed(new URL(href)), false, href);
+  const { impl, calls } = stubFetch();
+  const app = await boot({ salesAuth: staff(admin), fetchImpl: impl, safeMode: false });
+  try {
+    await post(app.base, { url: HOME });
+    assert.equal(calls.length, 3);
+    for (const call of calls) {
+      assert.equal(typeof call.options.acceptRedirect, 'function', call.url);
+      assert.equal(call.options.acceptRedirect(new URL('https://example.com:8080/')), false);
+      assert.equal(call.options.acceptRedirect(new URL('https://example.com/')), true);
+    }
+  } finally {
+    await app.close();
+  }
+});
+
+test('a robots.txt refusal of the start page is reported as a refusal, not an outage', async () => {
+  const blocked = stubFetch({ '/': new SafeFetchError('robots-disallowed', 'robots.txt disallows /.') });
+  const app = await boot({ salesAuth: staff(admin), fetchImpl: blocked.impl, safeMode: false });
+  try {
+    const res = await post(app.base, { url: HOME });
+    const body = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(body.ok, true);
+    assert.equal(body.graded, false);
+    assert.equal(body.reason, 'robots-disallowed');
+  } finally {
+    await app.close();
+  }
+  const card = readFileSync(join(root, 'app/pages/sales/PresalesCheckCard.tsx'), 'utf8');
+  assert.match(card, /result\.reason === 'robots-disallowed'/);
+  assert.match(card, /blokkerer automatiske besøk i robots\.txt/);
+});
+
+test('IP literals and a trailing-dot local name are accepted as entered but refused by safeFetch; IPv6 literals are invalid', async () => {
+  for (const value of ['http://[::1]/', '[::1]', 'https://[2001:db8::1]/', 'http://[::ffff:127.0.0.1]/']) {
+    assert.equal(check.normalizeProspectUrl(value), null, value);
+  }
+  assert.equal(check.normalizeProspectUrl('127.0.0.1'), 'https://127.0.0.1/');
+  assert.equal(check.normalizeProspectUrl('localhost.'), 'https://localhost./');
+  // These two stop inside safeFetch before any request or name lookup, so no network is used.
+  const app = await boot({ salesAuth: staff(admin), safeMode: false, limiter: check.createCheckLimiter({ max: 100 }) });
+  try {
+    for (const [value, reason] of [['127.0.0.1', 'private-address'], ['localhost.', 'blocked-host']]) {
+      const res = await post(app.base, { url: value });
+      const body = await res.json();
+      assert.equal(res.status, 200, value);
+      assert.equal(body.graded, false, value);
+      assert.equal(body.reason, reason, value);
+    }
+    for (const value of ['http://[::1]/', '[2001:db8::1]']) assert.equal((await post(app.base, { url: value })).status, 400, value);
+  } finally {
+    await app.close();
+  }
 });
 
 test('the route registers through the optional routes list', async () => {
