@@ -498,7 +498,7 @@ test('the pinned fetch reports a request error as a network failure', async () =
 // --- submit: switch, safe mode, shadow, live
 
 async function submit(extra = {}) {
-  return send.submitIndexNow({ site: alphaSite(), siteKey: 'alpha', key: KEY, now: NOW, state: new Map(), ...extra });
+  return send.submitIndexNow({ site: alphaSite(), siteKey: 'alpha', key: KEY, now: NOW, ...extra });
 }
 
 test('safe mode sends nothing and records nothing, in every switch state', async () => {
@@ -837,10 +837,9 @@ test('the hold-back lasts exactly sixty seconds', async () => {
 
 test('only calls that got an answer enter the history; a held-back or failed call shows in last alone', async () => {
   const store = recordingStore();
-  const stateMap = new Map();
   let tick = 0;
   // Each call is a minute later, so the stored hold-back does not hide what this test looks at.
-  const live = (extra = {}) => submit({ settings: sw(LIVE), safeMode: false, store, state: stateMap, now: NOW + (tick++) * 61_000, ...extra });
+  const live = (extra = {}) => submit({ settings: sw(LIVE), safeMode: false, store, now: NOW + (tick++) * 61_000, ...extra });
   await live({ fetchFn: fetchStub(200) });
   const real = store.docs.alpha.indexNow.history.slice();
   assert.equal(real.length, 1);
@@ -852,12 +851,12 @@ test('only calls that got an answer enter the history; a held-back or failed cal
   assert.equal(store.docs.alpha.indexNow.last.reason, 'throttled');
   assert.equal(store.docs.alpha.indexNow.last.sent, 0);
   // Failed before an answer: same.
-  const failed = await live({ state: new Map(), transport: fakeTransport(), lookup: async () => { throw new Error('x'); } });
+  const failed = await live({ transport: fakeTransport(), lookup: async () => { throw new Error('x'); } });
   assert.equal(failed.reason, 'dns_failed');
   assert.deepEqual(store.docs.alpha.indexNow.history, real);
   assert.equal(store.docs.alpha.indexNow.last.reason, 'dns_failed');
   // A refused status did get an answer, so it is kept.
-  await live({ state: new Map(), fetchFn: fetchStub(403) });
+  await live({ fetchFn: fetchStub(403) });
   assert.equal(store.docs.alpha.indexNow.history.length, 2);
   assert.deepEqual(store.docs.alpha.indexNow.history.at(-1), store.docs.alpha.indexNow.last);
 });
@@ -1022,7 +1021,7 @@ test('the route runs nothing at import and has no timer', () => {
 const MAIN = 'api.indexnow.org';
 const BING = 'www.bing.com';
 const stamps = (store) => store.docs.alpha?.indexNow?.throttle;
-const liveAt = (ms, extra = {}) => submit({ settings: sw(LIVE), safeMode: false, now: NOW + ms, state: new Map(), ...extra });
+const liveAt = (ms, extra = {}) => submit({ settings: sw(LIVE), safeMode: false, now: NOW + ms, ...extra });
 const DAY = '2026-12-09';
 
 test('a restart does not reset the hold-back: a new process memory and the same store still hold', async () => {
