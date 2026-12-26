@@ -14,7 +14,7 @@ const REFUSALS: Record<string, string> = {
   'cross-origin': 'Forespørselen ble avvist (feil opprinnelse).',
   'bad-run-id': 'Kjøringen har en ugyldig id.',
   'safe-mode': 'Trygg modus er på. Ingenting ble sendt til Maker.',
-  'unknown-run': 'Fant ingen kunde med denne kjøringen.',
+  'unknown-run': 'Maker kjenner ikke denne kjøringen.',
   'not-a-finished-preview': 'Kjøringen er ikke en ferdig preview.',
   'not-available': 'Produksjonskjøring er ikke tilgjengelig i denne Maker-versjonen.',
   'maker-unreachable': 'Maker svarte ikke; sjekk kjøringen før du prøver igjen.',

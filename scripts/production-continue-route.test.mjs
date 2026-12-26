@@ -547,6 +547,13 @@ test('a configured budget cap is sent as budgetCap, whatever the page sends', as
     const answer = await hub.call(RUN, { headers: { authorization: `Bearer ${TOKEN}` }, body: { budgetCap: 999 } });
     assert.equal(answer.status, 202);
     assert.equal(JSON.parse(fetchImpl.calls[0].init.body).budgetCap, 2.5);
+    // A budgetCap in the query string is ignored as well, and it does not change the Maker path.
+    const withQuery = await hub.call(`${RUN}?budgetCap=999`, { headers: { authorization: `Bearer ${TOKEN}` }, body: { budgetCap: 888 } });
+    assert.equal(withQuery.status, 202);
+    assert.equal(fetchImpl.calls.length, 2);
+    assert.equal(JSON.parse(fetchImpl.calls[1].init.body).budgetCap, 2.5);
+    assert.equal(fetchImpl.calls[1].url, fetchImpl.calls[0].url);
+    assert.equal(fetchImpl.calls[1].init.body, JSON.stringify({ confirm: true, budgetCap: 2.5 }));
   } finally {
     await hub.close();
   }
@@ -559,6 +566,12 @@ test('the budget cap reader: a finite number above 0 from PRODUCTION_CONTINUE_BU
   for (const bad of ['', ' ', '0', '-1', 'abc', 'NaN', 'Infinity', '-Infinity', '0x', '1e999', '0x10', '0b11', '0o7', '1e1', '+3', '-3', '.5', '3.', '5e-324', '1e308', '3abc', '3 4', '1,5', '0.0', '000', '9'.repeat(400), '١٢', 0, -2, NaN, Infinity, null, {}, []]) {
     assert.equal(read(bad), null, JSON.stringify(bad) ?? String(bad));
   }
+  // The Maker answers 400 for a cap below 0.000001, so the hub treats it as not configured.
+  assert.equal(read('0.000001'), 0.000001);
+  assert.equal(read('0.0000009'), null);
+  assert.equal(read('0.0000001'), null);
+  assert.equal(read(0.000001), 0.000001);
+  assert.equal(read(0.0000009), null);
   assert.equal(read('3'), 3);
   assert.equal(read(' 2.5 '), 2.5);
   assert.equal(read('0.01'), 0.01);
@@ -593,6 +606,36 @@ test('the default budget cap reader is the environment variable', async () => {
     if (before === undefined) delete process.env.PRODUCTION_CONTINUE_BUDGET_CAP_USD;
     else process.env.PRODUCTION_CONTINUE_BUDGET_CAP_USD = before;
   }
+});
+
+test('a budget cap below 0.000001 from the reader answers 501 and sends nothing; the route also refuses one injected below it', async () => {
+  const fetchImpl = okMaker();
+  const hub = await boot({ fetchImpl, budgetCap: () => 0.0000009 });
+  try {
+    const answer = await hub.call(RUN);
+    assert.equal(answer.status, 501);
+    assert.equal(answer.json.code, 'no-budget-cap');
+    assert.equal(fetchImpl.calls.length, 0);
+  } finally {
+    await hub.close();
+  }
+  const edge = await boot({ fetchImpl, budgetCap: () => 0.000001 });
+  try {
+    const answer = await edge.call(RUN);
+    assert.equal(answer.status, 202);
+    assert.equal(JSON.parse(fetchImpl.calls[0].init.body).budgetCap, 0.000001);
+  } finally {
+    await edge.close();
+  }
+});
+
+test('the probe list has the production continue row: POST, the zero run id, staff only', () => {
+  const probes = JSON.parse(readFileSync(join(root, 'scripts/ship/probe-routes.json'), 'utf8'));
+  const rows = (Array.isArray(probes) ? probes : probes.routes || probes.probes || []).filter((row) => String(row?.path || '').includes('/api/admin/production-continue/'));
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].method, 'POST');
+  assert.equal(rows[0].path, '/api/admin/production-continue/00000000-0000-4000-8000-000000000000');
+  assert.equal(rows[0].expect, 'staff');
 });
 
 test('staff answers carry no Maker address, key or raw Maker body, and are never cached', async () => {
@@ -718,7 +761,7 @@ test('the route module is listed, imported and wired to the Maker address in ser
   const call = server.split('\n').find((line) => line.includes('registerOptionalRoutes(app, {')) || '';
   assert.match(call, /makerBase: resolveDevelopmentMakerBase/);
   assert.match(call, /makerHeaders: getWebsiteMakerAuthHeaders/);
-  assert.match(call, /makerHostBlocked: \(req\) => isPrivateMakerUrl\(LOCAL_EDITOR_ORIGIN\) && requestIsPublicInternetHost\(req\)/);
+  assert.match(call, /makerHostBlocked: \(req\) => isPrivateMakerUrl\(LOCAL_EDITOR_ORIGIN\) && requestIsPublicInternetHost\(req\)\s*[,}]/);
 });
 
 test('the button asks for confirmation, posts only to the hub route and shows only for a finished preview', () => {
@@ -732,6 +775,8 @@ test('the button asks for confirmation, posts only to the hub route and shows on
   assert.doesNotMatch(button, /sends Maker only the run id/);
   assert.match(button, /Maker svarte ikke; sjekk kjøringen før du prøver igjen/);
   assert.doesNotMatch(button, /Fikk ikke kontakt/);
+  assert.match(button, /'unknown-run': 'Maker kjenner ikke denne kjøringen\.'/);
+  assert.doesNotMatch(button, /Fant ingen kunde/);
   assert.match(button, /'no-budget-cap': 'Ingen budsjettgrense er satt for videreføring/);
   const runTools = readFileSync(join(root, 'app/pages/developer/MakerRunTools.tsx'), 'utf8');
   assert.match(runTools, /canContinueProduction && \(\s*<ProductionContinueButton/);
