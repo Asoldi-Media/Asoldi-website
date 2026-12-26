@@ -515,7 +515,7 @@ test('the checks run in a fixed order', async () => {
 });
 
 test('no budget cap configured: 501 no-budget-cap and nothing is sent', async () => {
-  for (const bad of [null, undefined, 0, -1, 'abc', NaN, '', Infinity, '3']) {
+  for (const bad of [null, undefined, 0, -1, 'abc', NaN, '', Infinity, '3', 1000.01, 1e303]) {
     const fetchImpl = okMaker();
     const hub = await boot({ fetchImpl, budgetCap: () => bad });
     try {
