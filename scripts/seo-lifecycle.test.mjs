@@ -317,7 +317,7 @@ test('one failing step is recorded and the others still run', async (t) => {
   assert.equal(store.readGlobal('linkNetwork').members.includes(siteKey), false);
 });
 
-test('retention drops rank snapshots after 24 months, reports after 26 months and AI checks after 12 months', () => {
+test('retention drops rank snapshots after 24 months, reports after 26 months and AI checks after 12 months, and keeps rows without a date', () => {
   const now = new Date('2026-12-01T00:00:00.000Z');
   const doc = {
     siteKey: 'site-fjord',
@@ -325,25 +325,28 @@ test('retention drops rank snapshots after 24 months, reports after 26 months an
       snapshots: [
         { ranAt: '2024-01-01T00:00:00.000Z', keywords: [] },
         { ranAt: '2026-11-01T00:00:00.000Z', keywords: [] },
+        { keywords: [], note: 'undated' },
       ],
       monthly: [],
     },
     reports: [
       { summary: 'old', generatedAt: '2024-01-01T00:00:00.000Z' },
       { summary: 'new', generatedAt: '2026-11-01T00:00:00.000Z' },
+      { summary: 'undated' },
     ],
     blogQueue: [],
     aiVisibility: {
       checks: [
         { at: '2025-01-01T00:00:00.000Z', engine: 'chatgpt' },
         { at: '2026-11-01T00:00:00.000Z', engine: 'chatgpt' },
+        { engine: 'undated' },
       ],
     },
   };
   lifecycle.applySeoRetention(doc, now);
-  assert.deepEqual(doc.ranks.snapshots.map((row) => row.ranAt), ['2026-11-01T00:00:00.000Z']);
-  assert.deepEqual(doc.reports.map((row) => row.summary), ['new']);
-  assert.deepEqual(doc.aiVisibility.checks.map((row) => row.at), ['2026-11-01T00:00:00.000Z']);
+  assert.deepEqual(doc.ranks.snapshots.map((row) => row.ranAt || row.note), ['2026-11-01T00:00:00.000Z', 'undated']);
+  assert.deepEqual(doc.reports.map((row) => row.summary), ['new', 'undated']);
+  assert.deepEqual(doc.aiVisibility.checks.map((row) => row.at || row.engine), ['2026-11-01T00:00:00.000Z', 'undated']);
 });
 
 test('an unknown or empty plan records plan and stops nothing', async (t) => {
