@@ -78,6 +78,11 @@ function recordingStore(docs = {}, { keep = false } = {}) {
   };
 }
 
+/** Stored rows of one run: every url given, mobile and desktop, stamped at `at`. */
+function runRows(at, urls = [HOME], strategies = ['mobile', 'desktop']) {
+  return urls.flatMap((url) => strategies.map((strategy) => ({ measuredAt: new Date(at).toISOString(), url, strategy })));
+}
+
 function alphaSite(extra = {}) {
   return { site_key: 'alpha', name: 'Nordlys Testverksted', canonicalHost: 'alpha.example.invalid', ...extra };
 }
@@ -92,13 +97,15 @@ async function routeApp({
   sleep = null,
   minGapMs = 2000,
   rateLimit = { limit: 50, windowMs: 60 * 60 * 1000 },
+  identity = null,
+  runImpl = undefined,
 } = {}) {
   const delays = [];
   const app = express();
   app.use(express.json());
   const admin = (req, res, next) => {
     if (req.get('x-test-admin') !== 'yes') return res.status(401).json({ message: 'Unauthorized' });
-    req.admin = { username: req.get('x-test-user') || 'staff' };
+    req.admin = identity ? identity(req) : { username: req.get('x-test-user') || 'staff' };
     return next();
   };
   routes.register(app, {
@@ -106,6 +113,7 @@ async function routeApp({
     settings: () => settings.current,
     store,
     fetchImpl,
+    ...(runImpl ? { runImpl } : {}),
     getSiteByKey: getSiteByKey || ((key) => (key === 'alpha' || key === 'alpha-old' ? alphaSite() : null)),
     now,
     sleep: sleep || (async (ms) => { delays.push(ms); }),
@@ -381,6 +389,109 @@ test('a money page that differs is measured too; one that matches, or none, is n
   }
 });
 
+test('a money page on another host is ignored, with or without a query string that names the home host', async () => {
+  const other = [
+    'https://other.example.invalid/tak',
+    'https://other.example.invalid/?ref=alpha.example.invalid',
+    'https://other.example.invalid/tak?next=https://alpha.example.invalid/',
+    'https://alpha.example.invalid.other.example.invalid/tak',
+    'https://alpha.example.invalid@other.example.invalid/tak',
+    'https://other.example.invalid/#alpha.example.invalid',
+    'https://alpha.example.invalid:8443/tak',
+    'https://sub.alpha.example.invalid/tak',
+    'not a url',
+  ];
+  for (const moneyPageUrl of other) {
+    await withApp({ settings: state(SHADOW), getSiteByKey: () => alphaSite({ moneyPageUrl }) }, async (ctx) => {
+      const out = await ctx.run('alpha');
+      assert.equal(out.data.stored, 2, moneyPageUrl);
+      assert.deepEqual(out.data.results.map((row) => row.url), [HOME, HOME], moneyPageUrl);
+      assert.ok(ctx.fetchImpl.urls.every((url) => !url.includes('other.example.invalid')), moneyPageUrl);
+      assert.equal(ctx.fetchImpl.urls.length, 2, moneyPageUrl);
+    });
+  }
+});
+
+test('a money page on the home host is measured, whatever the letter case, spaces, port form or query string', async () => {
+  const same = [
+    ' https://alpha.example.invalid/tak ',
+    'https://ALPHA.example.invalid/tak',
+    'https://alpha.example.invalid:443/tak',
+    'https://alpha.example.invalid/tak?utm=1',
+  ];
+  for (const moneyPageUrl of same) {
+    await withApp({ settings: state(SHADOW), getSiteByKey: () => alphaSite({ moneyPageUrl }) }, async (ctx) => {
+      const out = await ctx.run('alpha');
+      assert.equal(out.data.stored, 4, moneyPageUrl);
+      assert.deepEqual([...new Set(out.data.results.map((row) => new URL(row.url).host))], ['alpha.example.invalid'], moneyPageUrl);
+      assert.equal(out.data.results[2].url.startsWith('https://alpha.example.invalid/tak'), true, moneyPageUrl);
+    });
+  }
+});
+
+test('a money page is never measured when the record has no home page of its own', async () => {
+  await withApp({ settings: state(SHADOW), getSiteByKey: () => ({ site_key: 'alpha', canonicalHost: undefined, moneyPageUrl: MONEY }) }, async (ctx) => {
+    assert.deepEqual((await ctx.run('alpha')).data, { ok: false, reason: 'no-page' });
+    assert.deepEqual(ctx.fetchImpl.urls, []);
+  });
+});
+
+test('every address given to the fetch is a call to the measuring service', async () => {
+  await withApp({ settings: state(SHADOW), getSiteByKey: () => alphaSite({ moneyPageUrl: `${MONEY}?x=1` }) }, async (ctx) => {
+    assert.equal((await ctx.run('alpha')).data.stored, 4);
+    assert.equal(ctx.fetchImpl.urls.length, 4);
+    for (const url of ctx.fetchImpl.urls) {
+      assert.ok(url.startsWith('https://www.googleapis.com/pagespeedonline/v5/runPagespeed?'), url);
+    }
+  });
+});
+
+test('without an injected fetch the route hands the run helper undefined, with one it hands that fetch', async () => {
+  for (const injected of [null]) {
+    const seen = [];
+    const spy = async (args) => { seen.push(args); return { ok: false, reason: 'network' }; };
+    await withApp({ settings: state(SHADOW), fetchImpl: injected, runImpl: spy }, async (ctx) => {
+      assert.equal((await ctx.run('alpha')).status, 200);
+      assert.equal(seen.length, 2);
+      for (const args of seen) {
+        assert.equal(args.fetchFn, undefined);
+        assert.notEqual(args.fetchFn, globalThis.fetch);
+        assert.deepEqual(Object.keys(args).sort(), ['fetchFn', 'strategy', 'url']);
+      }
+    });
+  }
+  // Registered with no fetch option at all, as the optional route set does.
+  const bare = [];
+  const app = express();
+  app.use(express.json());
+  routes.register(app, {
+    adminAuth: (req, _res, next) => { req.admin = { username: 'staff' }; next(); },
+    settings: () => state(SHADOW).current,
+    store: recordingStore(),
+    getSiteByKey: () => alphaSite(),
+    runImpl: async (args) => { bare.push(args); return { ok: false, reason: 'network' }; },
+    now: NOW,
+    sleep: async () => {},
+  });
+  const server = await new Promise((resolve) => { const listening = app.listen(0, '127.0.0.1', () => resolve(listening)); });
+  try {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}${RUN}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ siteKey: 'alpha' }) });
+    assert.equal(response.status, 200);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+  assert.equal(bare.length, 2);
+  assert.ok(bare.every((args) => args.fetchFn === undefined));
+  const mine = fakeFetch();
+  const seen = [];
+  const spy = async (args) => { seen.push(args); return { ok: false, reason: 'network' }; };
+  await withApp({ settings: state(SHADOW), fetchImpl: mine, runImpl: spy }, async (ctx) => {
+    await ctx.run('alpha');
+    assert.equal(seen.length, 2);
+    assert.ok(seen.every((args) => args.fetchFn === mine));
+  });
+});
+
 test('the measurements are paced by the minimum gap', async () => {
   await withApp({ settings: state(SHADOW), getSiteByKey: () => alphaSite({ moneyPageUrl: MONEY }), minGapMs: 3000 }, async (ctx) => {
     await ctx.run('alpha');
@@ -457,9 +568,8 @@ test('a stored key that is not a plain key is ignored, and the requested key is 
   }
 });
 
-test('a site measured in the last 20 days is skipped as recent, with no fetch and no write', async () => {
-  const row = (ago) => ({ measuredAt: new Date(NOW - ago).toISOString(), url: HOME, strategy: 'mobile' });
-  const recent = recordingStore({ alpha: { siteKey: 'alpha', pagespeed: [row(19 * DAY)] } });
+test('a site fully measured in the last 20 days is skipped as recent, with no fetch and no write', async () => {
+  const recent = recordingStore({ alpha: { siteKey: 'alpha', pagespeed: runRows(NOW - 19 * DAY) } });
   await withApp({ settings: state(AUTO), store: recent }, async (ctx) => {
     const out = await ctx.run('alpha');
     assert.equal(out.status, 200);
@@ -467,14 +577,74 @@ test('a site measured in the last 20 days is skipped as recent, with no fetch an
     assert.deepEqual(ctx.fetchImpl.urls, []);
     assert.deepEqual(recent.writes(), []);
   });
-  const old = recordingStore({ alpha: { siteKey: 'alpha', pagespeed: [row(21 * DAY)] } });
+  const old = recordingStore({ alpha: { siteKey: 'alpha', pagespeed: runRows(NOW - 21 * DAY) } });
   await withApp({ settings: state(AUTO), store: old }, async (ctx) => {
     assert.equal((await ctx.run('alpha')).data.stored, 2);
   });
-  // The newest row decides, wherever it sits in the list.
-  const mixed = recordingStore({ alpha: { siteKey: 'alpha', pagespeed: [row(DAY), row(30 * DAY)] } });
+  // The newest run decides, wherever it sits in the list.
+  const mixed = recordingStore({ alpha: { siteKey: 'alpha', pagespeed: [...runRows(NOW - DAY), ...runRows(NOW - 30 * DAY)] } });
   await withApp({ settings: state(AUTO), store: mixed }, async (ctx) => {
     assert.equal((await ctx.run('alpha')).data.skipped, 'recent');
+  });
+  const reversed = recordingStore({ alpha: { siteKey: 'alpha', pagespeed: [...runRows(NOW - 30 * DAY), ...runRows(NOW - DAY)] } });
+  await withApp({ settings: state(AUTO), store: reversed }, async (ctx) => {
+    assert.equal((await ctx.run('alpha')).data.skipped, 'recent');
+  });
+});
+
+test('a recent run that missed a strategy or a page does not hold back a new try', async () => {
+  const partial = {
+    'only mobile worked': runRows(NOW - DAY, [HOME], ['mobile']),
+    'only desktop worked': runRows(NOW - DAY, [HOME], ['desktop']),
+    'a row of another page does not count': runRows(NOW - DAY, [MONEY]),
+    'rows without a page or strategy do not count': [{ measuredAt: new Date(NOW - DAY).toISOString() }],
+  };
+  for (const [name, pagespeed] of Object.entries(partial)) {
+    const store = recordingStore({ alpha: { siteKey: 'alpha', pagespeed } }, { keep: true });
+    await withApp({ settings: state(SHADOW), store }, async (ctx) => {
+      const out = await ctx.run('alpha');
+      assert.equal(out.data.skipped, undefined, name);
+      assert.equal(out.data.stored, 2, name);
+      assert.equal(ctx.fetchImpl.urls.length, 2, name);
+      // The new complete run is now the newest, so the next call is skipped.
+      assert.equal((await ctx.run('alpha')).data.skipped, 'recent', name);
+    });
+  }
+  // With a money page the home page alone is not enough, and only the newest run counts.
+  const home = recordingStore({ alpha: { siteKey: 'alpha', pagespeed: runRows(NOW - DAY) } }, { keep: true });
+  await withApp({ settings: state(SHADOW), store: home, getSiteByKey: () => alphaSite({ moneyPageUrl: MONEY }) }, async (ctx) => {
+    assert.equal((await ctx.run('alpha')).data.stored, 4);
+    assert.equal((await ctx.run('alpha')).data.skipped, 'recent');
+  });
+  const older = recordingStore({ alpha: { siteKey: 'alpha', pagespeed: [...runRows(NOW - 2 * DAY), ...runRows(NOW - DAY, [HOME], ['mobile'])] } });
+  await withApp({ settings: state(SHADOW), store: older }, async (ctx) => {
+    assert.equal((await ctx.run('alpha')).data.stored, 2);
+  });
+});
+
+test('a run that missed a strategy 21 days ago is measured again like a complete old one', async () => {
+  const store = recordingStore({ alpha: { siteKey: 'alpha', pagespeed: runRows(NOW - 21 * DAY, [HOME], ['mobile']) } });
+  await withApp({ settings: state(SHADOW), store }, async (ctx) => {
+    assert.equal((await ctx.run('alpha')).data.stored, 2);
+  });
+});
+
+test('a stored time in the future counts as now: a complete run there is recent, a partial one is not', async () => {
+  for (const ahead of [DAY, 400 * DAY]) {
+    const complete = recordingStore({ alpha: { siteKey: 'alpha', pagespeed: runRows(NOW + ahead) } });
+    await withApp({ settings: state(SHADOW), store: complete }, async (ctx) => {
+      assert.equal((await ctx.run('alpha')).data.skipped, 'recent', String(ahead));
+      assert.deepEqual(ctx.fetchImpl.urls, []);
+    });
+    const half = recordingStore({ alpha: { siteKey: 'alpha', pagespeed: runRows(NOW + ahead, [HOME], ['mobile']) } });
+    await withApp({ settings: state(SHADOW), store: half }, async (ctx) => {
+      assert.equal((await ctx.run('alpha')).data.stored, 2, String(ahead));
+    });
+  }
+  // Once the stamp is in the past, the usual 20 days apply.
+  const past = recordingStore({ alpha: { siteKey: 'alpha', pagespeed: runRows(NOW - 25 * DAY) } });
+  await withApp({ settings: state(SHADOW), store: past }, async (ctx) => {
+    assert.equal((await ctx.run('alpha')).data.stored, 2);
   });
 });
 
@@ -628,8 +798,7 @@ test('each user may start the limit and no more inside the window; the next is 4
 });
 
 test('a refused or skipped call does not use up a place', async () => {
-  const recentRow = { measuredAt: new Date(NOW - DAY).toISOString(), url: HOME, strategy: 'mobile' };
-  const store = recordingStore({ alpha: { siteKey: 'alpha', pagespeed: [recentRow] } });
+  const store = recordingStore({ alpha: { siteKey: 'alpha', pagespeed: runRows(NOW - DAY) } });
   await withApp({ settings: state(SHADOW), store, rateLimit: { limit: 1, windowMs: 60_000 } }, async (ctx) => {
     for (let index = 0; index < 3; index += 1) assert.equal((await ctx.run('alpha')).data.skipped, 'recent');
     assert.equal((await ctx.run('nobody')).status, 404);
@@ -637,6 +806,61 @@ test('a refused or skipped call does not use up a place', async () => {
     delete store.docs.alpha;
     assert.equal((await ctx.run('alpha')).status, 200);
     assert.equal((await ctx.run('alpha')).status, 429);
+  });
+});
+
+test('the limiter remembers 200 users and drops the one it has not seen for longest after that', async () => {
+  const oneEach = { limit: 1, windowMs: 60 * 60 * 1000 };
+  await withApp({ settings: state(SHADOW), rateLimit: oneEach }, async (ctx) => {
+    for (let index = 0; index < 200; index += 1) assert.equal((await ctx.run('alpha', { user: `u${index}` })).status, 200, `u${index}`);
+    // All 200 are still counted.
+    assert.equal((await ctx.run('alpha', { user: 'u0' })).status, 429);
+    assert.equal((await ctx.run('alpha', { user: 'u199' })).status, 429);
+    // One more user pushes out u0 only.
+    assert.equal((await ctx.run('alpha', { user: 'u200' })).status, 200);
+    assert.equal((await ctx.run('alpha', { user: 'u1' })).status, 429);
+    assert.equal((await ctx.run('alpha', { user: 'u200' })).status, 429);
+    assert.equal((await ctx.run('alpha', { user: 'u0' })).status, 200);
+  });
+});
+
+test('the limiter drops the user not seen for longest, not the one added first', async () => {
+  const twoEach = { limit: 2, windowMs: 60 * 60 * 1000 };
+  await withApp({ settings: state(SHADOW), rateLimit: twoEach }, async (ctx) => {
+    for (let index = 0; index < 200; index += 1) assert.equal((await ctx.run('alpha', { user: `u${index}` })).status, 200, `u${index}`);
+    // u0 is seen again, so it is now the newest and u1 the oldest.
+    assert.equal((await ctx.run('alpha', { user: 'u0' })).status, 200);
+    assert.equal((await ctx.run('alpha', { user: 'u200' })).status, 200);
+    // u0 has used both places and is still counted; u1 was dropped and starts over.
+    assert.equal((await ctx.run('alpha', { user: 'u0' })).status, 429);
+    assert.equal((await ctx.run('alpha', { user: 'u1' })).status, 200);
+    assert.equal((await ctx.run('alpha', { user: 'u1' })).status, 200);
+    assert.equal((await ctx.run('alpha', { user: 'u1' })).status, 429);
+  });
+});
+
+test('a user without a name or e-mail shares one fallback bucket, and a long name is cut at 80 characters', async () => {
+  const oneEach = { limit: 1, windowMs: 60 * 60 * 1000 };
+  const people = new Map();
+  const identity = (req) => (people.has(req.get('x-test-user')) ? people.get(req.get('x-test-user')) : { username: req.get('x-test-user') });
+  people.set('nobody', undefined);
+  people.set('empty', {});
+  people.set('mail-a', { email: 'a@example.invalid' });
+  people.set('mail-b', { email: 'b@example.invalid' });
+  await withApp({ settings: state(SHADOW), rateLimit: oneEach, identity }, async (ctx) => {
+    assert.equal((await ctx.run('alpha', { user: 'nobody' })).status, 200);
+    assert.equal((await ctx.run('alpha', { user: 'empty' })).status, 429);
+    assert.equal((await ctx.run('alpha', { user: 'nobody' })).status, 429);
+    // A named user is not in the fallback bucket, and an e-mail names a user.
+    assert.equal((await ctx.run('alpha', { user: 'anna' })).status, 200);
+    assert.equal((await ctx.run('alpha', { user: 'mail-a' })).status, 200);
+    assert.equal((await ctx.run('alpha', { user: 'mail-b' })).status, 200);
+    assert.equal((await ctx.run('alpha', { user: 'mail-a' })).status, 429);
+    // A person literally called admin is the same bucket as the fallback.
+    assert.equal((await ctx.run('alpha', { user: 'admin' })).status, 429);
+    const base = 'n'.repeat(80);
+    assert.equal((await ctx.run('alpha', { user: `${base}1` })).status, 200);
+    assert.equal((await ctx.run('alpha', { user: `${base}2` })).status, 429);
   });
 });
 
@@ -698,7 +922,8 @@ test('the read route is a 500 with no detail when the store fails', async () => 
 test('the route module reads no environment, starts nothing at load and fetches only through the run helper', () => {
   const source = readFileSync(fileURLToPath(new URL('../lib/routes/seo-pagespeed-routes.js', import.meta.url)), 'utf8');
   assert.doesNotMatch(source, /process\.env|setInterval|\bfetch\s*\(|safeFetch|^await\s|updateGlobal|updateClient/m);
-  assert.match(source, /runPagespeed\(/);
+  assert.match(source, /runImpl\(/);
+  assert.match(source, /runImpl = runPagespeed,/);
   assert.match(source, /isSafeModeActive\(\)/);
   const loaded = source.split('\n').filter((line) => /^[a-zA-Z]/.test(line) && !/^(import|export|const|function|\}|\/\/)/.test(line));
   assert.deepEqual(loaded, []);
