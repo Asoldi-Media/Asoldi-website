@@ -167,6 +167,9 @@ export function buildLedgerRow({
   if (batch) row.batch = true;
   if (replay && recorded) row.replayOf = recorded;
   if (error) row.error = { code: str(error.code || error.name || 'error'), message: str(error.message).slice(0, 300) };
+  // ctx.step is the call's purpose (blog drafts pass "blog"). Kept off the contract field list:
+  // older rows omit it, and a call that sets no step stays unchanged.
+  if (str(ctx.step)) row.purpose = str(ctx.step);
   return row;
 }
 
