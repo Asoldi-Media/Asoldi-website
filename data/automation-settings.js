@@ -263,6 +263,11 @@ export function defaultAutomationSettings() {
       // lib/routes/seo-report-routes.js). Off or paused: the route answers 404. On: it builds the
       // block and the text from the stored ranks and returns them. Nothing is sent or stored.
       reportBuilder: { enabled: false, mode: 'shadow', paused: null },
+      // indexNow: tell the search engines about a site's public pages after a publish
+      // (lib/seo-ops/indexnow-send.js, served by lib/routes/seo-indexnow-routes.js). Off or paused: the
+      // route answers 404. Shadow records what would be sent and sends nothing. Live sends one signed
+      // request to a fixed list of search hosts. Safe mode never sends.
+      indexNow: { enabled: false, mode: 'shadow', paused: null },
     },
     // delivery loop: the 60 s delivery tick and the Maker job queue. Off by default; 'shadow'
     // records what the tick would do, 'auto' acts for pilot clients only (lib/spine-mode.js).
@@ -492,6 +497,12 @@ export const REPORT_SETTING_PATHS = Object.freeze([
   'seo.reportBuilder.mode',
 ]);
 
+/** Search index ping switch paths stored with the hub settings. */
+export const INDEXNOW_SETTING_PATHS = Object.freeze([
+  'seo.indexNow.enabled',
+  'seo.indexNow.mode',
+]);
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i;
 const DOMAIN_RE = /^(?=.{1,253}$)([a-z0-9-]+\.)+[a-z]{2,}$/i;
 
@@ -527,6 +538,7 @@ const ENUMS = {
   'seo.liveAudit.mode': ['shadow', 'auto'],
   'seo.healthDigest.mode': ['shadow', 'auto'],
   'seo.reportBuilder.mode': ['shadow', 'auto'],
+  'seo.indexNow.mode': ['shadow', 'live'],
   // delivery loop
   'delivery.loop.mode': ['shadow', 'auto'],
   'delivery.autoContinue.mode': ['shadow', 'auto'],
@@ -633,6 +645,7 @@ const BOOLEANS = new Set([
   'seo.liveAudit.enabled',
   'seo.healthDigest.enabled',
   'seo.reportBuilder.enabled',
+  'seo.indexNow.enabled',
   // delivery loop
   'delivery.loop.enabled',
   'delivery.autoContinue.enabled',
@@ -1044,6 +1057,13 @@ export function validateAutomationSettings(patch, { current = null, by = '', now
     else node.paused = paused;
   }
   // --- end live audit, health digest and report preview
+  // --- search index ping: shadow or live, so the shared mode names do not apply
+  if (isPlainObject(value.seo?.indexNow)) {
+    const paused = normalizePaused(value.seo.indexNow.paused, { by, now });
+    if (paused === undefined) fail('seo.indexNow.paused', 'Must be null or {reason}.');
+    else value.seo.indexNow.paused = paused;
+  }
+  // --- end search index ping
   // --- legal clauses
   if (isPlainObject(value.legalClauses)) {
     const paused = normalizePaused(value.legalClauses.paused, { by, now });

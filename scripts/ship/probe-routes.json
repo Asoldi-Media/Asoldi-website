@@ -58,6 +58,7 @@
     { "method": "GET", "path": "/api/admin/sales/social-proof", "expect": "staff" },
     { "method": "GET", "path": "/api/admin/seo/live-audit", "expect": "staff" },
     { "method": "POST", "path": "/api/admin/seo/live-audit/run", "body": {}, "expect": "staff" },
-    { "method": "GET", "path": "/api/admin/seo/report", "expect": "staff" }
+    { "method": "GET", "path": "/api/admin/seo/report", "expect": "staff" },
+    { "method": "POST", "path": "/api/admin/seo/indexnow", "body": {}, "expect": "staff" }
   ]
 }

@@ -395,7 +395,7 @@ test('every settings key in the vocabulary exists in the defaults, and every def
   for (const path of Object.values(vocab.SETTINGS_KEYS)) {
     assert.notEqual(getPath(defaults, path), undefined, `${path} missing from the defaults`);
   }
-  const named = new Set([...Object.values(vocab.SETTINGS_KEYS), ...store.LINK_NETWORK_SETTING_PATHS, ...store.LIVE_AUDIT_SETTING_PATHS, ...store.REPORT_SETTING_PATHS]);
+  const named = new Set([...Object.values(vocab.SETTINGS_KEYS), ...store.LINK_NETWORK_SETTING_PATHS, ...store.LIVE_AUDIT_SETTING_PATHS, ...store.REPORT_SETTING_PATHS, ...store.INDEXNOW_SETTING_PATHS]);
   for (const kind of vocab.EMAIL_KIND_IDS) {
     for (const field of vocab.EMAIL_SETTINGS_FIELDS) named.add(vocab.emailSettingsPath(kind, field));
     assert.ok(defaults.emails[kind], kind);
