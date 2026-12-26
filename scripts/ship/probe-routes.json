@@ -59,6 +59,8 @@
     { "method": "GET", "path": "/api/admin/seo/live-audit", "expect": "staff" },
     { "method": "POST", "path": "/api/admin/seo/live-audit/run", "body": {}, "expect": "staff" },
     { "method": "GET", "path": "/api/admin/seo/report", "expect": "staff" },
-    { "method": "POST", "path": "/api/admin/seo/nap/check", "body": {}, "expect": "staff" }
+    { "method": "POST", "path": "/api/admin/seo/nap/check", "body": {}, "expect": "staff" },
+    { "method": "GET", "path": "/api/admin/seo/pagespeed", "expect": "staff" },
+    { "method": "POST", "path": "/api/admin/seo/pagespeed/run", "body": {}, "expect": "staff" }
   ]
 }
