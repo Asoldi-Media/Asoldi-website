@@ -39,7 +39,7 @@ import { registerDeliveryRoutes } from './lib/routes/delivery-routes.js';
 import { registerCmsFeatureRoutes } from './lib/routes/cms-feature-routes.js';
 import { registerOptionalRoutes } from './lib/routes/optional-routes.js';
 import { applyLinkNetworkSiteConfig, startLinkNetworkLoop } from './lib/seo-ops/link-network.js';
-import { startLiveAuditLoop } from './lib/seo-ops/live-audit-loop.js';
+import { createHealthDigestNotifier, startLiveAuditLoop } from './lib/seo-ops/live-audit-loop.js';
 import { noteCmsEmailHeartbeat } from './lib/email-alerts.js';
 import { startEmailAccountSyncLoop } from './lib/email-account-sync.js';
 import { startEmailHealthLoop } from './lib/email-health.js';
@@ -10279,11 +10279,13 @@ async function notifyOwnerOfForeignNotetaker({ tool = '', mailbox = '' } = {}) {
 }
 
 /** The daily site health digest goes to the owner's alert address. Only the live mode of the digest switch calls it. */
-async function notifyOwnerOfSeoHealth({ subject = '', text = '' } = {}) {
-  if (!emailLib.canSendEmail()) return;
-  const to = sanitizeText(process.env.FIREFLIES_ALERT_EMAIL) || 'damian@asoldi.com';
-  await emailLib.sendEmail({ to, subject: sanitizeText(subject) || 'Nettsteder: daglig status', text: String(text || ''), bcc: false });
-}
+// It throws while mail is not set up, so the loop keeps the digest and sends it on a later pass.
+const notifyOwnerOfSeoHealth = createHealthDigestNotifier({
+  canSend: () => emailLib.canSendEmail(),
+  send: (mail) => emailLib.sendEmail(mail),
+  to: () => sanitizeText(process.env.FIREFLIES_ALERT_EMAIL) || 'damian@asoldi.com',
+  clean: sanitizeText,
+});
 
 function startInboxBotLoop() {
   if (inboxBotInterval) return;
@@ -13468,7 +13470,7 @@ registerAiAdminRoutes(app, { adminAuth, sales });
 // host loads server.js with require(), which refuses a module graph with a top-level await
 // (scripts/server-require-load.test.mjs). Every optional route is registered before this call
 // returns, so the routes below it and the page fallback keep their place.
-const optionalRoutes = registerOptionalRoutes(app, { adminAuth, makerAuth, salesAuth, developmentAuth, salesOrDevelopmentAuth, clientAuth, sales, hub, salesOffers, getDataDir: getPersistentDataDir, boardItems: (caller) => { const parts = developmentBoardPartsFor(caller); return [...parts.developmentItems, ...parts.previewItems]; } });
+const optionalRoutes = registerOptionalRoutes(app, { adminAuth, makerAuth, salesAuth, developmentAuth, salesOrDevelopmentAuth, clientAuth, sales, hub, salesOffers, salesClients: () => sales.getSalesClientsReadOnly(), getDataDir: getPersistentDataDir, boardItems: (caller) => { const parts = developmentBoardPartsFor(caller); return [...parts.developmentItems, ...parts.previewItems]; } });
 // The start-up work the optional route modules returned (loading a store, a registry) used to be
 // awaited before the rest of this file ran. Now the file runs to the end and listens at once, and
 // the requests that arrive before that work has finished wait for it, as do the background jobs.

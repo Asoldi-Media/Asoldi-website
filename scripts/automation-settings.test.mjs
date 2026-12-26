@@ -87,6 +87,31 @@ test('defaults reproduce today: legacy pre-workshop autosend only, no new autose
   assert.equal(view.settings.lifecycle.cancellationGraceDays, 30);
 });
 
+test('the live audit and the health digest switches each refuse a pause without a reason and keep one with a reason', () => {
+  reset();
+  const current = store.getAutomationSettings({ fresh: true });
+  for (const name of ['liveAudit', 'healthDigest']) {
+    const bare = store.validateAutomationSettings({ seo: { [name]: { paused: { reason: '' } } } }, { current, by: 'test' });
+    assert.equal(bare.ok, false, name);
+    assert.deepEqual(errorPaths(bare), [`seo.${name}.paused`]);
+    const text = store.validateAutomationSettings({ seo: { [name]: { paused: 'yes' } } }, { current, by: 'test' });
+    assert.deepEqual(errorPaths(text), [`seo.${name}.paused`]);
+    const held = store.validateAutomationSettings({ seo: { [name]: { enabled: true, mode: 'shadow', paused: { reason: 'looking at it' } } } }, { current, by: 'test' });
+    assert.equal(held.ok, true, JSON.stringify(held.errors));
+    assert.equal(held.value.seo[name].paused.reason, 'looking at it');
+    assert.equal(held.value.seo[name].paused.by, 'test');
+    const badMode = store.validateAutomationSettings({ seo: { [name]: { mode: 'sideways' } } }, { current, by: 'test' });
+    assert.ok(errorPaths(badMode).includes(`seo.${name}.mode`), name);
+    const spelled = store.validateAutomationSettings({ seo: { [name]: { mode: ' SHADOW ' } } }, { current, by: 'test' });
+    assert.equal(spelled.ok, true, JSON.stringify(spelled.errors));
+    assert.equal(spelled.value.seo[name].mode, 'shadow', name);
+  }
+  // The other switch is untouched by a change to one of them.
+  const only = store.validateAutomationSettings({ seo: { liveAudit: { enabled: true } } }, { current, by: 'test' });
+  assert.equal(only.value.seo.healthDigest.enabled, false);
+  assert.equal(only.value.seo.liveAudit.enabled, true);
+});
+
 test('validation: mailboxes on the allowlist, replyTo among them, enums, thresholds and unknown keys', () => {
   reset();
   const bad = store.validateAutomationSettings({ inbox: { mailboxes: ['someone@gmail.com'] } });
@@ -395,7 +420,7 @@ test('every settings key in the vocabulary exists in the defaults, and every def
   for (const path of Object.values(vocab.SETTINGS_KEYS)) {
     assert.notEqual(getPath(defaults, path), undefined, `${path} missing from the defaults`);
   }
-  const named = new Set([...Object.values(vocab.SETTINGS_KEYS), ...store.LINK_NETWORK_SETTING_PATHS, ...store.LIVE_AUDIT_SETTING_PATHS, ...store.REPORT_SETTING_PATHS, ...store.INDEXNOW_SETTING_PATHS]);
+  const named = new Set([...Object.values(vocab.SETTINGS_KEYS), ...store.LINK_NETWORK_SETTING_PATHS, ...store.LIVE_AUDIT_SETTING_PATHS, ...store.REPORT_SETTING_PATHS, ...store.INDEXNOW_SETTING_PATHS, ...store.AI_VISIBILITY_SETTING_PATHS, ...store.LOCALE_SETTING_PATHS, ...store.NAP_SETTING_PATHS, ...store.PAGESPEED_SETTING_PATHS]);
   for (const kind of vocab.EMAIL_KIND_IDS) {
     for (const field of vocab.EMAIL_SETTINGS_FIELDS) named.add(vocab.emailSettingsPath(kind, field));
     assert.ok(defaults.emails[kind], kind);
