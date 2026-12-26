@@ -4,7 +4,7 @@
 // Run: HUB_SAFE_MODE=1 node --test scripts/seo-ai-visibility-wiring.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -465,7 +465,7 @@ test('a failing site lookup is a 500 with no detail', async () => {
 
 test('the route module opens no connection, has no timer and never writes', () => {
   const source = readFileSync(fileURLToPath(new URL('../lib/routes/seo-ai-visibility-routes.js', import.meta.url)), 'utf8');
-  assert.doesNotMatch(source, /\bfetch\s*\(|setInterval|setTimeout|notify|sendMail|updateSite|updateGlobal|updateClient|appendLedger|process\.env|child_process|node:http|node:https/);
+  assert.doesNotMatch(source, /\bfetch\s*\(|setInterval|setTimeout|notify|sendMail|updateSite|updateGlobal|updateClient|updateLedger|updateSeoOpsSettings|writeFile|appendFile|renameSync|unlink|getSalesClients|data\/sales|process\.env|child_process|node:http|node:https/);
 });
 
 test('an old alias reads the document of the current key', async () => {
@@ -491,6 +491,161 @@ test('surrounding spaces on the siteKey are trimmed before the lookup', async ()
 });
 
 // --- more inputs
+
+// A store whose settings and ledger are chosen per case. Amounts are in dollars like the stored documents.
+function budgetStore({ settings = {}, ledger = { totals: {} } } = {}) {
+  const store = recordingStore();
+  store.readSeoOpsSettings = () => ({ aiVisibility: { engines: ['assistant-a'] }, ...settings, budgets: { byPurpose: { aiVisibility: 3 }, ...(settings.budgets || {}) } });
+  store.readLedger = () => ledger;
+  return store;
+}
+
+async function planned(store, site = {}) {
+  let out = null;
+  await withApp({ settings: state(SHADOW), store, getSiteByKey: () => alphaSite(site) }, async (ctx) => { out = (await ctx.call(URL_OK)).data; });
+  return out;
+}
+
+const CAP_SKIP = [{ siteId: 'alpha', reason: 'cap' }];
+
+test('a budget amount must be a non-negative number or a plain decimal string', async () => {
+  for (const junk of [true, false, '', ' ', null, [5], ['5'], '1e2', '0x10', '-1', '1.', '.5', '5 ', 'NaN', 'Infinity', Infinity, NaN, -1, {}, '9'.repeat(400)]) {
+    for (const store of [recordingStore({ cap: junk }), recordingStore({ spent: junk })]) {
+      const out = await planned(store);
+      assert.deepEqual(out.checks, [], `value ${JSON.stringify(junk)}`);
+      assert.deepEqual(out.skipped, CAP_SKIP, `value ${JSON.stringify(junk)}`);
+    }
+  }
+  for (const good of [0.06, '0.06', 1, '1', '1.50']) {
+    assert.equal((await planned(recordingStore({ cap: good }))).checks.length, 2, `value ${good}`);
+  }
+  assert.equal((await planned(recordingStore({ cap: 0.04 }))).checks.length, 2);
+  assert.equal((await planned(recordingStore({ cap: '0.03' }))).checks.length, 1);
+});
+
+test('a ledger total that is there but not a number skips the site; a missing one counts as nothing', async () => {
+  for (const spent of [null, '', true, [1]]) {
+    const out = await planned(budgetStore({ ledger: { totals: { byPurpose: { aiVisibility: spent } } } }));
+    assert.deepEqual(out.skipped, CAP_SKIP, JSON.stringify(spent));
+  }
+  assert.equal((await planned(budgetStore({ ledger: { totals: {} } }))).checks.length, 2);
+  assert.equal((await planned(budgetStore({ ledger: { totals: { byPurpose: {} } } }))).checks.length, 2);
+});
+
+test('the monthly cap limits the list by all spend of the month', async () => {
+  // Purpose room is 3 dollars, but the month has 4 cents left at 2 cents a check.
+  const mk = (usd) => budgetStore({ settings: { budgets: { monthlyUsd: 0.1 } }, ledger: { totals: { usd, byPurpose: { aiVisibility: 0 } } } });
+  assert.equal((await planned(mk(0.06))).checks.length, 2);
+  assert.equal((await planned(mk(0.08))).checks.length, 1);
+  assert.deepEqual((await planned(mk(0.1))).checks.length, 0);
+  assert.deepEqual((await planned(mk(0.5))).skipped, CAP_SKIP);
+  // No monthly cap set: not applied.
+  assert.equal((await planned(budgetStore({ ledger: { totals: { usd: 999, byPurpose: {} } } }))).checks.length, 2);
+});
+
+test('a monthly cap or total that cannot be read skips the site as cap', async () => {
+  for (const monthlyUsd of [null, '', 'x', -1, true, [3], '1e2']) {
+    const out = await planned(budgetStore({ settings: { budgets: { monthlyUsd } } }));
+    assert.deepEqual(out.skipped, CAP_SKIP, JSON.stringify(monthlyUsd));
+  }
+  for (const usd of [null, 'x', -1, true, '0x1']) {
+    const out = await planned(budgetStore({ settings: { budgets: { monthlyUsd: 20 } }, ledger: { totals: { usd } } }));
+    assert.deepEqual(out.skipped, CAP_SKIP, JSON.stringify(usd));
+  }
+});
+
+test('the per-site cap of the site tier limits the list by what is booked for the site', async () => {
+  const settings = { budgets: { perSiteMonthlyUsd: { 'tier-2-seo': 0.06, 'tier-3-ecommerce': 1 } } };
+  const mk = (booked) => budgetStore({ settings, ledger: { totals: { byPurpose: {}, bySite: { alpha: booked } } } });
+  const tier = { sitePlan: { tierId: 'tier-2-seo' } };
+  assert.equal((await planned(mk(0), tier)).checks.length, 2);
+  assert.equal((await planned(mk(0.04), tier)).checks.length, 1);
+  assert.deepEqual((await planned(mk(0.06), tier)).skipped, CAP_SKIP);
+  // The tier is read from websitePlan too; another site's booking and another tier's cap do not count.
+  assert.equal((await planned(mk(0.04), { websitePlan: 'tier-2-seo' })).checks.length, 1);
+  assert.equal((await planned(mk(0.04), { sitePlan: { tierId: 'tier-3-ecommerce' } })).checks.length, 2);
+  assert.equal((await planned(mk(0.04))).checks.length, 2);
+  const other = budgetStore({ settings, ledger: { totals: { byPurpose: {}, bySite: { beta: 5 } } } });
+  assert.equal((await planned(other, tier)).checks.length, 2);
+  // A tier name that is only a prototype key is not a cap.
+  assert.equal((await planned(mk(0.04), { sitePlan: { tierId: 'constructor' } })).checks.length, 2);
+  for (const cap of [null, 'x', -1, true]) {
+    const bad = budgetStore({ settings: { budgets: { perSiteMonthlyUsd: { 'tier-2-seo': cap } } } });
+    assert.deepEqual((await planned(bad, tier)).skipped, CAP_SKIP, JSON.stringify(cap));
+  }
+  const badSpend = budgetStore({ settings, ledger: { totals: { byPurpose: {}, bySite: { alpha: 'x' } } } });
+  assert.deepEqual((await planned(badSpend, tier)).skipped, CAP_SKIP);
+});
+
+test('the balance floor limits the list by the last known balance', async () => {
+  const mk = (balance, floor = 5) => budgetStore({ settings: { balanceFloorUsd: floor }, ledger: { totals: { byPurpose: {} }, balance } });
+  assert.equal((await planned(mk({ usd: 5.06 }))).checks.length, 2);
+  assert.equal((await planned(mk({ usd: 5.03 }))).checks.length, 1);
+  assert.deepEqual((await planned(mk({ usd: 5 }))).skipped, CAP_SKIP);
+  assert.deepEqual((await planned(mk({ usd: 1 }))).skipped, CAP_SKIP);
+  // No balance known, or no floor set: not applied.
+  assert.equal((await planned(mk(undefined))).checks.length, 2);
+  assert.equal((await planned(mk(null))).checks.length, 2);
+  assert.equal((await planned(budgetStore({ ledger: { totals: { byPurpose: {} }, balance: { usd: 0 } } }))).checks.length, 2);
+  for (const junk of [{ usd: 'x' }, { usd: null }, {}, { usd: -3 }, 5, 'many']) {
+    assert.deepEqual((await planned(mk(junk))).skipped, CAP_SKIP, JSON.stringify(junk));
+  }
+  for (const floor of [null, 'x', -1, true, '1e1']) {
+    assert.deepEqual((await planned(mk({ usd: 50 }, floor))).skipped, CAP_SKIP, JSON.stringify(floor));
+  }
+});
+
+test('the tightest of the caps decides', async () => {
+  const settings = { balanceFloorUsd: 5, budgets: { monthlyUsd: 0.5, perSiteMonthlyUsd: { 'tier-2-seo': 0.5 } } };
+  const store = budgetStore({ settings, ledger: { totals: { usd: 0.1, byPurpose: { aiVisibility: 0.1 }, bySite: { alpha: 0.1 } }, balance: { usd: 5.03 } } });
+  assert.equal((await planned(store, { sitePlan: { tierId: 'tier-2-seo' } })).checks.length, 1);
+});
+
+test('the preview never reads the sales store: without an injected list the site has no client record', async () => {
+  // A stored row that the sales reader would migrate and write back. The route must leave the file as it is.
+  const salesFile = join(dataDir, 'sales-clients.json');
+  const raw = JSON.stringify([{ id: 'client-alpha', hubSite: { siteKey: 'alpha' }, status: 'won' }]);
+  writeFileSync(salesFile, raw);
+  const store = recordingStore({ clients: { 'client-alpha': { agreedKeywords: ['maler'] } } });
+  await withApp({ settings: state(SHADOW), store, clientRecordFor: null }, async (ctx) => {
+    const out = await ctx.call(URL_OK);
+    assert.equal(out.status, 200);
+    assert.deepEqual(out.data.skipped, [{ siteId: 'alpha', reason: 'no_keywords' }]);
+    assert.deepEqual(store.calls.filter((row) => row.startsWith('client:')), []);
+  });
+  assert.equal(readFileSync(salesFile, 'utf8'), raw);
+  // The sales reader does write here, so the check above is able to fail.
+  const sales = await import('../data/sales.js');
+  sales.getSalesClients();
+  assert.notEqual(readFileSync(salesFile, 'utf8'), raw);
+  writeFileSync(salesFile, '[]');
+});
+
+test('the disabled answer is not cached', async () => {
+  for (const node of [OFF, PAUSED]) {
+    await withApp({ settings: state(node) }, async (ctx) => {
+      const out = await ctx.call(URL_OK);
+      assert.equal(out.status, 404);
+      assert.equal(out.cache, 'no-store');
+    });
+  }
+});
+
+test('paused is only off for null, undefined and false; any other value counts as paused', async () => {
+  for (const paused of [null, undefined, false]) {
+    await withApp({ settings: state({ enabled: true, mode: 'shadow', paused }) }, async (ctx) => {
+      assert.equal((await ctx.call(URL_OK)).status, 200, `paused ${String(paused)}`);
+    });
+  }
+  for (const paused of [0, '', true, 1, 'yes', [], {}, { reason: 'x' }]) {
+    await withApp({ settings: state({ enabled: true, mode: 'shadow', paused }) }, async (ctx) => {
+      const out = await ctx.call(URL_OK);
+      assert.equal(out.status, 404, `paused ${JSON.stringify(paused)}`);
+      assert.deepEqual(out.data, { code: 'disabled' });
+      assert.deepEqual(ctx.store.calls, []);
+    });
+  }
+});
 
 test('the month follows the Oslo calendar for the schedule and the UTC calendar for the ledger', async () => {
   // 23:30 UTC on 30 Nov is already 1 Dec in Oslo.
