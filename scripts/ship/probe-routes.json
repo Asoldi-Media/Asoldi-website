@@ -57,6 +57,7 @@
     { "method": "POST", "path": "/api/admin/link-network/rebuild", "body": {}, "expect": "staff" },
     { "method": "GET", "path": "/api/admin/sales/social-proof", "expect": "staff" },
     { "method": "GET", "path": "/api/admin/seo/live-audit", "expect": "staff" },
-    { "method": "POST", "path": "/api/admin/seo/live-audit/run", "body": {}, "expect": "staff" }
+    { "method": "POST", "path": "/api/admin/seo/live-audit/run", "body": {}, "expect": "staff" },
+    { "method": "GET", "path": "/api/admin/seo/report", "expect": "staff" }
   ]
 }

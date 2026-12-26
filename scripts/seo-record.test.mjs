@@ -321,6 +321,7 @@ test('each seo switch takes paused (null or {reason}), and a paused switch is of
     blogQueue: { enabled: false, mode: 'shadow', paused: null },
     liveAudit: { enabled: false, mode: 'shadow', paused: null },
     healthDigest: { enabled: false, mode: 'shadow', paused: null },
+    reportBuilder: { enabled: false, mode: 'shadow', paused: null },
     linkNetwork: { enabled: false, mode: 'shadow', paused: null },
   });
   const current = settings.defaultAutomationSettings();
