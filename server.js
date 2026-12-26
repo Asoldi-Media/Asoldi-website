@@ -39,6 +39,7 @@ import { registerDeliveryRoutes } from './lib/routes/delivery-routes.js';
 import { registerCmsFeatureRoutes } from './lib/routes/cms-feature-routes.js';
 import { registerOptionalRoutes } from './lib/routes/optional-routes.js';
 import { applyLinkNetworkSiteConfig, startLinkNetworkLoop } from './lib/seo-ops/link-network.js';
+import { startLiveAuditLoop } from './lib/seo-ops/live-audit-loop.js';
 import { noteCmsEmailHeartbeat } from './lib/email-alerts.js';
 import { startEmailAccountSyncLoop } from './lib/email-account-sync.js';
 import { startEmailHealthLoop } from './lib/email-health.js';
@@ -10275,6 +10276,13 @@ async function notifyOwnerOfForeignNotetaker({ tool = '', mailbox = '' } = {}) {
     ].join('\n'),
     bcc: false,
   });
+}
+
+/** The daily site health digest goes to the owner's alert address. Only the live mode of the digest switch calls it. */
+async function notifyOwnerOfSeoHealth({ subject = '', text = '' } = {}) {
+  if (!emailLib.canSendEmail()) return;
+  const to = sanitizeText(process.env.FIREFLIES_ALERT_EMAIL) || 'damian@asoldi.com';
+  await emailLib.sendEmail({ to, subject: sanitizeText(subject) || 'Nettsteder: daglig status', text: String(text || ''), bcc: false });
 }
 
 function startInboxBotLoop() {
@@ -22527,6 +22535,7 @@ function startBackgroundJobs() {
     mapsRanking: () => startMapsRankingLoop(),
     blogQueue: () => startBlogQueueLoop(),
     linkNetwork: () => startLinkNetworkLoop(),
+    liveAudit: () => startLiveAuditLoop({ notifyOwner: notifyOwnerOfSeoHealth }),
     salesRecordingBackfill: () => runStartupSalesRecordingBackfill().catch((error) => {
       console.error('[sales] startup recording backfill crashed:', sanitizeText(error?.message) || error);
     }),

@@ -251,6 +251,14 @@ export function defaultAutomationSettings() {
       // site-config has no linkNetwork field. Shadow: the assignment is stored and not served.
       // Auto: a site on the blog-scheduler allow-list is told to ask for its links.
       linkNetwork: { enabled: false, mode: 'shadow', paused: null },
+      // liveAudit: the monthly audit of live sites (lib/seo-ops/live-audit.js, wired in
+      // lib/seo-ops/live-audit-loop.js). Off or paused: the tick and the staff routes do
+      // nothing and the routes answer 404. Shadow audits and stores the result. Nothing is sent.
+      liveAudit: { enabled: false, mode: 'shadow', paused: null },
+      // healthDigest: the daily SEO health probe and owner digest (lib/seo-ops/health.js). Off or
+      // paused: the tick does nothing. Shadow probes and stores the result and sends no mail. Auto
+      // sends the digest, at most once per Oslo day.
+      healthDigest: { enabled: false, mode: 'shadow', paused: null },
     },
     // delivery loop: the 60 s delivery tick and the Maker job queue. Off by default; 'shadow'
     // records what the tick would do, 'auto' acts for pilot clients only (lib/spine-mode.js).
@@ -466,6 +474,14 @@ export const LINK_NETWORK_SETTING_PATHS = Object.freeze([
   'seo.linkNetwork.mode',
 ]);
 
+/** Live audit and health digest switch paths stored with the hub settings. */
+export const LIVE_AUDIT_SETTING_PATHS = Object.freeze([
+  'seo.liveAudit.enabled',
+  'seo.liveAudit.mode',
+  'seo.healthDigest.enabled',
+  'seo.healthDigest.mode',
+]);
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i;
 const DOMAIN_RE = /^(?=.{1,253}$)([a-z0-9-]+\.)+[a-z]{2,}$/i;
 
@@ -498,6 +514,8 @@ const ENUMS = {
   'seo.jobGating.mode': ['shadow', 'auto'],
   'seo.blogQueue.mode': ['shadow', 'auto'],
   'seo.linkNetwork.mode': ['shadow', 'auto'],
+  'seo.liveAudit.mode': ['shadow', 'auto'],
+  'seo.healthDigest.mode': ['shadow', 'auto'],
   // delivery loop
   'delivery.loop.mode': ['shadow', 'auto'],
   'delivery.autoContinue.mode': ['shadow', 'auto'],
@@ -601,6 +619,8 @@ const BOOLEANS = new Set([
   'seo.recordPull.enabled',
   'seo.blogQueue.enabled',
   'seo.linkNetwork.enabled',
+  'seo.liveAudit.enabled',
+  'seo.healthDigest.enabled',
   // delivery loop
   'delivery.loop.enabled',
   'delivery.autoContinue.enabled',
@@ -1001,6 +1021,17 @@ export function validateAutomationSettings(patch, { current = null, by = '', now
     else value.seo.linkNetwork.paused = paused;
   }
   // --- end link network
+  // --- live audit and health digest
+  for (const name of ['liveAudit', 'healthDigest']) {
+    const node = value.seo?.[name];
+    if (!isPlainObject(node)) continue;
+    const mode = normalizeAutomationMode(node.mode);
+    if (mode) node.mode = mode;
+    const paused = normalizePaused(node.paused, { by, now });
+    if (paused === undefined) fail(`seo.${name}.paused`, 'Must be null or {reason}.');
+    else node.paused = paused;
+  }
+  // --- end live audit and health digest
   // --- legal clauses
   if (isPlainObject(value.legalClauses)) {
     const paused = normalizePaused(value.legalClauses.paused, { by, now });
