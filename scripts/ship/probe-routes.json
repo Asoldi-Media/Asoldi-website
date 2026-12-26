@@ -44,6 +44,7 @@
     { "method": "POST", "path": "/api/hub/email/owner-recipients/revert?t=x", "body": {}, "expect": "dark" },
     { "method": "PATCH", "path": "/api/admin/sales/sc-x/progression", "body": { "key": "contractSigned", "value": false }, "expect": "staff" },
     { "method": "GET", "path": "/api/admin/sales", "expect": "staff" },
-    { "method": "GET", "path": "/api/admin/sales/sc-x/preview-files", "expect": "staff" }
+    { "method": "GET", "path": "/api/admin/sales/sc-x/preview-files", "expect": "staff" },
+    { "method": "POST", "path": "/api/admin/production-continue/00000000-0000-4000-8000-000000000000", "body": {}, "expect": "staff" }
   ]
 }

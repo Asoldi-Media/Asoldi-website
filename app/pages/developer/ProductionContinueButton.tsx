@@ -17,7 +17,9 @@ const REFUSALS: Record<string, string> = {
   'unknown-run': 'Fant ingen kunde med denne kjøringen.',
   'not-a-finished-preview': 'Kjøringen er ikke en ferdig preview.',
   'not-available': 'Produksjonskjøring er ikke tilgjengelig i denne Maker-versjonen.',
-  'maker-unreachable': 'Fikk ikke kontakt med Maker.',
+  'maker-unreachable': 'Maker svarte ikke; sjekk kjøringen før du prøver igjen.',
+  'not-enqueued': 'Maker startet ingenting.',
+  'no-budget-cap': 'Ingen budsjettgrense er satt for videreføring.',
   'nothing-to-continue': 'Det er ingenting igjen å kjøre.',
 };
 
