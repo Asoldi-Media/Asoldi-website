@@ -21,7 +21,7 @@ process.env.PERSIST_PRODUCTION_ENV = '0';
 
 const express = (await import('express')).default;
 const routes = await import('../lib/routes/production-continue-routes.js');
-const { isFinishedPreview, isRunIdShape, productionContinueBudgetCap } = await import('../lib/production-continue.js');
+const { isFinishedPreview, isRunIdShape, productionContinueBudgetCap, MAX_BUDGET_CAP_USD } = await import('../lib/production-continue.js');
 const { installSafeMode, resetSafeModeForTests } = await import('../lib/safe-mode.js');
 const optional = await import('../lib/routes/optional-routes.js');
 
@@ -559,7 +559,7 @@ test('a configured budget cap is sent as budgetCap, whatever the page sends', as
   }
 });
 
-test('the budget cap reader: a finite number above 0 from PRODUCTION_CONTINUE_BUDGET_CAP_USD, otherwise none', () => {
+test('the budget cap reader: a plain number from 0.000001 to 1000 from PRODUCTION_CONTINUE_BUDGET_CAP_USD, otherwise none', () => {
   const read = (value) => productionContinueBudgetCap(value === undefined ? {} : { PRODUCTION_CONTINUE_BUDGET_CAP_USD: value });
   assert.equal(read(undefined), null, 'no default');
   assert.equal(productionContinueBudgetCap({}), null);
@@ -579,6 +579,16 @@ test('the budget cap reader: a finite number above 0 from PRODUCTION_CONTINUE_BU
   assert.equal(read('003'), 3);
   assert.equal(read('\t10\n'), 10);
   assert.equal(read(4), 4);
+  // An upper bound: a cap above 1000 is not a cap, for strings and numbers alike.
+  assert.equal(MAX_BUDGET_CAP_USD, 1000);
+  assert.equal(read('1000'), 1000);
+  assert.equal(read(1000), 1000);
+  assert.equal(read('1000.0'), 1000);
+  assert.equal(read('999.99'), 999.99);
+  assert.equal(read(999.99), 999.99);
+  for (const over of ['1000.01', '1000.000001', '1001', '1e6', '1000000', '1' + '0'.repeat(303), '9'.repeat(400), 1000.01, 1001, 1e6, 1e303]) {
+    assert.equal(read(over), null, String(over).slice(0, 20));
+  }
   const source = readFileSync(join(root, 'lib/production-continue.js'), 'utf8');
   assert.match(source, /PRODUCTION_CONTINUE_BUDGET_CAP_USD/);
 });
@@ -626,6 +636,31 @@ test('a budget cap below 0.000001 from the reader answers 501 and sends nothing;
     assert.equal(JSON.parse(fetchImpl.calls[0].init.body).budgetCap, 0.000001);
   } finally {
     await edge.close();
+  }
+});
+
+test('a budget cap above 1000 from the environment answers 501 and sends nothing; exactly 1000 is sent', async () => {
+  const fetchImpl = okMaker();
+  const before = process.env.PRODUCTION_CONTINUE_BUDGET_CAP_USD;
+  try {
+    for (const [value, expectStatus] of [['1000.01', 501], ['1000000', 501], ['1' + '0'.repeat(303), 501], ['9'.repeat(400), 501], ['1000', 202]]) {
+      process.env.PRODUCTION_CONTINUE_BUDGET_CAP_USD = value;
+      const app = express();
+      routes.register(app, { adminAuth, sales: { getSalesClients: () => [{ id: 'c1', makerRun: previewRun() }] }, makerBase: () => 'http://maker.example:3000', fetchImpl });
+      const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+      try {
+        const response = await fetch(`http://127.0.0.1:${server.address().port}/api/admin/production-continue/${RUN}`, { method: 'POST', headers: { authorization: `Bearer ${TOKEN}` } });
+        assert.equal(response.status, expectStatus, value.slice(0, 20));
+        if (expectStatus === 501) assert.equal((await response.json()).code, 'no-budget-cap');
+      } finally {
+        await new Promise((resolve) => server.close(resolve));
+      }
+    }
+    assert.equal(fetchImpl.calls.length, 1);
+    assert.equal(JSON.parse(fetchImpl.calls[0].init.body).budgetCap, 1000);
+  } finally {
+    if (before === undefined) delete process.env.PRODUCTION_CONTINUE_BUDGET_CAP_USD;
+    else process.env.PRODUCTION_CONTINUE_BUDGET_CAP_USD = before;
   }
 });
 
