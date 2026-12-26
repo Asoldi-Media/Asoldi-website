@@ -341,6 +341,19 @@ test('each seo switch takes paused (null or {reason}), and a paused switch is of
   const bad = settings.validateAutomationSettings({ seo: { recordPull: { paused: 'yes' } } }, { by: 'test' });
   assert.equal(bad.ok, false);
   assert.deepEqual(bad.errors.map((error) => error.path), ['seo.recordPull.paused']);
+  // The live audit and the health digest take a pause and a mode in the same way, each on its own.
+  for (const name of ['liveAudit', 'healthDigest']) {
+    const refused = settings.validateAutomationSettings({ seo: { [name]: { paused: { reason: '  ' } } } }, { by: 'test' });
+    assert.equal(refused.ok, false, name);
+    assert.deepEqual(refused.errors.map((error) => error.path), [`seo.${name}.paused`]);
+    const held = settings.validateAutomationSettings({ seo: { [name]: { enabled: true, mode: 'auto', paused: { reason: 'checking' } } } }, { current, by: 'test' });
+    assert.equal(held.ok, true, JSON.stringify(held.errors));
+    assert.equal(held.value.seo[name].paused.reason, 'checking');
+    assert.equal(held.value.seo[name].paused.by, 'test');
+    assert.equal(held.value.seo[name].mode, 'auto');
+    const lifted = settings.validateAutomationSettings({ seo: { [name]: { paused: null } } }, { current: held.value, by: 'test' });
+    assert.equal(lifted.value.seo[name].paused, null);
+  }
 });
 
 test('a push answers busy within seconds while another writer holds the client file', async () => {
