@@ -719,6 +719,11 @@ test('the business address line is split into street, postal code and place', ()
     ['Storgata 5 n - 0182 Oslo', { street: 'Storgata 5', postalCode: '0182', city: 'Oslo' }],
     ['Storgata 5, N-0182 Oslo, Norge', { street: 'Storgata 5', postalCode: '0182', city: 'Oslo' }],
     ['0182 Oslo Norway', { street: '', postalCode: '0182', city: 'Oslo' }],
+    ['N-0182 Oslo', { street: '', postalCode: '0182', city: 'Oslo' }],
+    ['Storgata 5, NO 0182 Oslo', { street: 'Storgata 5', postalCode: '0182', city: 'Oslo' }],
+    ['Storgata 5 no 0182 Oslo, Norge', { street: 'Storgata 5', postalCode: '0182', city: 'Oslo' }],
+    ['Storgata 5, Sanno 0182 Oslo', { street: 'Storgata 5, Sanno', postalCode: '0182', city: 'Oslo' }],
+    ['Storgata 5, NO0182 Oslo', { street: 'Storgata 5, NO0182 Oslo', postalCode: '', city: '' }],
     ['Storgata 5, 0182 Oslo 2', { street: 'Storgata 5', postalCode: '0182', city: 'Oslo' }],
     ['Storgata 5, 0182 Oslo 2, Norge', { street: 'Storgata 5', postalCode: '0182', city: 'Oslo' }],
     // A five-digit code is not a Norwegian code: street only, nothing guessed.
@@ -759,6 +764,26 @@ test('an address line that cannot be read in full gives no false mismatch agains
       assert.equal(out.data.status, 'insufficient');
     });
   }
+});
+
+test('a card line with a code and a place but no street gives no false address mismatch', async () => {
+  for (const businessAddress of ['N-0150 Oslo', '0150 Oslo Norway', '0150 Oslo']) {
+    const page = pageFetch();
+    await withApp({ settings: state(SHADOW), fetchImpl: page.impl, getClient: () => ({ ...CLIENT, businessAddress }) }, async (ctx) => {
+      const out = await ctx.call();
+      assert.equal(out.data.fields.address, 'insufficient', businessAddress);
+      assert.equal(out.data.fields.postalCode, 'consistent', businessAddress);
+      assert.deepEqual(out.data.mismatches, [], businessAddress);
+      assert.equal(out.data.status, 'insufficient', businessAddress);
+    });
+  }
+  // The postal code is still compared when the page shows another one.
+  const other = { ...LISTING, address: { ...LISTING.address, postalCode: '5003' } };
+  await withApp({ settings: state(SHADOW), fetchImpl: pageFetch({ status: 200, text: html(ld(other)) }).impl, getClient: () => ({ ...CLIENT, businessAddress: '0150 Oslo' }) }, async (ctx) => {
+    const out = await ctx.call();
+    assert.deepEqual(out.data.mismatches.map((row) => row.field), ['postalCode']);
+    assert.equal(out.data.fields.address, 'insufficient');
+  });
 });
 
 test('the address forms with a country word or an N- mark match the page they describe', async () => {
@@ -845,11 +870,6 @@ test('a matching phone, or a page without one, gives no note', async () => {
       assert.equal(out.data.status, 'consistent');
     });
   }
-});
-
-test('the route file says the card has no business line', () => {
-  const file = fileURLToPath(new URL('../lib/routes/seo-nap-routes.js', import.meta.url));
-  assert.match(readFileSync(file, 'utf8'), /no business line/);
 });
 
 // --- the answer shape
