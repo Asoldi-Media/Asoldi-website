@@ -50,6 +50,11 @@
     { "method": "GET", "path": "/api/hub/sites/me/blog-settings", "expect": "dark" },
     { "method": "PUT", "path": "/api/hub/sites/me/blog-settings", "body": { "cadence": 1 }, "expect": "dark" },
     { "method": "GET", "path": "/api/admin/seo/blog/pending", "expect": "dark" },
-    { "method": "POST", "path": "/api/admin/seo/blog/post-x/sign", "body": {}, "expect": "dark" }
+    { "method": "POST", "path": "/api/admin/seo/blog/post-x/sign", "body": {}, "expect": "dark" },
+    { "method": "GET", "path": "/api/hub/sites/me/partner-links", "expect": "dark" },
+    { "method": "GET", "path": "/api/admin/link-network", "expect": "staff" },
+    { "method": "POST", "path": "/api/admin/link-network/kill", "body": {}, "expect": "staff" },
+    { "method": "POST", "path": "/api/admin/link-network/rebuild", "body": {}, "expect": "staff" },
+    { "method": "GET", "path": "/api/admin/sales/social-proof", "expect": "staff" }
   ]
 }
