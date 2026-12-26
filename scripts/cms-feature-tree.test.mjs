@@ -214,3 +214,22 @@ test('the hub spec schema copy matches the CMS after import lines are normalised
   assert.equal(drift.ok, false);
   assert.ok(drift.changed.includes('lib/cms-spec-schema.js'));
 });
+
+test('the hub spec schema copy carries the wizard normalizer and a planted drift in it is found', async (t) => {
+  const specText = read('lib/cms-spec-schema.js');
+  assert.match(specText, /export function normalizeWizard\(/, 'the hub copy is behind the CMS: run node scripts/sync-cms-feature-tree.mjs');
+  assert.match(specText, /authorisedClaims/);
+  const { source, target } = tempDirs(t);
+  cmsLayout(source);
+  mkdirSync(join(source, 'server'), { recursive: true });
+  writeFileSync(join(source, 'server/cms-spec-schema.js'), specText);
+  const synced = await syncCmsFeatureTree({ sourceDir: source, targetRoot: target });
+  assert.equal(synced.ok, true, synced.problems.join('\n'));
+  assert.equal(readFileSync(join(target, 'lib/cms-spec-schema.js'), 'utf8'), specText.replace(/\r\n/g, '\n'));
+  assert.equal((await syncCmsFeatureTree({ sourceDir: source, targetRoot: target, check: true })).ok, true);
+  // Negative control: the CMS file changes by one field, the hub copy no longer equals it.
+  writeFileSync(join(source, 'server/cms-spec-schema.js'), specText.replace('authorisedClaims', 'authorisedClaimsX'));
+  const drift = await syncCmsFeatureTree({ sourceDir: source, targetRoot: target, check: true });
+  assert.equal(drift.ok, false);
+  assert.ok(drift.changed.includes('lib/cms-spec-schema.js'));
+});
