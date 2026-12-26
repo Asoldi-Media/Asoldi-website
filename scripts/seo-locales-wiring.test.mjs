@@ -95,7 +95,7 @@ async function routeApp({ settings, store = recordingStore({ alpha: alphaDoc() }
     const text = await response.text();
     return { status: response.status, data: text ? JSON.parse(text) : null, cache: response.headers.get('cache-control') };
   };
-  return { call, store, close: () => new Promise((resolve) => server.close(resolve)) };
+  return { call, base, store, close: () => new Promise((resolve) => server.close(resolve)) };
 }
 
 async function withApp(options, fn) {
@@ -380,4 +380,188 @@ test('surrounding spaces on the siteKey are trimmed before the lookup', async ()
     assert.equal((await ctx.call('/api/admin/seo/locales?siteKey=%20alpha%20')).status, 200);
     assert.deepEqual(lookups, ['alpha']);
   });
+});
+
+// --- hostile stored input
+
+const bodyOf = async (ctx, path = URL_OK) => {
+  const response = await fetch(`${ctx.base}${path}`, { headers: { 'x-test-admin': 'yes' } });
+  return { status: response.status, text: await response.text() };
+};
+
+test('hostile stored input gives no prototype keys, capped locales and rows, and a bounded body', async () => {
+  const many = Array.from({ length: 300 }, (_unused, index) => `en-${String(index + 1).padStart(3, '0')}`);
+  const phrases = Array.from({ length: 700 }, (_unused, index) => `phrase number ${index} for the shop`);
+  const variants = [
+    null, 3, 'text', [], { group: ['junk'], locale: {}, path: [] },
+    ...Array.from({ length: 600 }, (_unused, index) => ({
+      group: `g${Math.floor(index / 2)}`,
+      locale: index % 2 ? 'en' : 'nb',
+      path: index % 2 ? `/en/p${Math.floor(index / 2)}` : `/p${Math.floor(index / 2)}`,
+    })),
+  ];
+  // JSON.parse makes __proto__ and constructor ordinary own keys, as a stored document read back would.
+  const hostile = JSON.parse(JSON.stringify({
+    defaultLocale: 'nb',
+    locales: ['__proto__', 'constructor', 'toString', ...many, 'nb'],
+    candidatesByLocale: { nb: [null, 5, true, {}, ['x'], ...phrases], en: 'text' },
+    pageMapByLocale: { nb: [null, 7, 'x', [], { route: '/', primary: 'phrase number 1 for the shop' }] },
+    variants,
+  }).replace('"candidatesByLocale":{', '"candidatesByLocale":{"__proto__":{"polluted":true},"constructor":["x"],'));
+  assert.equal(Object.hasOwn(hostile.candidatesByLocale, '__proto__'), true);
+  await withApp({ settings: state(SHADOW), store: recordingStore({ alpha: { siteKey: 'alpha', locales: hostile } }) }, async (ctx) => {
+    const { status, text } = await bodyOf(ctx);
+    assert.equal(status, 200);
+    const data = JSON.parse(text);
+    assert.equal(data.configured, true);
+    assert.equal(Object.hasOwn(data.plans.locales, '__proto__'), false);
+    assert.equal(Object.hasOwn(data.plans.locales, 'constructor'), false);
+    assert.equal(Object.hasOwn(data.plans.locales, 'toString'), false);
+    assert.equal(({}).polluted, undefined);
+    assert.doesNotMatch(text, /__proto__|"constructor"|polluted/);
+    const tags = Object.keys(data.plans.locales);
+    assert.equal(tags.length, 200);
+    assert.equal(tags[0], 'nb');
+    assert.ok(data.plans.problems.some((problem) => problem.code === 'too_many_locales'));
+    // The first 500 rows are read: five of them are not phrases, so 495 phrases remain.
+    assert.equal(data.plans.locales.nb.candidates.length, 495);
+    assert.equal(data.plans.problems.filter((problem) => problem.code === 'too_many_rows').length, 1);
+    assert.deepEqual(data.plans.locales.nb.pageMap.map((page) => page.route), ['/']);
+    assert.ok(data.hreflang.problems.some((problem) => problem.code === 'too_many_rows'));
+    // 600 two-row groups after five rows that are not variants: the first 500 rows are read,
+    // and a group that lost a row to the cap is withheld whole (g0 to g246 are complete).
+    assert.equal(data.hreflang.sets.length, 247);
+    assert.ok(data.hreflang.sets.every((set) => /^g\d+$/.test(set.group) && Number(set.group.slice(1)) < 247));
+    assert.ok(text.length < 200000, `body is ${text.length} bytes`);
+    assert.deepEqual(data.plans, json(locales.buildLocalePlans(hostile)));
+  });
+});
+
+// --- the stored document is read under the site's current key
+
+test('a malformed site_key on the site record falls back to the key that was asked for', async () => {
+  for (const siteKeyValue of ['bad key!', 'a/b', '', 'x'.repeat(81), 42, null, { toString: 'x' }]) {
+    const store = recordingStore({ alpha: alphaDoc() });
+    const getSiteByKey = () => alphaSite({ site_key: siteKeyValue });
+    await withApp({ settings: state(SHADOW), store, getSiteByKey }, async (ctx) => {
+      const out = await ctx.call(URL_OK);
+      assert.equal(out.status, 200);
+      assert.equal(out.data.configured, true);
+      assert.deepEqual(store.calls, ['read:alpha'], JSON.stringify(siteKeyValue));
+    });
+  }
+});
+
+test('a well formed site_key is the key the document is read under', async () => {
+  const store = recordingStore({ 'beta.1:x': alphaDoc() });
+  await withApp({ settings: state(SHADOW), store, getSiteByKey: () => alphaSite({ site_key: 'beta.1:x' }) }, async (ctx) => {
+    assert.equal((await ctx.call(URL_OK)).data.configured, true);
+    assert.deepEqual(store.calls, ['read:beta.1:x']);
+  });
+});
+
+// --- a settings getter that throws
+
+test('a settings getter that throws leaves the route answering as switched off', async () => {
+  const throwing = { get current() { throw new Error('settings are not readable'); } };
+  const store = recordingStore({ alpha: alphaDoc() });
+  await withApp({ settings: throwing, store }, async (ctx) => {
+    const out = await ctx.call(URL_OK);
+    assert.equal(out.status, 404);
+    assert.deepEqual(out.data, { code: 'disabled' });
+    assert.deepEqual(store.calls, []);
+    const anonymous = await ctx.call(URL_OK, { admin: false });
+    assert.equal(anonymous.status, 401);
+  });
+});
+
+test('a switch node that is an array is disabled even when it carries an enabled property', async () => {
+  const node = Object.assign([], { enabled: true, mode: 'shadow', paused: null });
+  const store = recordingStore({ alpha: alphaDoc() });
+  await withApp({ settings: state(node), store }, async (ctx) => {
+    const out = await ctx.call(URL_OK);
+    assert.equal(out.status, 404);
+    assert.deepEqual(out.data, { code: 'disabled' });
+    assert.deepEqual(store.calls, []);
+  });
+});
+
+// --- hosts
+
+const hrefOf = async (site) => {
+  let href = null;
+  await withApp({ settings: state(SHADOW), getSiteByKey: () => alphaSite(site) }, async (ctx) => {
+    const out = await ctx.call(URL_OK);
+    assert.equal(out.status, 200);
+    href = out.data.hreflang.sets.length ? out.data.hreflang.sets[0].links[0].href : null;
+  });
+  return href;
+};
+
+test('a stored host with non-ASCII letters is converted to its ASCII form', async () => {
+  assert.equal(await hrefOf({ domain: 'kasalfrisør.no', canonicalHost: undefined }), 'https://xn--kasalfrisr-8cb.no/');
+  assert.equal(await hrefOf({ domain: undefined, canonicalHost: 'https://KASALFRISØR.NO/om-oss?x=1' }), 'https://xn--kasalfrisr-8cb.no/');
+  assert.equal(await hrefOf({ domain: 'blå.example.invalid', canonicalHost: undefined }), 'https://xn--bl-zia.example.invalid/');
+  // An already converted host is kept as it is.
+  assert.equal(await hrefOf({ domain: 'xn--kasalfrisr-8cb.no', canonicalHost: undefined }), 'https://xn--kasalfrisr-8cb.no/');
+});
+
+test('a lookalike host is never the plain host it imitates', async () => {
+  const href = await hrefOf({ domain: 'exаmple.invalid', canonicalHost: undefined });
+  assert.equal(href, 'https://xn--exmple-4nf.invalid/');
+  assert.notEqual(href, 'https://example.invalid/');
+});
+
+test('a host label of 63 letters is kept', async () => {
+  const label = 'a'.repeat(63);
+  assert.equal(await hrefOf({ domain: `${label}.invalid`, canonicalHost: undefined }), `https://${label}.invalid/`);
+});
+
+test('a group that lost a row to the variant cap is withheld whole', async () => {
+  const filler = Array.from({ length: 498 }, (_unused, index) => ({ group: `s${index}`, locale: 'nb', path: `/s${index}` }));
+  const cut = [
+    { group: 'last', locale: 'nb', path: '/last' },
+    { group: 'last', locale: 'en', path: '/en/last' },
+    { group: 'last', locale: 'de', path: '/de/last' },
+  ];
+  const doc = { siteKey: 'alpha', locales: storedLocales({ variants: [...filler, ...cut] }) };
+  await withApp({ settings: state(SHADOW), store: recordingStore({ alpha: doc }) }, async (ctx) => {
+    const out = await ctx.call(URL_OK);
+    assert.ok(out.data.hreflang.problems.some((problem) => problem.code === 'too_many_rows'));
+    assert.equal(out.data.hreflang.sets.some((set) => set.group === 'last'), false);
+  });
+});
+
+test('a host with userinfo, a port, a backslash, whitespace, brackets or an escape gives no sets', async () => {
+  const bad = [
+    'user@example.invalid',
+    'user:pass@example.invalid',
+    'example.invalid:8080',
+    'https://example.invalid:8080/',
+    'example.invalid\\@other.invalid',
+    'example.invalid\\other.invalid',
+    'exa mple.invalid',
+    'example.invalid\tother.invalid',
+    'example.invalid\nother.invalid',
+    '[::1]',
+    '[2001:db8::1]',
+    'example.invalid%2Fother.invalid',
+    'kasalfris%C3%B8r.no',
+    'example.invalid.',
+    'a..invalid',
+    '-bad.invalid',
+    'bad-.invalid',
+    `${'a.'.repeat(130)}no`,
+    `${'a'.repeat(64)}.invalid`,
+    '127.0.0.1',
+    'localhost',
+    // converted, but the result is not a plain host name
+    'kasalfrisør.nø',
+    // a character the conversion refuses: the answer is the empty result, not an error
+    'ab⒈.invalid',
+    '٣.invalid',
+  ];
+  for (const domain of bad) {
+    assert.equal(await hrefOf({ domain, canonicalHost: undefined }), null, JSON.stringify(domain));
+  }
 });
