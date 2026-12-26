@@ -123,6 +123,61 @@ test('admin, preview and cms paths are refused at any depth, in any case and per
   ]);
 });
 
+function refusedPaths(paths) {
+  const key = '00112233445566778899aabbccddeeff';
+  for (const path of paths) {
+    assert.equal(thrown(() => buildIndexNowPayload({ host: HOST, key, urls: [`https://www.example.invalid${path}`] })), 'no_urls', path);
+  }
+}
+
+test('a double-encoded private segment is refused', () => {
+  refusedPaths(['/%2561dmin/x', '/%252561dmin', '/pre%2576iew', '/%2563ms/x', '/%25252561dmin']);
+});
+
+test('an encoded separator in front of a private segment is refused', () => {
+  refusedPaths(['/x%2Fadmin', '/x%2fadmin/y', '/x%5cadmin', '/x%5Cpreview', '/a/..%2fadmin', '/a%2Fcms/y', '/x\\admin']);
+});
+
+test('a trailing dot on a private segment is refused', () => {
+  refusedPaths(['/admin./x', '/admin%2e/x', '/preview../x', '/cms./', '/admin%2E%2e']);
+});
+
+test('a path parameter on a private segment is refused', () => {
+  refusedPaths(['/admin;a=1/x', '/preview;x', '/cms;', '/admin%3Bx/y', '/admin.;x']);
+});
+
+test('a bad percent sequence in the path does not hide a private segment', () => {
+  refusedPaths(['/%zz/%61dmin', '/%/admin', '/a%/%2561dmin', '/%E0%A4%A/preview']);
+});
+
+test('a path that is still changing after five decoding rounds is refused, and one that settles in five is not', () => {
+  const key = '00112233445566778899aabbccddeeff';
+  // Each level of nesting adds one round of decoding: nest(n) needs n + 1 rounds to settle.
+  const nest = (levels) => {
+    let text = '%41';
+    for (let i = 0; i < levels; i += 1) text = text.replaceAll('%', '%25');
+    return `/${text}x`;
+  };
+  refusedPaths([nest(5), nest(6), nest(9)]);
+  const kept = buildIndexNowPayload({ host: HOST, key, urls: [`https://www.example.invalid${nest(4)}`] });
+  assert.equal(kept.urlList.length, 1);
+});
+
+test('only the path is checked: a private word in the query or in a longer name stays', () => {
+  const key = '00112233445566778899aabbccddeeff';
+  const kept = buildIndexNowPayload({
+    host: HOST,
+    key,
+    urls: ['https://www.example.invalid/blog?next=/admin', 'https://www.example.invalid/blog?x=%2Fcms', 'https://www.example.invalid/admins', 'https://www.example.invalid/my.admin/x', 'https://www.example.invalid/100%25/x'],
+  });
+  assert.deepEqual(kept.urlList, [
+    'https://www.example.invalid/blog',
+    'https://www.example.invalid/admins',
+    'https://www.example.invalid/my.admin/x',
+    'https://www.example.invalid/100%25/x',
+  ]);
+});
+
 test('unusable input throws bad_host, bad_key or no_urls, and a URL over 2048 chars is left out', () => {
   const key = '00112233445566778899aabbccddeeff';
   assert.equal(thrown(() => buildIndexNowPayload({ host: 'https://www.example.invalid', key, urls: ['https://www.example.invalid/a'] })), 'bad_host');
