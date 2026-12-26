@@ -447,19 +447,17 @@ test('every address given to the fetch is a call to the measuring service', asyn
 });
 
 test('without an injected fetch the route hands the run helper undefined, with one it hands that fetch', async () => {
-  for (const injected of [null]) {
-    const seen = [];
-    const spy = async (args) => { seen.push(args); return { ok: false, reason: 'network' }; };
-    await withApp({ settings: state(SHADOW), fetchImpl: injected, runImpl: spy }, async (ctx) => {
-      assert.equal((await ctx.run('alpha')).status, 200);
-      assert.equal(seen.length, 2);
-      for (const args of seen) {
-        assert.equal(args.fetchFn, undefined);
-        assert.notEqual(args.fetchFn, globalThis.fetch);
-        assert.deepEqual(Object.keys(args).sort(), ['fetchFn', 'strategy', 'url']);
-      }
-    });
-  }
+  const seen = [];
+  const spy = async (args) => { seen.push(args); return { ok: false, reason: 'network' }; };
+  await withApp({ settings: state(SHADOW), fetchImpl: null, runImpl: spy }, async (ctx) => {
+    assert.equal((await ctx.run('alpha')).status, 200);
+    assert.equal(seen.length, 2);
+    for (const args of seen) {
+      assert.equal(args.fetchFn, undefined);
+      assert.notEqual(args.fetchFn, globalThis.fetch);
+      assert.deepEqual(Object.keys(args).sort(), ['fetchFn', 'strategy', 'url']);
+    }
+  });
   // Registered with no fetch option at all, as the optional route set does.
   const bare = [];
   const app = express();
@@ -483,12 +481,12 @@ test('without an injected fetch the route hands the run helper undefined, with o
   assert.equal(bare.length, 2);
   assert.ok(bare.every((args) => args.fetchFn === undefined));
   const mine = fakeFetch();
-  const seen = [];
-  const spy = async (args) => { seen.push(args); return { ok: false, reason: 'network' }; };
-  await withApp({ settings: state(SHADOW), fetchImpl: mine, runImpl: spy }, async (ctx) => {
+  const seenMine = [];
+  const spyMine = async (args) => { seenMine.push(args); return { ok: false, reason: 'network' }; };
+  await withApp({ settings: state(SHADOW), fetchImpl: mine, runImpl: spyMine }, async (ctx) => {
     await ctx.run('alpha');
-    assert.equal(seen.length, 2);
-    assert.ok(seen.every((args) => args.fetchFn === mine));
+    assert.equal(seenMine.length, 2);
+    assert.ok(seenMine.every((args) => args.fetchFn === mine));
   });
 });
 
@@ -629,18 +627,41 @@ test('a run that missed a strategy 21 days ago is measured again like a complete
   });
 });
 
-test('a stored time in the future counts as now: a complete run there is recent, a partial one is not', async () => {
-  for (const ahead of [DAY, 400 * DAY]) {
+test('a stored time later than the run start is ignored: it neither blocks a run nor hides a later one', async () => {
+  // A complete run stamped ahead of now is not recent: the site is measured again.
+  for (const ahead of [1, DAY, 400 * DAY]) {
     const complete = recordingStore({ alpha: { siteKey: 'alpha', pagespeed: runRows(NOW + ahead) } });
     await withApp({ settings: state(SHADOW), store: complete }, async (ctx) => {
-      assert.equal((await ctx.run('alpha')).data.skipped, 'recent', String(ahead));
-      assert.deepEqual(ctx.fetchImpl.urls, []);
+      assert.equal((await ctx.run('alpha')).data.stored, 2, String(ahead));
+      assert.equal(ctx.fetchImpl.urls.length, 2, String(ahead));
     });
+    // A partial run stamped ahead leaves the site open as well.
     const half = recordingStore({ alpha: { siteKey: 'alpha', pagespeed: runRows(NOW + ahead, [HOME], ['mobile']) } });
     await withApp({ settings: state(SHADOW), store: half }, async (ctx) => {
       assert.equal((await ctx.run('alpha')).data.stored, 2, String(ahead));
     });
+    // A partial row stamped ahead does not mask a complete run measured in real time.
+    const masked = recordingStore({
+      alpha: { siteKey: 'alpha', pagespeed: [...runRows(NOW - 2 * DAY), ...runRows(NOW + ahead, [HOME], ['mobile'])] },
+    });
+    await withApp({ settings: state(SHADOW), store: masked }, async (ctx) => {
+      assert.equal((await ctx.run('alpha')).data.skipped, 'recent', String(ahead));
+      assert.deepEqual(ctx.fetchImpl.urls, []);
+    });
+    // A complete run stamped ahead does not hide the real one either: the real one is old, so a new run starts.
+    const stale = recordingStore({
+      alpha: { siteKey: 'alpha', pagespeed: [...runRows(NOW - 25 * DAY), ...runRows(NOW + ahead)] },
+    });
+    await withApp({ settings: state(SHADOW), store: stale }, async (ctx) => {
+      assert.equal((await ctx.run('alpha')).data.stored, 2, String(ahead));
+    });
   }
+  // A stamp exactly at the run start is real: a complete run there is recent.
+  const same = recordingStore({ alpha: { siteKey: 'alpha', pagespeed: runRows(NOW) } });
+  await withApp({ settings: state(SHADOW), store: same }, async (ctx) => {
+    assert.equal((await ctx.run('alpha')).data.skipped, 'recent');
+    assert.deepEqual(ctx.fetchImpl.urls, []);
+  });
   // Once the stamp is in the past, the usual 20 days apply.
   const past = recordingStore({ alpha: { siteKey: 'alpha', pagespeed: runRows(NOW - 25 * DAY) } });
   await withApp({ settings: state(SHADOW), store: past }, async (ctx) => {
