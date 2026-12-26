@@ -24,6 +24,7 @@ const optional = await import('../lib/routes/optional-routes.js');
 const { createSeoOpsStore } = await import('../lib/seo-ops/store.js');
 const { runSeoHealthDigest } = await import('../lib/seo-ops/health.js');
 const hubData = await import('../data/hub.js');
+const seoStore = await import('../lib/seo-ops/store.js');
 
 const NOW = Date.parse('2026-06-15T12:00:00.000Z');
 const OFF = { enabled: false, mode: 'shadow', paused: null };
@@ -615,6 +616,38 @@ test('the health digest follows the stored search-optimisation settings, not the
     // A 30 day cadence is due once in 30 days; the stock 14 day cadence would be due twice.
     assert.equal(computed.health.sites[0].jobs['rank-tracker.organic'].due, 1);
   } finally {
+    await setSwitches();
+  }
+});
+
+test('the default store hands the digest the stored search-optimisation settings too', async () => {
+  await setSwitches({ healthDigest: SHADOW });
+  const before = seoStore.readSeoOpsSettings();
+  try {
+    await seoStore.updateGlobal('settings', (doc) => {
+      doc.balanceFloorUsd = 100;
+      doc.rankCadenceDays = { ...(doc.rankCadenceDays || {}), 'tier-2-seo': 30 };
+    });
+    let handed = null;
+    let computed = null;
+    const runDigest = async (args) => {
+      handed = args.settings;
+      computed = await runSeoHealthDigest(args);
+      return computed;
+    };
+    const page = pageFetch();
+    // No store is passed: the tick uses its default, the shared module store.
+    const result = await loop.runLiveAuditTick({ sites: [liveSite()], now: NOW, fetchImpl: page.impl, sleep: async () => {}, runDigest });
+    assert.equal(result.ran, true);
+    assert.equal(handed.balanceFloorUsd, 100);
+    assert.equal(handed.rankCadenceDays['tier-2-seo'], 30);
+    assert.equal(computed.health.ledger.floorUsd, 100);
+    assert.equal(computed.health.sites[0].jobs['rank-tracker.organic'].due, 1);
+  } finally {
+    await seoStore.updateGlobal('settings', (doc) => {
+      doc.balanceFloorUsd = before.balanceFloorUsd;
+      doc.rankCadenceDays = before.rankCadenceDays;
+    });
     await setSwitches();
   }
 });
