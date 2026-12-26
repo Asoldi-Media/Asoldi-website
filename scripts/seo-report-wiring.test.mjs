@@ -68,7 +68,7 @@ function recordingStore(docs = {}) {
 }
 
 function alphaSite(extra = {}) {
-  return { siteKey: 'alpha', name: 'Nordlys Testverksted', websitePlan: 'tier-2-seo', ...extra };
+  return { site_key: 'alpha', name: 'Nordlys Testverksted', websitePlan: 'tier-2-seo', ...extra };
 }
 
 async function routeApp({ settings, store = recordingStore({ alpha: rankedDoc() }), getSiteByKey = null, adminAuth = true } = {}) {
@@ -311,4 +311,25 @@ test('a failing store is a 500 with no detail', async () => {
 test('the route module opens no connection and has no timer', () => {
   const source = readFileSync(fileURLToPath(new URL('../lib/routes/seo-report-routes.js', import.meta.url)), 'utf8');
   assert.doesNotMatch(source, /\bfetch\s*\(|setInterval|setTimeout|notify|sendMail|updateSite|updateGlobal|updateClient/);
+});
+
+test('an old alias reads the document of the current key', async () => {
+  const store = recordingStore({ alpha: rankedDoc() });
+  const getSiteByKey = (key) => (key === 'alpha-old' || key === 'alpha' ? alphaSite() : null);
+  await withApp({ settings: state(SHADOW), store, getSiteByKey }, async (ctx) => {
+    const viaAlias = await ctx.call('/api/admin/seo/report?siteKey=alpha-old');
+    const direct = await ctx.call('/api/admin/seo/report?siteKey=alpha');
+    assert.equal(viaAlias.status, 200);
+    assert.deepEqual(viaAlias.data, direct.data);
+    assert.deepEqual(store.calls, ['read:alpha', 'read:alpha']);
+  });
+});
+
+test('surrounding spaces on the siteKey are trimmed before the lookup', async () => {
+  const lookups = [];
+  const getSiteByKey = (key) => { lookups.push(key); return alphaSite(); };
+  await withApp({ settings: state(SHADOW), getSiteByKey }, async (ctx) => {
+    assert.equal((await ctx.call('/api/admin/seo/report?siteKey=%20alpha%20')).status, 200);
+    assert.deepEqual(lookups, ['alpha']);
+  });
 });
