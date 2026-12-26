@@ -269,6 +269,35 @@ test('a missing or unusable budget schedules nothing', () => {
   assert.equal(numericText.checks.length, 1);
 });
 
+test('an unusable budget is judged before the keywords and the month, so such a site is skipped as cap', () => {
+  const budgets = [
+    { ledgerSpentCents: 0, capCents: null },
+    { ledgerSpentCents: 0, capCents: undefined },
+    { ledgerSpentCents: 0, capCents: 'abc' },
+    { ledgerSpentCents: 0, capCents: -1 },
+    { ledgerSpentCents: null, capCents: 100 },
+    { ledgerSpentCents: 'abc', capCents: 100 },
+    { ledgerSpentCents: -5, capCents: 100 },
+    {},
+  ];
+  const sites = [
+    site({ agreedKeywords: [] }),
+    site({ agreedKeywords: [], lastAiCheckMonth: '2026-12' }),
+    site({ lastAiCheckMonth: '2026-12' }),
+  ];
+  for (const extra of budgets) {
+    for (const one of sites) {
+      const out = planAiVisibilityCycle({ sites: [one], month: '2026-12', settings: on, ...extra });
+      assert.deepEqual(out.checks, [], JSON.stringify(extra));
+      assert.deepEqual(out.skipped, [{ siteId: 'site-solvind', reason: 'cap' }], JSON.stringify(extra));
+    }
+  }
+  // With a usable budget the keywords and the month decide again.
+  const usable = { ledgerSpentCents: 0, capCents: 100 };
+  assert.deepEqual(planAiVisibilityCycle({ sites: [sites[0]], month: '2026-12', settings: on, ...usable }).skipped, [{ siteId: 'site-solvind', reason: 'no_keywords' }]);
+  assert.deepEqual(planAiVisibilityCycle({ sites: [sites[2]], month: '2026-12', settings: on, ...usable }).skipped, [{ siteId: 'site-solvind', reason: 'already_done' }]);
+});
+
 test('a month that is not YYYY-MM schedules nothing', () => {
   const sites = [site(), site({ siteId: 'site-myr', lastAiCheckMonth: '2026-12' })];
   for (const month of [undefined, '', '2026-1', '2026/12', 'desember', '2026-12-01']) {
