@@ -356,3 +356,33 @@ test('an unreadable SEO site file is an incomplete erase', async () => {
   assert.equal(existsSync(join(DATA_DIR, siteRel)), true);
   assert.equal(existsSync(join(DATA_DIR, 'seo-ops/clients/pe-seo-gap.json')), false);
 });
+
+test('the SEO erase dry run lists the site files and backups the real erase removes, and deletes nothing', async () => {
+  const stamp = '2026-01-05T00-00-00-000Z';
+  const clientRel = 'seo-ops/clients/pe-seo-dry.json';
+  const siteRel = 'seo-ops/sites/site-dry.json';
+  const otherSiteRel = 'seo-ops/sites/site-dry-other.json';
+  const clientBackup = `backups/seo-ops__clients__pe-seo-dry.json.${stamp}.json`;
+  const siteBackup = `backups/seo-ops__sites__site-dry.json.${stamp}.json`;
+  const otherBackup = `backups/seo-ops__sites__site-dry-other.json.${stamp}.json`;
+  put(clientRel, { salesClientId: 'pe-seo-dry', siteKey: 'site-dry', agreedKeywords: ['brod oslo'] });
+  put(siteRel, { salesClientId: 'pe-seo-dry', siteKey: 'site-dry', blogQueue: [] });
+  put(otherSiteRel, { salesClientId: 'pe-seo-someone-else', siteKey: 'site-dry-other', blogQueue: [] });
+  put(clientBackup, { salesClientId: 'pe-seo-dry', agreedKeywords: [] });
+  put(siteBackup, { salesClientId: 'pe-seo-dry', siteKey: 'site-dry', blogQueue: [] });
+  put(otherBackup, { salesClientId: 'pe-seo-someone-else', siteKey: 'site-dry-other', blogQueue: [] });
+  await personalData.loadStoreModules();
+  const store = personalData.getStore('seo-client');
+  const mine = [clientRel, siteRel, clientBackup, siteBackup];
+
+  const dry = await store.erase('pe-seo-dry', { dataDir: DATA_DIR, dryRun: true, now: new Date() });
+  assert.equal(dry.action, 'delete');
+  assert.deepEqual([...dry.files].sort(), [...mine].sort());
+  for (const rel of [...mine, otherSiteRel, otherBackup]) assert.equal(existsSync(join(DATA_DIR, rel)), true, `${rel} stays after a dry run`);
+
+  const real = await store.erase('pe-seo-dry', { dataDir: DATA_DIR, dryRun: false, now: new Date() });
+  assert.equal(real.action, 'delete');
+  for (const rel of mine) assert.equal(existsSync(join(DATA_DIR, rel)), false, `${rel} is removed by the real erase`);
+  assert.equal(existsSync(join(DATA_DIR, otherSiteRel)), true);
+  assert.equal(existsSync(join(DATA_DIR, otherBackup)), true);
+});
