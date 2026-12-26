@@ -462,3 +462,42 @@ test('an unreadable internal profile store writes no iteration brief, and the jo
   assert.ok(result.jobs >= 1, 'the iteration job is queued');
   assert.equal(listJobs({ dataDir, clientId: id, fresh: true }).length >= 1, true);
 });
+
+test('an add and a remove directive are queued as must items, and a keep directive is not', async () => {
+  const dir = dataDirFor('addremove-');
+  const sales = memorySales(clientSeed('client-addremove'));
+  const ADD = 'Legg til en side for åpningstider.';
+  const REMOVE = 'Fjern avsnittet om priser nederst.';
+  const KEEP_LINE = 'Behold forsiden akkurat slik den er.';
+  const transcript = [`Kunde: ${ADD}`, `Kunde: ${REMOVE}`, `Kunde: ${KEEP_LINE}`].join('\n');
+  const directive = (kind, area, ask, quote, priority) => ({ kind, scope: 'site', area, ask, quote, speaker: 'Kunde', priority, confidence: 0.9 });
+  const result = await processIterationMeeting({
+    clientId: 'client-addremove',
+    meetingId: 'meet-addremove-1',
+    transcript,
+    now: '2026-11-02T10:00:00.000Z',
+    deps: {
+      sales,
+      dataDir: dir,
+      settings: settingsFor('client-addremove', 'auto'),
+      llm: llmOf({
+        ...emptyMap(),
+        directives: [
+          directive('add', 'page:hours', 'Legg til en side', ADD, 'must'),
+          directive('remove', 'footer', 'Fjern prisavsnittet', REMOVE, 'must'),
+          directive('keep', 'hero', 'Behold forsiden', KEEP_LINE, 'should'),
+        ],
+      }),
+    },
+  });
+  assert.ok(result.transcriptChars > 0);
+  const kinds = result.items.map((item) => item.kind).sort();
+  assert.deepEqual(kinds, ['add', 'keep', 'remove'], JSON.stringify(result.items));
+  assert.equal(result.items.find((item) => item.kind === 'add').must, true);
+  assert.equal(result.items.find((item) => item.kind === 'remove').must, true);
+  assert.equal(result.items.find((item) => item.kind === 'keep').must, false);
+  assert.equal(result.jobs, 1);
+  const jobs = listJobs({ dataDir: dir, clientId: 'client-addremove', kind: 'iteration', fresh: true });
+  assert.equal(jobs.length, 1);
+  assert.equal(listForClient('client-addremove', { dataDir: dir }).length, 2);
+});
