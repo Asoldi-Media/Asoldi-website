@@ -1090,6 +1090,24 @@ export function getSalesClients() {
   return readState().sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 }
 
+/**
+ * The same list as getSalesClients(), for a reader that must never change anything on disk: the stored
+ * rows are normalised in memory only. No one-time migration is saved, no lock is taken, and neither the
+ * data folder nor the file is created. A missing or unreadable file gives an empty list.
+ */
+export function getSalesClientsReadOnly() {
+  let stored = [];
+  try {
+    if (existsSync(SALES_PATH)) {
+      const parsed = JSON.parse(readFileSync(SALES_PATH, 'utf8'));
+      if (Array.isArray(parsed)) stored = parsed;
+    }
+  } catch {
+    stored = [];
+  }
+  return stored.map(normalizeSalesClient).sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+}
+
 export function getSalesClientById(id) {
   return readState().find((entry) => entry.id === id) || null;
 }
