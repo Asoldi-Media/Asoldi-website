@@ -191,6 +191,25 @@ test('a zero-width or format character in a path is refused, one test per kind',
   refusedPaths(['/a%EF%BB%BFb', '/%EF%BB%BFabout']);
 });
 
+test('other format characters are refused too: direction overrides and isolates, invisible operators, Arabic marks, tag characters', () => {
+  // U+202A to U+202E, U+2061, U+2066 to U+2069, U+0600, U+061C, U+E0041 (a tag letter, four bytes).
+  refusedPaths(['/a%E2%80%AAb', '/a%E2%80%ABb', '/a%E2%80%ACb', '/a%E2%80%ADb', '/a%E2%80%AEb']);
+  refusedPaths(['/a%E2%81%A1b', '/a%E2%81%A6b', '/a%E2%81%A9b']);
+  refusedPaths(['/a%D8%80b', '/a%D8%9Cb']);
+  refusedPaths(['/a%F3%A0%81%81b']);
+  // And inside a segment that would otherwise be public, or as a prefix of a private word.
+  refusedPaths(['/%E2%80%AEtxt.html', '/about%E2%80%AE']);
+});
+
+test('accents, euro, emoji, CJK, the Norwegian letters and the soft hyphen stay accepted in a path', () => {
+  const key = '00112233445566778899aabbccddeeff';
+  const paths = ['/caf%C3%A9', '/p/%E2%82%AC10', '/%F0%9F%98%80', '/%E6%97%A5%E6%9C%AC%E8%AA%9E', '/%C3%A6%C3%B8%C3%A5', '/%C3%86%C3%98%C3%85/x', '/co%C2%ADoperate', '/\u00e6\u00f8\u00e5/\u65e5\u672c', '/\u00ad'];
+  for (const path of paths) {
+    const out = buildIndexNowPayload({ host: HOST, key, urls: [`https://www.example.invalid${path}`] });
+    assert.equal(out.urlList.length, 1, path);
+  }
+});
+
 test('ordinary paths with accents, dashes, dots and long words stay accepted', () => {
   const key = '00112233445566778899aabbccddeeff';
   for (const path of ['/om-oss', '/kontakt.html', '/blog/2024/ny-side', '/caf%C3%A9', '/a%20b', '/p/%E2%82%AC10']) {
@@ -332,6 +351,53 @@ test('a second ping inside 60 seconds is throttled and does not call fetch', asy
     now: 10_000,
   });
   assert.equal(other.ok, true);
+  assert.equal(calls, 3);
+});
+
+test('the hold is kept per site host and endpoint host: another endpoint is not held, the same one is', async () => {
+  const state = new Map();
+  const urls = [];
+  const input = {
+    host: HOST,
+    key: '00112233445566778899aabbccddeeff',
+    urls: ['https://www.example.invalid/a'],
+    state,
+    fetchFn: async (url) => {
+      urls.push(url);
+      return { status: 200 };
+    },
+  };
+  const main = await pingIndexNow({ ...input, now: 10_000 });
+  const bing = await pingIndexNow({ ...input, now: 11_000, endpoint: 'https://www.bing.com/indexnow' });
+  assert.equal(main.ok, true);
+  assert.equal(bing.ok, true);
+  assert.deepEqual(urls, ['https://api.indexnow.org/indexnow', 'https://www.bing.com/indexnow']);
+  const again = await pingIndexNow({ ...input, now: 12_000, endpoint: 'https://www.bing.com/indexnow' });
+  assert.equal(again.reason, 'throttled');
+  assert.equal(urls.length, 2);
+  // The same endpoint host for another site is its own hold.
+  const other = await pingIndexNow({ ...input, host: 'other.example.invalid', urls: ['https://other.example.invalid/'], now: 12_000, endpoint: 'https://www.bing.com/indexnow' });
+  assert.equal(other.ok, true);
+});
+
+test('a stamp ahead of the clock is not a hold: with the clock stepped back the ping goes out and the stamp moves back', async () => {
+  const state = new Map();
+  let calls = 0;
+  const input = {
+    host: HOST,
+    key: '00112233445566778899aabbccddeeff',
+    urls: ['https://www.example.invalid/a'],
+    state,
+    fetchFn: async () => {
+      calls += 1;
+      return { status: 200 };
+    },
+  };
+  assert.equal((await pingIndexNow({ ...input, now: 1_000_000 })).ok, true);
+  assert.equal((await pingIndexNow({ ...input, now: 1_000_000 - 300_000 })).ok, true);
+  // One millisecond ahead is also not a hold; the same instant is.
+  assert.equal((await pingIndexNow({ ...input, now: 1_000_000 - 300_001 })).ok, true);
+  assert.equal((await pingIndexNow({ ...input, now: 1_000_000 - 300_001 })).reason, 'throttled');
   assert.equal(calls, 3);
 });
 

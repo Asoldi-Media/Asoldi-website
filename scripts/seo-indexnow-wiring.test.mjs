@@ -815,9 +815,10 @@ test('a timeout in the pinned fetch is reported as a timeout, not as network', a
 
 test('a second call for the same host inside a minute is held back', async () => {
   const fetchFn = fetchStub();
-  const stateMap = new Map();
-  const first = await submit({ settings: sw(LIVE), safeMode: false, fetchFn, store: recordingStore(), state: stateMap });
-  const second = await submit({ settings: sw(LIVE), safeMode: false, fetchFn, store: recordingStore(), state: stateMap });
+  // The stored hold-back is the only hold on this path, so both calls share one store.
+  const store = recordingStore();
+  const first = await submit({ settings: sw(LIVE), safeMode: false, fetchFn, store });
+  const second = await submit({ settings: sw(LIVE), safeMode: false, fetchFn, store });
   assert.equal(first.ok, true);
   assert.equal(second.reason, 'throttled');
   assert.equal(fetchFn.calls.length, 1);
@@ -825,8 +826,8 @@ test('a second call for the same host inside a minute is held back', async () =>
 
 test('the hold-back lasts exactly sixty seconds', async () => {
   const fetchFn = fetchStub();
-  const stateMap = new Map();
-  const at = (ms) => submit({ settings: sw(LIVE), safeMode: false, fetchFn, store: recordingStore(), state: stateMap, now: NOW + ms });
+  const store = recordingStore();
+  const at = (ms) => submit({ settings: sw(LIVE), safeMode: false, fetchFn, store, now: NOW + ms });
   assert.equal((await at(0)).ok, true);
   assert.equal((await at(59_999)).reason, 'throttled');
   assert.equal(fetchFn.calls.length, 1);
@@ -863,10 +864,11 @@ test('only calls that got an answer enter the history; a held-back or failed cal
 
 test('repeated held-back calls do not push real results out of a full history', async () => {
   const history = Array.from({ length: 10 }, (_v, i) => ({ n: i }));
-  const store = recordingStore({ alpha: { siteKey: 'alpha', indexNow: { history } } });
-  const stateMap = new Map([['www.example.invalid', NOW]]);
+  // A stored stamp from this very moment holds every call below.
+  const throttle = { 'api.indexnow.org': { at: NOW, day: '2026-12-09', count: 1 } };
+  const store = recordingStore({ alpha: { siteKey: 'alpha', indexNow: { history, throttle } } });
   for (let i = 0; i < 5; i += 1) {
-    const out = await submit({ settings: sw(LIVE), safeMode: false, store, state: stateMap, fetchFn: fetchStub() });
+    const out = await submit({ settings: sw(LIVE), safeMode: false, store, fetchFn: fetchStub() });
     assert.equal(out.reason, 'throttled');
   }
   assert.deepEqual(store.docs.alpha.indexNow.history, history);
@@ -1097,9 +1099,13 @@ test('a failed call still holds the site for a minute, and the stamp is written 
   const out = await liveAt(0, { store, fetchFn: failing });
   assert.equal(out.reason, 'dns_failed');
   assert.deepEqual(seen, { [MAIN]: { at: NOW, day: DAY, count: 1 } });
+  // The claim is spent: after the failed ping the stamp and the day's count are still stored, not rolled back.
+  assert.deepEqual(stamps(store), { [MAIN]: { at: NOW, day: DAY, count: 1 } });
   const fetchFn = fetchStub();
   assert.equal((await liveAt(1_000, { store, fetchFn })).reason, 'throttled');
   assert.equal(fetchFn.calls.length, 0);
+  // The held call neither moves the stamp nor adds to the count.
+  assert.deepEqual(stamps(store), { [MAIN]: { at: NOW, day: DAY, count: 1 } });
 });
 
 test('a stamp in the future beyond the window is ignored, one inside the window still holds', async () => {
@@ -1380,6 +1386,74 @@ test('the stamp is checked and written in one update, so two sends at once make 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('two store instances on one data dir at once: one send, one held, count 1, and the file is valid JSON', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'asoldi-indexnow-two-stores-'));
+  try {
+    const { createSeoOpsStore } = await import('../lib/seo-ops/store.js');
+    const first = createSeoOpsStore({ dataDir: dir });
+    const second = createSeoOpsStore({ dataDir: dir });
+    const fetchFn = fetchStub();
+    const outs = await Promise.all([
+      liveAt(0, { store: first, fetchFn }),
+      liveAt(0, { store: second, fetchFn }),
+    ]);
+    assert.equal(outs.filter((row) => row.ok && row.sent === 1).length, 1);
+    assert.equal(outs.filter((row) => row.reason === 'throttled' && row.sent === 0).length, 1);
+    assert.equal(fetchFn.calls.length, 1);
+    assert.equal(first.readSite('alpha').indexNow.throttle[MAIN].count, 1);
+    assert.deepEqual(second.readSite('alpha').indexNow.throttle, { [MAIN]: { at: NOW, day: DAY, count: 1 } });
+    const text = readFileSync(first.sitePath('alpha'), 'utf8');
+    assert.equal(JSON.parse(text).indexNow.throttle[MAIN].count, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the stored claim is the only hold: a caller state map, even a full one, does not hold a send', async () => {
+  const store = recordingStore();
+  const fetchFn = fetchStub();
+  // Entries as the ping would write them, for the site host and for the endpoint host, at this very moment.
+  const held = new Map([
+    ['www.example.invalid', NOW],
+    ['www.example.invalid|api.indexnow.org', NOW],
+  ]);
+  const out = await liveAt(0, { store, fetchFn, state: held });
+  assert.equal(out.ok, true);
+  assert.equal(fetchFn.calls.length, 1);
+  // The caller map is neither read nor written.
+  assert.equal(held.size, 2);
+});
+
+test('a clock stepped back five minutes: two sends both go out and the count is two', async () => {
+  const store = recordingStore();
+  const fetchFn = fetchStub();
+  const shared = new Map();
+  const first = await liveAt(0, { store, fetchFn, state: shared });
+  const second = await liveAt(-300_000, { store, fetchFn, state: shared });
+  assert.equal(first.ok, true);
+  assert.equal(second.ok, true);
+  assert.equal(second.reason, null);
+  assert.equal(fetchFn.calls.length, 2);
+  assert.deepEqual(stamps(store), { [MAIN]: { at: NOW - 300_000, day: DAY, count: 2 } });
+  // Two further sends at the stepped-back time are still one window apart, so the second is held.
+  assert.equal((await liveAt(-300_000 + 30_000, { store, fetchFn, state: shared })).reason, 'throttled');
+  assert.equal(fetchFn.calls.length, 2);
+  assert.equal(stamps(store)[MAIN].count, 2);
+});
+
+test('two endpoints within sixty seconds on one site: both are pinged, and the shared state map does not hold the second', async () => {
+  const store = recordingStore();
+  const fetchFn = fetchStub();
+  const shared = new Map();
+  const a = await liveAt(0, { store, fetchFn, state: shared });
+  const b = await liveAt(5_000, { store, fetchFn, state: shared, endpoint: `https://${BING}/indexnow` });
+  assert.equal(a.ok, true);
+  assert.equal(b.ok, true);
+  assert.deepEqual(fetchFn.calls.map((row) => row.url), [`https://${MAIN}/indexnow`, `https://${BING}/indexnow`]);
+  assert.equal(stamps(store)[MAIN].count, 1);
+  assert.equal(stamps(store)[BING].count, 1);
 });
 
 test('the route holds a second staff call after a new route memory, and nothing is sent at boot', async () => {
