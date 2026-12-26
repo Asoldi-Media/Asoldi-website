@@ -19,6 +19,7 @@ const runtime = await import('../lib/runtime-mode.js');
 const safeMode = await import('../lib/safe-mode.js');
 const loop = await import('../lib/seo-ops/live-audit-loop.js');
 const routes = await import('../lib/routes/seo-live-routes.js');
+const { normalizeSite } = await import('../data/hub-model.js');
 const optional = await import('../lib/routes/optional-routes.js');
 
 const NOW = Date.parse('2026-06-15T12:00:00.000Z');
@@ -282,6 +283,146 @@ test('auto mails the owner once for a day with a finding, and not again that day
     assert.equal(store.globals.health.lastDigestDay, '2026-06-15');
     const second = await run(NOW + 60 * 60 * 1000);
     assert.equal(second.health.skipped, 'already-sent');
+    assert.equal(mails.length, 1);
+  } finally {
+    await setSwitches();
+  }
+});
+
+// --- live sites from real records
+
+function rawHubSite(key, extra = {}) {
+  return { id: `id-${key}`, site_key: key, name: `Site ${key}`, domain: `${key}.example.invalid`, websitePlan: 'tier-2-seo', deliveryPhase: 'client', ...extra };
+}
+
+test('the loader picks up live sites built by the real normalizer and leaves out the rest', () => {
+  const raw = [
+    rawHubSite('alpha'),
+    rawHubSite('devsite', { deliveryPhase: 'development' }),
+    rawHubSite('testsite', { isTest: true }),
+    rawHubSite('nodomain', { domain: '' }),
+    rawHubSite('ended', { deliveryPhase: 'cancelled' }),
+  ];
+  const records = raw.map(normalizeSite);
+  assert.ok(records.every((row) => row.live === undefined && row.status === undefined));
+  const loaded = loop.loadLiveSites({ store: recordingStore(), hubSites: records });
+  assert.deepEqual(loaded.map((row) => row.site_key), ['alpha']);
+  assert.equal(loaded[0].live, true);
+  // A staff run on one named site keeps it, and still marks what it is.
+  const named = loop.loadLiveSites({ store: recordingStore(), hubSites: [records[1]], liveOnly: false });
+  assert.equal(named.length, 1);
+  assert.equal(named[0].live, false);
+});
+
+test('development and test sites do not use up the site cap, and a live record is probed', async () => {
+  await setSwitches({ healthDigest: SHADOW });
+  try {
+    const raw = [];
+    for (let i = 0; i < 60; i += 1) raw.push(rawHubSite(`dev${i}`, { deliveryPhase: 'development' }));
+    for (let i = 0; i < 10; i += 1) raw.push(rawHubSite(`tst${i}`, { isTest: true }));
+    raw.push(rawHubSite('alpha'));
+    const store = recordingStore();
+    const list = loop.loadLiveSites({ store, hubSites: raw.map(normalizeSite) });
+    assert.equal(list.length, 1);
+    const page = pageFetch({ headers: { 'x-robots-tag': 'noindex' } });
+    const result = await loop.runLiveAuditTick({ store, sites: list, now: NOW, fetchImpl: page.impl, sleep: async () => {} });
+    assert.equal(result.health.probed, 1);
+    assert.ok(page.calls.every((row) => new URL(row.url).hostname === 'alpha.example.invalid'));
+  } finally {
+    await setSwitches();
+  }
+});
+
+// --- busy guard and isolation
+
+test('a tick that starts while another is still running is held and does no work', async () => {
+  await setSwitches({ liveAudit: SHADOW, healthDigest: OFF });
+  try {
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    let audits = 0;
+    const runAudit = async () => { audits += 1; await gate; return { results: [] }; };
+    const store = recordingStore();
+    const first = loop.runLiveAuditTick({ store, sites: [liveSite()], now: NOW, runAudit });
+    const second = await loop.runLiveAuditTick({ store, sites: [liveSite()], now: NOW, runAudit });
+    assert.deepEqual(second, { ran: false, reason: 'busy' });
+    assert.equal(audits, 1);
+    release();
+    assert.equal((await first).ran, true);
+    const third = await loop.runLiveAuditTick({ store, sites: [liveSite()], now: NOW, runAudit });
+    assert.equal(third.ran, true);
+    assert.equal(audits, 2);
+  } finally {
+    await setSwitches();
+  }
+});
+
+test('a tick that fails in its audit part still runs the health part, and the other way round', async () => {
+  await setSwitches({ liveAudit: SHADOW, healthDigest: SHADOW });
+  try {
+    const parts = countingParts();
+    const auditThrows = await loop.runLiveAuditTick({
+      store: recordingStore(), sites: [liveSite()], now: NOW, ...parts,
+      runAudit: async () => { throw new Error('audit broke'); },
+    });
+    assert.equal(auditThrows.ran, true);
+    assert.deepEqual(auditThrows.audit, { skipped: 'error' });
+    assert.equal(auditThrows.health.skipped, null);
+    assert.equal(parts.counts.digest, 1);
+
+    const healthThrows = await loop.runLiveAuditTick({
+      store: recordingStore(), sites: [liveSite()], now: NOW, ...parts,
+      runDigest: async () => { throw new Error('digest broke'); },
+    });
+    assert.equal(healthThrows.ran, true);
+    assert.equal(healthThrows.health.skipped, 'error');
+    assert.deepEqual(healthThrows.audit, { results: [] });
+    // The guard was released by both failures.
+    const after = await loop.runLiveAuditTick({ store: recordingStore(), sites: [liveSite()], now: NOW, ...parts });
+    assert.equal(after.ran, true);
+  } finally {
+    await setSwitches();
+  }
+});
+
+test('auto: a failed owner mail is retried alone, and the sites are not probed again', async () => {
+  await setSwitches({ healthDigest: AUTO });
+  try {
+    const store = recordingStore();
+    const page = pageFetch({ headers: { 'x-robots-tag': 'noindex' } });
+    const mails = [];
+    let failing = true;
+    const notifyOwner = async (mail) => {
+      if (failing) throw new Error('mail down');
+      mails.push(mail);
+    };
+    const run = (now) => loop.runLiveAuditTick({ store, sites: [liveSite()], now, fetchImpl: page.impl, sleep: async () => {}, notifyOwner });
+    const first = await run(NOW);
+    assert.equal(first.health.probed, 1);
+    assert.equal(first.health.notified, false);
+    const probesAfterFirst = page.calls.length;
+    assert.ok(probesAfterFirst > 0);
+    assert.equal(store.globals.health.lastProbeDay, '2026-06-15');
+    assert.notEqual(store.globals.health.lastDigestDay, '2026-06-15');
+
+    // Still failing: no new probe, the mail is tried again and stays pending.
+    const second = await run(NOW + 60 * 60 * 1000);
+    assert.equal(second.health.probed, 0);
+    assert.equal(second.health.notified, false);
+    assert.equal(page.calls.length, probesAfterFirst);
+    assert.ok(store.globals.health.pendingMail);
+
+    failing = false;
+    const third = await run(NOW + 2 * 60 * 60 * 1000);
+    assert.equal(third.health.probed, 0);
+    assert.equal(third.health.notified, true);
+    assert.equal(page.calls.length, probesAfterFirst);
+    assert.equal(mails.length, 1);
+    assert.equal(store.globals.health.lastDigestDay, '2026-06-15');
+    assert.equal(store.globals.health.pendingMail, null);
+
+    const fourth = await run(NOW + 3 * 60 * 60 * 1000);
+    assert.equal(fourth.health.skipped, 'already-sent');
     assert.equal(mails.length, 1);
   } finally {
     await setSwitches();
