@@ -263,6 +263,11 @@ export function defaultAutomationSettings() {
       // lib/routes/seo-report-routes.js). Off or paused: the route answers 404. On: it builds the
       // block and the text from the stored ranks and returns them. Nothing is sent or stored.
       reportBuilder: { enabled: false, mode: 'shadow', paused: null },
+      // napAudit: the name, address and phone check for staff (lib/seo-ops/nap-audit.js, served by
+      // lib/routes/seo-nap-routes.js). Off or paused: the route answers 404. On: staff trigger one
+      // read of a site's home page and get the comparison back. Nothing is stored or sent, and no
+      // loop runs it.
+      napAudit: { enabled: false, mode: 'shadow', paused: null },
     },
     // delivery loop: the 60 s delivery tick and the Maker job queue. Off by default; 'shadow'
     // records what the tick would do, 'auto' acts for pilot clients only (lib/spine-mode.js).
@@ -492,6 +497,12 @@ export const REPORT_SETTING_PATHS = Object.freeze([
   'seo.reportBuilder.mode',
 ]);
 
+/** Name, address and phone check switch paths stored with the hub settings. */
+export const NAP_SETTING_PATHS = Object.freeze([
+  'seo.napAudit.enabled',
+  'seo.napAudit.mode',
+]);
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i;
 const DOMAIN_RE = /^(?=.{1,253}$)([a-z0-9-]+\.)+[a-z]{2,}$/i;
 
@@ -527,6 +538,7 @@ const ENUMS = {
   'seo.liveAudit.mode': ['shadow', 'auto'],
   'seo.healthDigest.mode': ['shadow', 'auto'],
   'seo.reportBuilder.mode': ['shadow', 'auto'],
+  'seo.napAudit.mode': ['shadow', 'auto'],
   // delivery loop
   'delivery.loop.mode': ['shadow', 'auto'],
   'delivery.autoContinue.mode': ['shadow', 'auto'],
@@ -633,6 +645,7 @@ const BOOLEANS = new Set([
   'seo.liveAudit.enabled',
   'seo.healthDigest.enabled',
   'seo.reportBuilder.enabled',
+  'seo.napAudit.enabled',
   // delivery loop
   'delivery.loop.enabled',
   'delivery.autoContinue.enabled',
@@ -1033,8 +1046,8 @@ export function validateAutomationSettings(patch, { current = null, by = '', now
     else value.seo.linkNetwork.paused = paused;
   }
   // --- end link network
-  // --- live audit, health digest and report preview
-  for (const name of ['liveAudit', 'healthDigest', 'reportBuilder']) {
+  // --- live audit, health digest, report preview and name, address and phone check
+  for (const name of ['liveAudit', 'healthDigest', 'reportBuilder', 'napAudit']) {
     const node = value.seo?.[name];
     if (!isPlainObject(node)) continue;
     const mode = normalizeAutomationMode(node.mode);
@@ -1043,7 +1056,7 @@ export function validateAutomationSettings(patch, { current = null, by = '', now
     if (paused === undefined) fail(`seo.${name}.paused`, 'Must be null or {reason}.');
     else node.paused = paused;
   }
-  // --- end live audit, health digest and report preview
+  // --- end live audit, health digest, report preview and name, address and phone check
   // --- legal clauses
   if (isPlainObject(value.legalClauses)) {
     const paused = normalizePaused(value.legalClauses.paused, { by, now });
