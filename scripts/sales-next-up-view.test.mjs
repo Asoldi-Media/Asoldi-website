@@ -437,5 +437,5 @@ test('a rep keeps a client owned by the older username key in the next-action vi
 test('the sales section hands the login keys to repOwnerKeys and the result to the next-action card', () => {
   const source = readFileSync(new URL('../app/pages/Admin/sections/SalesClientsSection.tsx', import.meta.url), 'utf8');
   assert.match(source, /repOwnerKeys\(\s*calendarStatus\?\.loginAccountKey,\s*calendarStatus\?\.loginUsername,\s*productClients\s*\)/);
-  assert.match(source, /repKeys=\{nextUpRepKeys\}/);
+  assert.match(source, /repKeys=\{\s*nextUpRepKeys\s*\}/);
 });
