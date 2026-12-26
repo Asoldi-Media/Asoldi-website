@@ -1188,6 +1188,50 @@ test('an endpoint off the list is refused before anything is stored or sent', as
   }
 });
 
+test('an endpoint that is not a string is refused even when its text would pass', async () => {
+  const text = 'https://www.bing.com/indexnow';
+  const forms = [{ toString: () => text }, new String(text), [text], { href: text, toString() { return this.href; } }];
+  for (const endpoint of forms) {
+    const store = recordingStore();
+    const fetchFn = fetchStub();
+    const out = await liveAt(0, { store, fetchFn, endpoint });
+    assert.equal(out.reason, 'bad_endpoint');
+    assert.equal(out.sent, 0);
+    assert.equal(fetchFn.calls.length, 0);
+    assert.deepEqual(store.writes(), []);
+  }
+});
+
+test('no endpoint, null and an empty text all mean the default endpoint', async () => {
+  for (const endpoint of [undefined, null, '']) {
+    const store = recordingStore();
+    const fetchFn = fetchStub();
+    const out = await liveAt(0, { store, fetchFn, endpoint });
+    assert.equal(out.ok, true, String(endpoint));
+    assert.equal(fetchFn.calls.length, 1);
+    assert.equal(fetchFn.calls[0].url, 'https://api.indexnow.org/indexnow');
+  }
+});
+
+test('an endpoint over 200 characters is refused before a stamp is spent, and 200 is allowed', async () => {
+  const base = 'https://www.bing.com/';
+  const long = `${base}${'a'.repeat(201 - base.length)}`;
+  const exact = `${base}${'a'.repeat(200 - base.length)}`;
+  assert.equal(long.length, 201);
+  assert.equal(exact.length, 200);
+  const store = recordingStore();
+  const fetchFn = fetchStub();
+  const refused = await liveAt(0, { store, fetchFn, endpoint: long });
+  assert.equal(refused.reason, 'bad_endpoint');
+  assert.equal(fetchFn.calls.length, 0);
+  assert.deepEqual(store.writes(), []);
+  const allowed = await liveAt(0, { store, fetchFn, endpoint: exact });
+  assert.equal(allowed.ok, true);
+  assert.equal(fetchFn.calls.length, 1);
+  assert.equal(fetchFn.calls[0].url, exact);
+  assert.deepEqual(store.writes(), ['write:alpha', 'write:alpha']);
+});
+
 test('the daily count is per site and endpoint: the default is ten, then the eleventh is held back', async () => {
   const store = recordingStore();
   const fetchFn = fetchStub();

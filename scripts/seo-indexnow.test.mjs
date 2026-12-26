@@ -154,6 +154,25 @@ test('a path that holds a NUL byte is refused even when no segment is private', 
   refusedPaths(['/blog%00/x', '/a%00b', '/%00', '/about/%2500']);
 });
 
+test('a control character in a path is refused: C0, DEL and the next-line control', () => {
+  refusedPaths(['/blog%01/x', '/a%1Fb', '/x%0A', '/x%09y', '/a%0D%0Ab', '/a%7Fb', '/a%C2%85b', '/about/%2509']);
+});
+
+test('a zero-width or format character in a path is refused, one test per kind', () => {
+  refusedPaths(['/a%E1%A0%8Eb']);
+  refusedPaths(['/a%E2%80%8Bb', '/a%E2%80%8Cb', '/a%E2%80%8Db', '/a%E2%80%8Eb', '/a%E2%80%8Fb']);
+  refusedPaths(['/a%E2%81%A0b']);
+  refusedPaths(['/a%EF%BB%BFb', '/%EF%BB%BFabout']);
+});
+
+test('ordinary paths with accents, dashes, dots and long words stay accepted', () => {
+  const key = '00112233445566778899aabbccddeeff';
+  for (const path of ['/om-oss', '/kontakt.html', '/blog/2024/ny-side', '/caf%C3%A9', '/a%20b', '/p/%E2%82%AC10']) {
+    const out = buildIndexNowPayload({ host: HOST, key, urls: [`https://www.example.invalid${path}`] });
+    assert.equal(out.urlList.length, 1, path);
+  }
+});
+
 test('a path parameter on a private segment is refused', () => {
   refusedPaths(['/admin;a=1/x', '/preview;x', '/cms;', '/admin%3Bx/y', '/admin.;x']);
 });
