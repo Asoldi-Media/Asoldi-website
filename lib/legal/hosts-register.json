@@ -294,6 +294,7 @@
     "api.deepgram.com": { "processor": "deepgram", "purpose": "Transkribering av lydopptak fra salgssamtaler", "dataCategories": ["lydopptak", "transkripsjoner"], "region": "USA" },
     "api.eu.soniox.com": { "processor": "soniox", "purpose": "Tale-til-tekst av innspilte salgssamtaler (lyd og transkripsjon slettes hos leverandøren når jobben er ferdig)", "dataCategories": ["stemme og lydopptak", "transkripsjoner", "navn", "kontaktopplysninger", "bedriftsopplysninger"], "region": "EØS" },
     "api.envato.com": { "noPersonalData": true, "reason": "Søk i malkatalogen. Sender bare generelle søkeord på engelsk og mal-id-er, aldri kunde-, bedrifts- eller stedsnavn" },
+    "api.indexnow.org": { "noPersonalData": true, "reason": "Varsler søkemotorer om nye eller endrede offentlige sider. Sender bare adressene til sider som allerede er publisert og en offentlig nøkkel, aldri personopplysninger" },
 
     "myphoner.com": { "processor": "myphoner", "purpose": "Leadlister for salgssamtaler", "dataCategories": ["bedriftsnavn", "kontaktperson", "telefonnummer", "notater fra samtaler"], "region": "EØS" },
     "*.myphoner.com": { "processor": "myphoner", "purpose": "Leadlister for salgssamtaler", "dataCategories": ["bedriftsnavn", "kontaktperson", "telefonnummer", "notater fra samtaler"], "region": "EØS" },
