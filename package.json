@@ -28,7 +28,7 @@
     "test:seo-record": "node --test scripts/seo-record.test.mjs scripts/seo-job-producer.test.mjs scripts/seo-consumers.test.mjs scripts/seo-dfs-ledger.test.mjs scripts/seo-schedulers-safe-mode.test.mjs scripts/seo-blog-gating.test.mjs scripts/seo-blog-brief.test.mjs scripts/seo-blog-queue.test.mjs scripts/seo-blog-scheduler.test.mjs scripts/seo-maps-gate.test.mjs scripts/seo-agreed-contract-text.test.mjs && node --test scripts/seo-gating-fleet.test.mjs scripts/seo-record-boot.test.mjs && node --test scripts/seo-claims-parity.test.mjs && node --test scripts/seo-gating-release.test.mjs && node --test scripts/seo-dfs-softbudget.test.mjs",
     "test:cms-email": "node --test scripts/email-routes.test.mjs scripts/email-route-coverage.test.mjs scripts/site-auth.test.mjs",
     "test:hub-lifecycle-booking": "node --test scripts/plan-change.test.mjs scripts/delivery-lifecycle.test.mjs scripts/plan-lifecycle-routes.test.mjs scripts/plan-lifecycle-fixes.test.mjs scripts/delivery-residuals.test.mjs scripts/client-booking.test.mjs scripts/client-booking-routes.test.mjs",
-    "test:optional-routes": "node --test scripts/optional-routes.test.mjs",
+    "test:optional-routes": "node --test scripts/optional-routes.test.mjs scripts/production-continue-route.test.mjs",
     "test:hub-rekey": "node --test scripts/hub-rekey.test.mjs scripts/maker-host-token-scope.test.mjs",
     "test:hub-email-hardening": "node --test scripts/email-owner.test.mjs scripts/email-log-prune.test.mjs scripts/email-forward-compat.test.mjs",
     "test:cms-fleet-monitor": "node --test scripts/cms-fleet-monitor.test.mjs scripts/cms-fleet-monitor-outbox.test.mjs",
