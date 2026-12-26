@@ -20,6 +20,7 @@ const sc = await import('../lib/site-credentials.js');
 const settingsStore = await import('../data/automation-settings.js');
 const routes = await import('../lib/routes/link-network-routes.js');
 const net = await import('../lib/seo-ops/link-network.js');
+const safeMode = await import('../lib/safe-mode.js');
 
 const credentialStore = sc.createSiteCredentialStore({ dataDir });
 sc.setSiteCredentialStoreForTests(credentialStore);
@@ -116,15 +117,31 @@ test('the switch is off by default', () => {
   assert.deepEqual(settingsStore.getAutomationSettings().seo.linkNetwork, { enabled: false, mode: 'shadow', paused: null });
 });
 
-test('while the switch is off every route answers 404, with or without a credential', async () => {
+test('while the switch is off the partner route answers 404, and a signed-in admin gets 404', async () => {
   for (const headers of [{}, withCredential, admin]) {
     const partner = await call('GET', '/api/hub/sites/me/partner-links', { headers });
     assert.equal(partner.status, 404);
     assert.deepEqual(partner.data, { code: 'disabled' });
-    const status = await call('GET', '/api/admin/link-network', { headers });
-    assert.equal(status.status, 404);
-    assert.deepEqual(status.data, { code: 'disabled' });
   }
+  const status = await call('GET', '/api/admin/link-network', { headers: admin });
+  assert.equal(status.status, 404);
+  assert.deepEqual(status.data, { code: 'disabled' });
+  const kill = await call('POST', '/api/admin/link-network/kill', { headers: admin, body: { killed: true } });
+  assert.equal(kill.status, 404);
+  const rebuild = await call('POST', '/api/admin/link-network/rebuild', { headers: admin });
+  assert.equal(rebuild.status, 404);
+});
+
+test('an admin route without a session is 401 while the switch is off', async () => {
+  const status = await call('GET', '/api/admin/link-network');
+  assert.equal(status.status, 401);
+  const kill = await call('POST', '/api/admin/link-network/kill', { body: { killed: true } });
+  assert.equal(kill.status, 401);
+  const rebuild = await call('POST', '/api/admin/link-network/rebuild');
+  assert.equal(rebuild.status, 401);
+  const partner = await call('GET', '/api/hub/sites/me/partner-links');
+  assert.equal(partner.status, 404);
+  assert.deepEqual(partner.data, { code: 'disabled' });
 });
 
 test('with the switch on, a call without the right credential is refused', async () => {
@@ -358,6 +375,69 @@ test('a rebuild error keeps a short code and drops once the graph is newer', asy
     assert.equal(dropped.error, undefined);
     assert.equal(dropped.builtAt, '2099-06-01T00:00:00.000Z');
   } finally {
+    server2.close();
+  }
+});
+
+test('a rebuild in safe mode does not probe', async () => {
+  setSwitch({ enabled: true, mode: 'auto', paused: null });
+  safeMode.installSafeMode({ env: { HUB_SAFE_MODE: '1' }, dataDir, log: null, egress: false });
+  probeCalls = 0;
+  try {
+    const rebuilt = await call('POST', '/api/admin/link-network/rebuild', { headers: admin });
+    assert.equal(rebuilt.status, 200);
+    assert.deepEqual(rebuilt.data, { ok: false, reason: 'safe-mode' });
+    assert.equal(probeCalls, 0);
+  } finally {
+    safeMode.resetSafeModeForTests();
+  }
+});
+
+test('a second rebuild does not start while one is running', async () => {
+  setSwitch({ enabled: true, mode: 'auto', paused: null });
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let open;
+  const entered = new Promise((resolve) => { open = resolve; });
+  let calls = 0;
+  const app2 = express();
+  app2.use(express.json());
+  routes.register(app2, {
+    adminAuth,
+    store: networkStore,
+    loadMembers: () => members.map((row) => ({ ...row })),
+    probe: async () => {
+      calls += 1;
+      if (calls === 1) {
+        open();
+        await gate;
+      }
+      return true;
+    },
+  });
+  const server2 = await new Promise((resolve) => {
+    const listening = app2.listen(0, '127.0.0.1', () => resolve(listening));
+  });
+  const root = `http://127.0.0.1:${server2.address().port}`;
+  const post = () => fetch(`${root}/api/admin/link-network/rebuild`, {
+    method: 'POST',
+    headers: { ...admin, 'content-type': 'application/json' },
+    body: '{}',
+  });
+  try {
+    const firstPromise = post();
+    await entered;
+    const second = await post();
+    const body = await second.json();
+    assert.equal(second.status, 202);
+    assert.equal(body.pending, true);
+    assert.equal(calls, members.length);
+    release();
+    const first = await firstPromise;
+    assert.equal(first.status, 200);
+    assert.equal(calls, members.length);
+  } finally {
+    release();
     server2.close();
   }
 });
