@@ -4,11 +4,13 @@ import { Helmet } from 'react-helmet-async';
 import { Loader2 } from 'lucide-react';
 import { SalesClientsSection } from '../Admin/sections/SalesClientsSection';
 import { SocialProofCard } from './SocialProofCard';
+import { PresalesCheckCard } from './PresalesCheckCard';
 import { API, getSalesToken } from '../Admin/shared';
 
 export const SalesWorkspace = () => {
   const navigate = useNavigate();
   const [status, setStatus] = useState<'checking' | 'ready' | 'denied'>('checking');
+  const [isAdmin, setIsAdmin] = useState(false);
 
   useEffect(() => {
     const token = getSalesToken();
@@ -28,6 +30,9 @@ export const SalesWorkspace = () => {
           setStatus('denied');
           return;
         }
+        const session = await response.json().catch(() => null);
+        if (!active) return;
+        setIsAdmin(session?.isAdmin === true || session?.role === 'admin');
         setStatus('ready');
       } catch {
         if (active) setStatus('ready');
@@ -75,6 +80,7 @@ export const SalesWorkspace = () => {
       </Helmet>
       <div className="staff-light min-h-screen bg-[#1a1a1a] text-white">
         <SocialProofCard />
+        {isAdmin ? <PresalesCheckCard /> : null}
         <SalesClientsSection onLogout={logout} showScriptsDock />
       </div>
     </>
