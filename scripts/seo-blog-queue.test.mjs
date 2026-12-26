@@ -396,6 +396,47 @@ test('a finished row with a future createdAt counts from its next readable time 
   assert.equal(queue.keywordBlock('kafé', [allFuture], now), 'cooldown-30d');
 });
 
+test('a finished row stamped up to a day ahead of now (clock skew) still counts as fresh', () => {
+  const now = Date.parse('2026-06-01T10:00:00.000Z');
+  const skewed = new Date(now + 2000).toISOString();
+  const row = {
+    id: 'skew',
+    keyword: 'kafé',
+    status: 'published',
+    createdAt: skewed,
+    updatedAt: skewed,
+    statuses: [{ status: 'draft', at: new Date(now - 30 * DAY).toISOString() }],
+  };
+  for (const cap of [1, 3]) assert.equal(queue.blogCadenceAllows([row], now, cap), false, `cap ${cap}`);
+  assert.equal(queue.keywordUses([row], 'kafé', now).recent, 1);
+  assert.equal(queue.keywordBlock('kafé', [row], now), 'cooldown-30d');
+  // A time more than a day ahead is not trusted: the row counts from its older readable time.
+  const far = new Date(now + 2 * DAY).toISOString();
+  const farRow = { ...row, createdAt: far, updatedAt: new Date(now - 40 * DAY).toISOString() };
+  assert.equal(queue.keywordUses([farRow], 'kafé', now).recent, 0);
+});
+
+test('a publish entry far in the future counts from the row time without skew, a skewed one counts as now', () => {
+  const now = Date.parse('2026-06-01T10:00:00.000Z');
+  const row = (updatedDays, entryAt) => ({
+    id: 'p',
+    keyword: 'kafé',
+    status: 'published',
+    createdAt: '2099-01-01T00:00:00.000Z',
+    updatedAt: new Date(now - updatedDays * DAY).toISOString(),
+    statuses: [{ status: 'published', at: entryAt }],
+  });
+  const future = '2099-01-01T00:00:00.000Z';
+  assert.equal(queue.keywordUses([row(10, future)], 'kafé', now).recent, 1);
+  assert.equal(queue.keywordUses([row(40, future)], 'kafé', now).recent, 0);
+  assert.equal(queue.keywordBlock('kafé', [row(40, future)], now), '');
+  // The newest entry that is not ahead of now wins over a newer entry that is.
+  const mixed = { ...row(40, future), statuses: [{ status: 'published', at: new Date(now - 5 * DAY).toISOString() }, { status: 'ack-failed', at: future }] };
+  assert.equal(queue.keywordUses([mixed], 'kafé', now).recent, 1);
+  // An entry a few seconds ahead counts as now.
+  assert.equal(queue.keywordUses([row(40, new Date(now + 2000).toISOString())], 'kafé', now).recent, 1);
+});
+
 test('a finished row with an unreadable createdAt is counted in the weekly, rolling and keyword counts', () => {
   const now = Date.parse('2026-06-01T10:00:00.000Z');
   const published = (id, extra) => ({ id, keyword: 'lunsj', status: 'published', ...extra });
