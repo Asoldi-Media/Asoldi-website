@@ -1440,6 +1440,7 @@ export function DeveloperClientCard({
               allowLink={canWork}
               variant="tools"
               businessName={item.businessName}
+              canContinueProduction={isAdmin}
             />
             <div className="mt-3 flex flex-wrap gap-2">
               <button

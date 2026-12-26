@@ -18,6 +18,7 @@ import { asoldiLocalMakerPayload, LOCAL_EDITOR_ORIGIN } from '../../../lib/maker
 import { asoldiPageIsOnThisComputer } from '../../../lib/maker-browser-client.js';
 import { fetchMakerRunStatus, findMakerRunBySalesClientId } from './makerQueue';
 import { PreviewJobButton } from './PreviewJobButton';
+import { ProductionContinueButton } from './ProductionContinueButton';
 import { makerHandoffFromLiveRun, pipelineStatusFromMakerRun, resolveLatestMakerPreviewStep } from '../../../lib/developer-card.js';
 
 type MakerClientLike = {
@@ -40,6 +41,7 @@ type Props = {
   allowLink?: boolean;
   variant?: 'full' | 'tools' | 'create';
   businessName?: string;
+  canContinueProduction?: boolean;
 };
 
 async function makerRequest(path: string, init: RequestInit, authHeaders: Record<string, string>) {
@@ -176,6 +178,7 @@ export function MakerRunTools({
   allowLink = true,
   variant = 'full',
   businessName = '',
+  canContinueProduction = false,
 }: Props) {
   const [creating, setCreating] = useState(false);
   const [localError, setLocalError] = useState('');
@@ -378,6 +381,9 @@ export function MakerRunTools({
         </button>
         {!toolsOnly && (
           <PreviewJobButton salesClientId={salesClientId} authHeaders={authHeaders} onError={onError} onNotice={onNotice} />
+        )}
+        {canContinueProduction && (
+          <ProductionContinueButton makerRun={client.makerRun} authHeaders={authHeaders} onError={onError} onNotice={onNotice} />
         )}
       </div>
       {localError ? (

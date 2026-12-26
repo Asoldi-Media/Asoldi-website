@@ -1,0 +1,386 @@
+// Production continue, hub side: POST /api/admin/production-continue/:runId and the run page button.
+// One test per guard. Each guard has a mutant check in the task that removed it: with the guard gone,
+// the matching test here fails.
+//
+// Run: node --test scripts/production-continue-route.test.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const DATA_DIR = mkdtempSync(join(tmpdir(), 'asoldi-prod-continue-'));
+process.env.APP_DATA_DIR = DATA_DIR;
+process.env.DATA_DIR = '';
+process.env.PERSIST_PRODUCTION_ENV = '0';
+
+const express = (await import('express')).default;
+const routes = await import('../lib/routes/production-continue-routes.js');
+const { isFinishedPreview, isRunIdShape } = await import('../lib/production-continue.js');
+const { installSafeMode, resetSafeModeForTests } = await import('../lib/safe-mode.js');
+const optional = await import('../lib/routes/optional-routes.js');
+
+const RUN = '3f1c2b9a-7d4e-4a56-8b1c-0a1b2c3d4e5f';
+const OTHER_RUN = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
+const TOKEN = 'admin-test-token';
+const quiet = { log() {}, warn() {}, error() {}, info() {} };
+
+function previewRun(runId = RUN, patch = {}) {
+  return {
+    runId,
+    steps: { '1': 'ready', '1.5': 'ready', '2': 'partial' },
+    step2Substeps: { 'generate-text': 'ready', 'inject-media': 'ready' },
+    ...patch,
+  };
+}
+
+function adminAuth(req, res, next) {
+  if (req.headers.authorization !== `Bearer ${TOKEN}`) return res.status(401).json({ message: 'Unauthorized' });
+  return next();
+}
+
+function jsonResponse(status, body) {
+  return { status, ok: status >= 200 && status < 300, json: async () => body };
+}
+
+function spy(handler) {
+  const calls = [];
+  const impl = async (url, init) => {
+    calls.push({ url: String(url), init });
+    return handler(url, init, calls.length);
+  };
+  impl.calls = calls;
+  return impl;
+}
+
+async function boot({ clients = [{ id: 'c1', makerRun: previewRun() }], fetchImpl, makerBase = () => 'http://maker.example:3000', blocked = () => false } = {}) {
+  const app = express();
+  app.use(express.json());
+  routes.register(app, {
+    adminAuth,
+    sales: { getSalesClients: () => clients },
+    makerBase,
+    makerHeaders: () => ({ 'x-api-key': 'test-key' }),
+    makerHostBlocked: blocked,
+    fetchImpl,
+  });
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const port = server.address().port;
+  function call(runId = RUN, { headers = { authorization: `Bearer ${TOKEN}` }, body = null } = {}) {
+    return new Promise((resolve, reject) => {
+      const payload = body ? JSON.stringify(body) : '';
+      const req = http.request(
+        { host: '127.0.0.1', port, path: `/api/admin/production-continue/${runId}`, method: 'POST', headers: { ...(payload ? { 'content-type': 'application/json' } : {}), ...headers } },
+        (res) => {
+          let raw = '';
+          res.on('data', (chunk) => { raw += chunk; });
+          res.on('end', () => {
+            let json = {};
+            try { json = JSON.parse(raw); } catch { /* not json */ }
+            resolve({ status: res.statusCode, json });
+          });
+        }
+      );
+      req.on('error', reject);
+      req.end(payload);
+    });
+  }
+  return { call, port, close: () => new Promise((resolve) => server.close(resolve)) };
+}
+
+const okMaker = () => spy(() => jsonResponse(202, { ok: true }));
+
+test('admin guard: no token, no call out', async () => {
+  const fetchImpl = okMaker();
+  const hub = await boot({ fetchImpl });
+  try {
+    const none = await hub.call(RUN, { headers: {} });
+    const wrong = await hub.call(RUN, { headers: { authorization: 'Bearer nope' } });
+    assert.equal(none.status, 401);
+    assert.equal(wrong.status, 401);
+    assert.equal(fetchImpl.calls.length, 0);
+    const ok = await hub.call();
+    assert.equal(ok.status, 202);
+  } finally {
+    await hub.close();
+  }
+});
+
+test('same-origin guard: a request from another site is refused before anything else', async () => {
+  const fetchImpl = okMaker();
+  const hub = await boot({ fetchImpl });
+  try {
+    const auth = { authorization: `Bearer ${TOKEN}` };
+    const foreign = await hub.call(RUN, { headers: { ...auth, origin: 'https://other.example' } });
+    const nullOrigin = await hub.call(RUN, { headers: { ...auth, origin: 'null' } });
+    const crossSite = await hub.call(RUN, { headers: { ...auth, 'sec-fetch-site': 'cross-site' } });
+    const sameSite = await hub.call(RUN, { headers: { ...auth, 'sec-fetch-site': 'same-site' } });
+    for (const answer of [foreign, nullOrigin, crossSite, sameSite]) {
+      assert.equal(answer.status, 403);
+      assert.equal(answer.json.code, 'cross-origin');
+    }
+    assert.equal(fetchImpl.calls.length, 0);
+    const own = await hub.call(RUN, { headers: { ...auth, origin: `http://127.0.0.1:${hub.port}`, 'sec-fetch-site': 'same-origin' } });
+    assert.equal(own.status, 202);
+    const script = await hub.call(RUN, { headers: auth });
+    assert.equal(script.status, 202);
+  } finally {
+    await hub.close();
+  }
+});
+
+test('run id shape: only a run id goes into the Maker path', async () => {
+  const fetchImpl = okMaker();
+  const hub = await boot({ fetchImpl, clients: [{ id: 'c1', makerRun: previewRun('abc') }] });
+  try {
+    for (const bad of ['abc', '..%2F..%2Fadmin', `${RUN}x`, `${RUN}%2Fx`, '3f1c2b9a-7d4e-4a56-8b1c-0a1b2c3d4e5', 'run%20one', '%00']) {
+      const answer = await hub.call(bad);
+      assert.equal(answer.status, 400, bad);
+      assert.equal(answer.json.code, 'bad-run-id', bad);
+    }
+    assert.equal(fetchImpl.calls.length, 0);
+    assert.equal(isRunIdShape(RUN), true);
+    assert.equal(isRunIdShape(RUN.toUpperCase()), true);
+    assert.equal(isRunIdShape('abc'), false);
+    assert.equal(isRunIdShape(undefined), false);
+  } finally {
+    await hub.close();
+  }
+});
+
+test('safe mode: refused with no call out', async () => {
+  const fetchImpl = okMaker();
+  const hub = await boot({ fetchImpl });
+  try {
+    installSafeMode({ env: { HUB_SAFE_MODE: '1' }, dataDir: DATA_DIR, log: quiet, egress: false });
+    const answer = await hub.call();
+    assert.equal(answer.status, 423);
+    assert.equal(answer.json.code, 'safe-mode');
+    assert.equal(fetchImpl.calls.length, 0);
+  } finally {
+    resetSafeModeForTests();
+    await hub.close();
+  }
+  const open = await boot({ fetchImpl });
+  try {
+    assert.equal((await open.call()).status, 202, 'without safe mode the same request goes through');
+    assert.equal(fetchImpl.calls.length, 1);
+  } finally {
+    await open.close();
+  }
+});
+
+test('unknown run: no client has it linked', async () => {
+  const fetchImpl = okMaker();
+  const hub = await boot({ fetchImpl });
+  try {
+    const answer = await hub.call(OTHER_RUN);
+    assert.equal(answer.status, 404);
+    assert.equal(answer.json.code, 'unknown-run');
+    assert.equal(fetchImpl.calls.length, 0);
+  } finally {
+    await hub.close();
+  }
+});
+
+test('not a finished preview: refused with no call out', async () => {
+  const unfinished = {
+    'text not ready': previewRun(RUN, { step2Substeps: { 'generate-text': 'ready' } }),
+    'media not ready': previewRun(RUN, { step2Substeps: { 'inject-media': 'ready' } }),
+    'step 1 not ready': previewRun(RUN, { steps: { '1.5': 'ready', '2': 'partial' } }),
+    'step 1.5 not ready': previewRun(RUN, { steps: { '1': 'ready', '2': 'partial' }, step2Substeps: { 'generate-text': 'ready', 'inject-media': 'ready' } }),
+    'step 2 not started': previewRun(RUN, { steps: { '1': 'ready', '1.5': 'ready' }, step2Substeps: {} }),
+    'seo done': previewRun(RUN, { steps: { '1': 'ready', '1.5': 'ready', '2': 'ready', '3': 'ready' } }),
+    'cms done': previewRun(RUN, { cms: 'ready' }),
+    'cta and prices done': previewRun(RUN, { step2Substeps: { 'generate-text': 'ready', 'inject-media': 'ready', 'bind-cta-data': 'ready' } }),
+    'custom site exists': previewRun(RUN, { customSite: { exists: true } }),
+    'no steps at all': { runId: RUN },
+  };
+  for (const [name, makerRun] of Object.entries(unfinished)) {
+    const fetchImpl = okMaker();
+    const hub = await boot({ fetchImpl, clients: [{ id: 'c1', makerRun }] });
+    try {
+      const answer = await hub.call();
+      assert.equal(answer.status, 409, name);
+      assert.equal(answer.json.code, 'not-a-finished-preview', name);
+      assert.equal(fetchImpl.calls.length, 0, name);
+      assert.equal(isFinishedPreview(makerRun), false, name);
+    } finally {
+      await hub.close();
+    }
+  }
+  assert.equal(isFinishedPreview(previewRun()), true);
+  assert.equal(isFinishedPreview(previewRun(RUN, { steps: { '1': 'ready', '1.5': 'ready', '2': 'ready' }, step2Substeps: { 'generate-text': 'ready', 'inject-media': 'ready', 'layout-colors-style': 'ready', 'maps-embed-sync': 'ready' } })), true);
+  assert.equal(isFinishedPreview(null), false);
+  assert.equal(isFinishedPreview({ ...previewRun(), runId: 'abc' }), false);
+});
+
+test('a repeated press while one is in flight shares the one call', async () => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const fetchImpl = spy(async () => {
+    await gate;
+    return jsonResponse(202, { ok: true });
+  });
+  const hub = await boot({ fetchImpl });
+  try {
+    const first = hub.call();
+    while (fetchImpl.calls.length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+    const second = hub.call();
+    const third = hub.call();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.equal(fetchImpl.calls.length, 1, 'the Maker has been asked once');
+    release();
+    const answers = await Promise.all([first, second, third]);
+    assert.deepEqual(answers.map((answer) => answer.status), [202, 202, 202]);
+    assert.equal(answers.filter((answer) => answer.json.alreadyRequested === true).length, 2);
+    assert.equal(answers[0].json.alreadyRequested, undefined);
+    assert.equal(fetchImpl.calls.length, 1);
+    const later = await hub.call();
+    assert.equal(later.status, 202);
+    assert.equal(later.json.alreadyRequested, undefined);
+    assert.equal(fetchImpl.calls.length, 2, 'a press after the call has ended asks again (the Maker answers 409 while work is queued)');
+  } finally {
+    release();
+    await hub.close();
+  }
+});
+
+test('the Maker is sent the run id in the path and exactly { confirm: true }', async () => {
+  const fetchImpl = okMaker();
+  const hub = await boot({
+    fetchImpl,
+    clients: [{ id: 'c1', businessName: 'Kari AS', email: 'kari@example.test', makerRun: previewRun() }],
+  });
+  try {
+    const answer = await hub.call(RUN, {
+      headers: { authorization: `Bearer ${TOKEN}`, cookie: 'session=secret-cookie' },
+      body: { businessName: 'Kari AS', email: 'kari@example.test', budgetCap: 99, runId: OTHER_RUN },
+    });
+    assert.equal(answer.status, 202);
+    assert.equal(answer.json.code, 'queued');
+    assert.equal(answer.json.runId, RUN);
+    assert.equal(fetchImpl.calls.length, 1);
+    const [call] = fetchImpl.calls;
+    assert.equal(call.url, `http://maker.example:3000/api/runs/${RUN}/production-continue`);
+    assert.equal(call.init.method, 'POST');
+    assert.equal(call.init.body, '{"confirm":true}');
+    assert.equal(call.init.headers['x-api-key'], 'test-key');
+    assert.equal(call.init.headers['Content-Type'], 'application/json');
+    assert.equal(Object.keys(call.init.headers).some((key) => /cookie|authorization/i.test(key)), false);
+    assert.doesNotMatch(JSON.stringify(call), /Kari|kari@|secret-cookie|admin-test-token/);
+  } finally {
+    await hub.close();
+  }
+});
+
+test('an unavailable Maker answers not-available and never throws', async () => {
+  const cases = {
+    'no Maker address': { makerBase: () => '', fetchImpl: okMaker(), status: 501, code: 'not-available' },
+    'Maker has no route (404)': { fetchImpl: spy(() => jsonResponse(404, {})), status: 501, code: 'not-available' },
+    'Maker has no route (405)': { fetchImpl: spy(() => jsonResponse(405, {})), status: 501, code: 'not-available' },
+    'Maker answers with a body that is not json': { fetchImpl: spy(() => ({ status: 404, ok: false, json: async () => { throw new Error('html'); } })), status: 501, code: 'not-available' },
+    'Maker cannot be reached': { fetchImpl: spy(() => { throw new TypeError('fetch failed'); }), status: 502, code: 'maker-unreachable' },
+    'Maker fails': { fetchImpl: spy(() => jsonResponse(500, { error: 'boom' })), status: 502, code: 'maker-error' },
+  };
+  for (const [name, spec] of Object.entries(cases)) {
+    const hub = await boot({ fetchImpl: spec.fetchImpl, ...(spec.makerBase ? { makerBase: spec.makerBase } : {}) });
+    try {
+      const answer = await hub.call();
+      assert.equal(answer.status, spec.status, name);
+      assert.equal(answer.json.code, spec.code, name);
+      assert.equal(answer.json.ok, false, name);
+      assert.equal(typeof answer.json.message, 'string', name);
+      assert.ok(answer.json.message.length > 0, name);
+    } finally {
+      await hub.close();
+    }
+  }
+});
+
+test('a Maker refusal comes back as a 409 with its code', async () => {
+  const fetchImpl = spy(() => jsonResponse(409, { code: 'nothing-to-continue', error: 'Nothing left to run.' }));
+  const hub = await boot({ fetchImpl });
+  try {
+    const answer = await hub.call();
+    assert.equal(answer.status, 409);
+    assert.equal(answer.json.code, 'nothing-to-continue');
+    assert.equal(answer.json.ok, false);
+  } finally {
+    await hub.close();
+  }
+  const bare = await boot({ fetchImpl: spy(() => jsonResponse(409, { error: 'queued' })) });
+  try {
+    const answer = await bare.call();
+    assert.equal(answer.status, 409);
+    assert.equal(answer.json.code, 'maker-refused');
+  } finally {
+    await bare.close();
+  }
+});
+
+test('a Maker that this host cannot reach is not called', async () => {
+  const fetchImpl = okMaker();
+  const hub = await boot({ fetchImpl, blocked: () => true });
+  try {
+    const answer = await hub.call();
+    assert.equal(answer.status, 502);
+    assert.equal(answer.json.code, 'maker-unreachable');
+    assert.equal(fetchImpl.calls.length, 0);
+  } finally {
+    await hub.close();
+  }
+});
+
+test('nothing at boot: registering adds one route and starts no call, timer or loop', async () => {
+  const fetchImpl = okMaker();
+  const added = [];
+  const app = new Proxy({}, { get: (_t, key) => (...args) => { added.push([String(key), args[0]]); } });
+  const before = process.getActiveResourcesInfo().filter((name) => /Timeout|Immediate/.test(name)).length;
+  const started = routes.register(app, { adminAuth, sales: { getSalesClients: () => [] }, fetchImpl });
+  const after = process.getActiveResourcesInfo().filter((name) => /Timeout|Immediate/.test(name)).length;
+  assert.equal(started, undefined, 'no start-up promise');
+  assert.deepEqual(added, [['post', '/api/admin/production-continue/:runId']]);
+  assert.equal(fetchImpl.calls.length, 0);
+  assert.equal(after, before);
+  assert.throws(() => routes.register(app, {}), /missing deps/);
+  const source = readFileSync(join(root, 'lib/routes/production-continue-routes.js'), 'utf8');
+  assert.doesNotMatch(source, /setInterval|setImmediate|new Promise\(/);
+  for (const line of source.split('\n')) {
+    assert.equal(line.startsWith('await '), false, line);
+    assert.doesNotMatch(line, /^(?:export\s+)?(?:const|let|var)\s+\S+\s*=\s*await\b/, line);
+  }
+});
+
+test('the route module is listed, imported and wired to the Maker address in server.js', () => {
+  assert.ok(optional.OPTIONAL_ROUTE_MODULES.includes('./production-continue-routes.js'));
+  assert.equal(typeof optional.PRESENT_ROUTE_MODULES['./production-continue-routes.js']?.register, 'function');
+  const server = readFileSync(join(root, 'server.js'), 'utf8');
+  const call = server.split('\n').find((line) => line.includes('registerOptionalRoutes(app, {')) || '';
+  assert.match(call, /makerBase: resolveDevelopmentMakerBase/);
+  assert.match(call, /makerHeaders: getWebsiteMakerAuthHeaders/);
+  assert.match(call, /makerHostBlocked:/);
+});
+
+test('the button asks for confirmation, posts only to the hub route and shows only for a finished preview', () => {
+  const button = readFileSync(join(root, 'app/pages/developer/ProductionContinueButton.tsx'), 'utf8');
+  assert.match(button, /isFinishedPreview\(makerRun\)/);
+  assert.match(button, /window\.confirm\(/);
+  assert.match(button, /\/admin\/production-continue\/\$\{encodeURIComponent\(runId\)\}/);
+  assert.doesNotMatch(button, /body:/, 'the button sends no body');
+  assert.match(button, /disabled=\{busy\}/);
+  const runTools = readFileSync(join(root, 'app/pages/developer/MakerRunTools.tsx'), 'utf8');
+  assert.match(runTools, /canContinueProduction && \(\s*<ProductionContinueButton/);
+  const card = readFileSync(join(root, 'app/pages/developer/DeveloperClientCard.tsx'), 'utf8');
+  assert.match(card, /canContinueProduction=\{isAdmin\}/);
+});
+
+test.after(() => {
+  resetSafeModeForTests();
+  rmSync(DATA_DIR, { recursive: true, force: true });
+});
