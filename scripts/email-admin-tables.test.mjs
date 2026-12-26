@@ -552,7 +552,7 @@ test('id and createdAt copies are masked, while events still match the raw id', 
   assert.equal(table.rows[0].status, 'delivered');
 });
 
-test('an address crossing the 200 character cut leaks no local part', () => {
+test('an address crossing the 200 character cut keeps no local part', () => {
   const error = `${'x'.repeat(190)} bobsmith@example.invalid`;
   const table = messageTable({ messages: [{ id: 'm1', error, status: 'failed' }] });
   assert.equal(table.rows[0].error.includes('bobsmith'), false);
