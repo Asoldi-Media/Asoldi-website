@@ -4,7 +4,7 @@
 // Run: HUB_SAFE_MODE=1 node --test scripts/seo-live-wiring.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express from 'express';
@@ -21,6 +21,9 @@ const loop = await import('../lib/seo-ops/live-audit-loop.js');
 const routes = await import('../lib/routes/seo-live-routes.js');
 const { normalizeSite } = await import('../data/hub-model.js');
 const optional = await import('../lib/routes/optional-routes.js');
+const { createSeoOpsStore } = await import('../lib/seo-ops/store.js');
+const { runSeoHealthDigest } = await import('../lib/seo-ops/health.js');
+const hubData = await import('../data/hub.js');
 
 const NOW = Date.parse('2026-06-15T12:00:00.000Z');
 const OFF = { enabled: false, mode: 'shadow', paused: null };
@@ -341,9 +344,12 @@ test('a tick that starts while another is still running is held and does no work
     let release;
     const gate = new Promise((resolve) => { release = resolve; });
     let audits = 0;
-    const runAudit = async () => { audits += 1; await gate; return { results: [] }; };
+    let started;
+    const auditStarted = new Promise((resolve) => { started = resolve; });
+    const runAudit = async () => { audits += 1; started(); await gate; return { results: [] }; };
     const store = recordingStore();
     const first = loop.runLiveAuditTick({ store, sites: [liveSite()], now: NOW, runAudit });
+    await auditStarted;
     const second = await loop.runLiveAuditTick({ store, sites: [liveSite()], now: NOW, runAudit });
     assert.deepEqual(second, { ran: false, reason: 'busy' });
     assert.equal(audits, 1);
@@ -579,5 +585,378 @@ test('a staff run in safe mode fetches nothing and writes nothing', async () => 
   } finally {
     safeMode.resetSafeModeForTests();
     await ctx.close();
+  }
+});
+
+// --- follow-up: the digest reads the search-optimisation settings
+
+test('the health digest follows the stored search-optimisation settings, not the hub automation settings', async () => {
+  await setSwitches({ healthDigest: SHADOW });
+  try {
+    const store = createSeoOpsStore({ dataDir: mkdtempSync(join(tmpdir(), 'asoldi-live-seoops-')) });
+    await store.updateGlobal('settings', (doc) => {
+      doc.balanceFloorUsd = 100;
+      doc.rankCadenceDays = { ...(doc.rankCadenceDays || {}), 'tier-2-seo': 30 };
+    });
+    let handed = null;
+    let computed = null;
+    const runDigest = async (args) => {
+      handed = args.settings;
+      computed = await runSeoHealthDigest(args);
+      return computed;
+    };
+    const page = pageFetch();
+    const result = await loop.runLiveAuditTick({ store, sites: [liveSite()], now: NOW, fetchImpl: page.impl, sleep: async () => {}, runDigest });
+    assert.equal(result.ran, true);
+    assert.equal(handed.balanceFloorUsd, 100);
+    assert.equal(handed.rankCadenceDays['tier-2-seo'], 30);
+    assert.deepEqual(handed.seo.health, { enabled: true, mode: 'auto', paused: null });
+    assert.equal(computed.health.ledger.floorUsd, 100);
+    // A 30 day cadence is due once in 30 days; the stock 14 day cadence would be due twice.
+    assert.equal(computed.health.sites[0].jobs['rank-tracker.organic'].due, 1);
+  } finally {
+    await setSwitches();
+  }
+});
+
+test('a store that cannot give its settings leaves the digest on the defaults', async () => {
+  await setSwitches({ healthDigest: SHADOW });
+  try {
+    const store = recordingStore();
+    store.readSettings = () => { throw new Error('unreadable'); };
+    let handed = null;
+    const runDigest = async (args) => { handed = args.settings; return { probed: 0, notified: false, state: args.state }; };
+    const result = await loop.runLiveAuditTick({ store, sites: [liveSite()], now: NOW, runDigest });
+    assert.equal(result.health.skipped, null);
+    assert.deepEqual(handed.seo.health, { enabled: true, mode: 'auto', paused: null });
+    assert.equal(handed.balanceFloorUsd, undefined);
+  } finally {
+    await setSwitches();
+  }
+});
+
+// --- follow-up: lifecycle stops
+
+test('a site with a lifecycle stop is neither fetched nor written, in the loop', async () => {
+  await setSwitches({ liveAudit: SHADOW, healthDigest: SHADOW });
+  try {
+    const store = recordingStore();
+    store.docs.alpha = { siteKey: 'alpha', stopped: { seo: true } };
+    store.docs.beta = { siteKey: 'beta' };
+    const raw = [rawHubSite('alpha'), rawHubSite('beta')].map(normalizeSite);
+    const loaded = loop.loadLiveSites({ store, hubSites: raw });
+    assert.deepEqual(loaded.map((row) => row.site_key), ['beta']);
+    const page = pageFetch();
+    const result = await loop.runLiveAuditTick({ store, sites: loaded, now: NOW, fetchImpl: page.impl, sleep: async () => {} });
+    assert.equal(result.ran, true);
+    assert.ok(page.calls.length > 0);
+    assert.ok(page.calls.every((row) => new URL(row.url).hostname === 'beta.example.invalid'));
+    assert.ok(!store.writes().includes('write:alpha'));
+  } finally {
+    await setSwitches();
+  }
+});
+
+test('a stop on one feature below the search feature holds the audit as well, and an unrelated stop does not', () => {
+  const store = recordingStore();
+  store.docs.alpha = { siteKey: 'alpha', stopped: { 'seo.liveAudit': true } };
+  store.docs.beta = { siteKey: 'beta', stopped: { 'blog.autoPosts': true } };
+  const loaded = loop.loadLiveSites({ store, hubSites: [rawHubSite('alpha'), rawHubSite('beta')].map(normalizeSite) });
+  assert.deepEqual(loaded.map((row) => row.site_key), ['beta']);
+});
+
+test('a stop file that cannot be read holds the site, and the staff run answers it without fetching', async () => {
+  const store = recordingStore();
+  store.readSite = (key) => { store.calls.push(`read:${key}`); throw new Error('unreadable'); };
+  const loaded = loop.loadLiveSites({ store, hubSites: [normalizeSite(rawHubSite('alpha'))] });
+  assert.deepEqual(loaded, []);
+  const named = loop.loadLiveSites({ store, hubSites: [normalizeSite(rawHubSite('alpha'))], liveOnly: false });
+  assert.equal(named.length, 1);
+  assert.equal(named[0].live, false);
+  assert.equal(named[0].seoLifecycleUnreadable, true);
+  const page = pageFetch();
+  const ctx = await routeApp({ settings: { current: { seo: { liveAudit: AUTO } } }, store, fetchImpl: page.impl });
+  try {
+    const run = await ctx.call('POST', '/api/admin/seo/live-audit/run', { body: { siteKey: 'alpha' } });
+    assert.deepEqual(run.data, { ok: false, reason: 'lifecycle-unreadable' });
+    assert.equal(page.calls.length, 0);
+    assert.deepEqual(store.writes(), []);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('the staff run refuses a site with a lifecycle stop: nothing is fetched or written', async () => {
+  const store = recordingStore();
+  store.docs.alpha = { siteKey: 'alpha', stopped: { seo: true } };
+  const page = pageFetch();
+  const ctx = await routeApp({ settings: { current: { seo: { liveAudit: SHADOW } } }, store, fetchImpl: page.impl });
+  try {
+    const run = await ctx.call('POST', '/api/admin/seo/live-audit/run', { body: { siteKey: 'alpha' } });
+    assert.equal(run.status, 200);
+    assert.deepEqual(run.data, { ok: false, reason: 'lifecycle-stopped' });
+    assert.equal(run.cache, 'no-store');
+    assert.equal(page.calls.length, 0);
+    assert.deepEqual(store.writes(), []);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('a stopped site stays marked not live even when its hub row says live', () => {
+  const store = recordingStore();
+  store.docs.alpha = { siteKey: 'alpha', stopped: { seo: true } };
+  const loaded = loop.loadLiveSites({ store, hubSites: [liveSite({ live: true })], liveOnly: false });
+  assert.equal(loaded.length, 1);
+  assert.equal(loaded[0].live, false);
+  assert.deepEqual(loop.loadLiveSites({ store, hubSites: [liveSite({ live: true })] }), []);
+});
+
+// --- follow-up: the cross-process lease
+
+function fakeLease() {
+  const state = { taken: 0, released: 0, names: [], ttls: [] };
+  const acquire = async (name, ttl) => {
+    state.taken += 1;
+    state.names.push(name);
+    state.ttls.push(ttl);
+    return { release: async () => { state.released += 1; } };
+  };
+  return { state, acquire };
+}
+
+test('a pass takes the audit lease for about two hours and releases it afterwards', async () => {
+  await setSwitches({ liveAudit: SHADOW });
+  try {
+    const { state, acquire } = fakeLease();
+    const parts = countingParts();
+    const result = await loop.runLiveAuditTick({ store: recordingStore(), sites: [liveSite()], now: NOW, acquire, ...parts });
+    assert.equal(result.ran, true);
+    assert.equal(parts.counts.audit, 1);
+    assert.deepEqual(state.names, ['seo-live-audit']);
+    assert.deepEqual(state.ttls, [2 * 60 * 60 * 1000]);
+    assert.equal(state.released, 1);
+  } finally {
+    await setSwitches();
+  }
+});
+
+test('a lease held by another process holds the pass: no work, no reads, and no release', async () => {
+  await setSwitches({ liveAudit: SHADOW, healthDigest: SHADOW });
+  try {
+    const store = recordingStore();
+    const parts = countingParts();
+    const result = await loop.runLiveAuditTick({ store, sites: [liveSite()], now: NOW, acquire: async () => null, ...parts });
+    assert.deepEqual(result, { ran: false, busy: true });
+    assert.equal(parts.counts.audit, 0);
+    assert.equal(parts.counts.digest, 0);
+    assert.deepEqual(store.calls, []);
+    // The in-process flag was cleared: the next pass can run.
+    const again = await loop.runLiveAuditTick({ store, sites: [liveSite()], now: NOW, acquire: fakeLease().acquire, ...parts });
+    assert.equal(again.ran, true);
+  } finally {
+    await setSwitches();
+  }
+});
+
+test('the lease is released when a part throws, and when the lease call itself fails the pass is held', async () => {
+  await setSwitches({ liveAudit: SHADOW });
+  try {
+    const { state, acquire } = fakeLease();
+    const result = await loop.runLiveAuditTick({ store: recordingStore(), sites: [liveSite()], now: NOW, acquire, runAudit: async () => { throw new Error('boom'); } });
+    assert.deepEqual(result.audit, { skipped: 'error' });
+    assert.equal(state.released, 1);
+    const failed = await loop.runLiveAuditTick({ store: recordingStore(), sites: [liveSite()], now: NOW, acquire: async () => { throw new Error('no lock'); }, ...countingParts() });
+    assert.deepEqual(failed, { ran: false, busy: true });
+  } finally {
+    await setSwitches();
+  }
+});
+
+test('the real lease keeps a second pass out while the first one runs', async () => {
+  await setSwitches({ liveAudit: SHADOW });
+  try {
+    const emailStore = await import('../data/email-store.js');
+    const held = await emailStore.acquireLease('seo-live-audit', 60_000);
+    assert.ok(held);
+    const parts = countingParts();
+    const blocked = await loop.runLiveAuditTick({ store: recordingStore(), sites: [liveSite()], now: NOW, ...parts });
+    assert.deepEqual(blocked, { ran: false, busy: true });
+    assert.equal(parts.counts.audit, 0);
+    await held.release();
+    const free = await loop.runLiveAuditTick({ store: recordingStore(), sites: [liveSite()], now: NOW, ...parts });
+    assert.equal(free.ran, true);
+    // It was released after the pass, so a new holder gets it at once.
+    const after = await emailStore.acquireLease('seo-live-audit', 60_000);
+    assert.ok(after);
+    await after.release();
+  } finally {
+    await setSwitches();
+  }
+});
+
+// --- follow-up: an unsent digest is kept
+
+test('the owner notifier throws while mail is not set up, so the digest stays pending and is retried', async () => {
+  await setSwitches({ healthDigest: AUTO });
+  try {
+    const sent = [];
+    let ready = false;
+    const notifier = loop.createHealthDigestNotifier({
+      canSend: () => ready,
+      send: async (mail) => { sent.push(mail); },
+      to: () => 'owner@example.invalid',
+    });
+    await assert.rejects(() => notifier({ subject: 's', text: 't' }), (error) => error.code === 'mail-not-configured');
+    assert.deepEqual(sent, []);
+    const store = recordingStore();
+    const page = pageFetch({ headers: { 'x-robots-tag': 'noindex' } });
+    const run = (now) => loop.runLiveAuditTick({ store, sites: [liveSite()], now, fetchImpl: page.impl, sleep: async () => {}, notifyOwner: notifier });
+    const first = await run(NOW);
+    assert.equal(first.health.notified, false);
+    assert.equal(store.globals.health.pendingMail.day, '2026-06-15');
+    assert.notEqual(store.globals.health.lastDigestDay, '2026-06-15');
+    const probes = page.calls.length;
+    ready = true;
+    const second = await run(NOW + 60 * 60 * 1000);
+    assert.equal(second.health.notified, true);
+    assert.equal(page.calls.length, probes, 'the retry does not probe again');
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].to, 'owner@example.invalid');
+    assert.equal(sent[0].bcc, false);
+    assert.equal(store.globals.health.lastDigestDay, '2026-06-15');
+    assert.equal(store.globals.health.pendingMail, null);
+  } finally {
+    await setSwitches();
+  }
+});
+
+test('the owner notifier sends the digest with a default subject and no bcc when mail is ready', async () => {
+  const sent = [];
+  const notifier = loop.createHealthDigestNotifier({ canSend: () => true, send: async (mail) => { sent.push(mail); }, to: 'owner@example.invalid' });
+  await notifier({ text: 'body' });
+  assert.deepEqual(sent, [{ to: 'owner@example.invalid', subject: 'Nettsteder: daglig status', text: 'body', bcc: false }]);
+});
+
+test('server.js builds its digest sender from the notifier and keeps no silent return', () => {
+  const source = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
+  assert.match(source, /const notifyOwnerOfSeoHealth = createHealthDigestNotifier\(/);
+  assert.doesNotMatch(source, /async function notifyOwnerOfSeoHealth/);
+  assert.match(source, /canSend: \(\) => emailLib\.canSendEmail\(\)/);
+});
+
+// --- follow-up: more pins
+
+test('the loader reads the production hub when no list is passed, and keeps only live sites', async () => {
+  hubData.createSite({ name: 'Prod Alpha', domain: 'prodalpha.example.invalid', site_key: 'prodalpha', websitePlan: 'tier-2-seo', deliveryPhase: 'client' });
+  hubData.createSite({ name: 'Prod Dev', domain: 'proddev.example.invalid', site_key: 'proddev', websitePlan: 'tier-2-seo', deliveryPhase: 'development' });
+  const store = recordingStore();
+  const loaded = loop.loadLiveSites({ store });
+  assert.ok(loaded.some((row) => row.site_key === 'prodalpha' && row.live === true));
+  assert.ok(!loaded.some((row) => row.site_key === 'proddev'));
+  assert.ok(store.calls.includes('read:prodalpha'));
+  // The tick reaches the same loader when it is not handed a list.
+  await setSwitches({ liveAudit: SHADOW });
+  try {
+    let seen = null;
+    const result = await loop.runLiveAuditTick({ store, now: NOW, runAudit: async ({ sites }) => { seen = sites; return { results: [] }; }, acquire: fakeLease().acquire });
+    assert.equal(result.ran, true);
+    assert.ok(seen.some((row) => row.site_key === 'prodalpha'));
+    assert.ok(!seen.some((row) => row.site_key === 'proddev'));
+  } finally {
+    await setSwitches();
+  }
+});
+
+test('the starter hands the owner notifier to every tick, and the boot delay and interval are 7 minutes and 6 hours', async () => {
+  const seen = [];
+  const notifyOwner = async () => {};
+  const quick = loop.startLiveAuditLoop({ firstDelayMs: 5, everyMs: 20, notifyOwner, tickImpl: async (args) => { seen.push(args); }, logger: null });
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  quick.stop();
+  assert.ok(seen.length >= 2, 'the interval keeps ticking');
+  assert.ok(seen.every((args) => args.notifyOwner === notifyOwner));
+  const timers = [];
+  const realSet = globalThis.setTimeout;
+  const realSetInterval = globalThis.setInterval;
+  const realClear = globalThis.clearTimeout;
+  const realClearInterval = globalThis.clearInterval;
+  globalThis.setTimeout = (fn, ms) => { const t = { fn, ms, kind: 'timeout', unref() {} }; timers.push(t); return t; };
+  globalThis.setInterval = (fn, ms) => { const t = { fn, ms, kind: 'interval', unref() {} }; timers.push(t); return t; };
+  globalThis.clearTimeout = () => {};
+  globalThis.clearInterval = () => {};
+  try {
+    const handle = loop.startLiveAuditLoop({ tickImpl: async () => {}, logger: null });
+    assert.equal(timers[0].kind, 'timeout');
+    assert.equal(timers[0].ms, 7 * 60 * 1000);
+    timers[0].fn();
+    const interval = timers.find((row) => row.kind === 'interval');
+    assert.equal(interval.ms, 6 * 60 * 60 * 1000);
+    handle.stop();
+  } finally {
+    globalThis.setTimeout = realSet;
+    globalThis.setInterval = realSetInterval;
+    globalThis.clearTimeout = realClear;
+    globalThis.clearInterval = realClearInterval;
+  }
+});
+
+test('a held pass answers busy at once, without waiting for the running pass', async () => {
+  await setSwitches({ liveAudit: SHADOW });
+  try {
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const runAudit = async () => { await gate; return { results: [] }; };
+    const first = loop.runLiveAuditTick({ store: recordingStore(), sites: [liveSite()], now: NOW, runAudit, acquire: fakeLease().acquire });
+    const quick = await Promise.race([
+      loop.runLiveAuditTick({ store: recordingStore(), sites: [liveSite()], now: NOW, runAudit, acquire: fakeLease().acquire }),
+      new Promise((resolve) => setTimeout(() => resolve('slow'), 1500)),
+    ]);
+    assert.deepEqual(quick, { ran: false, reason: 'busy' });
+    release();
+    await first;
+  } finally {
+    await setSwitches();
+  }
+});
+
+test('the run route answers no-store and audits a named site that is not live', async () => {
+  const page = pageFetch();
+  const devSite = liveSite({ siteKey: 'devsite', canonicalHost: 'devsite.example.invalid', deliveryPhase: 'development' });
+  const ctx = await routeApp({
+    settings: { current: { seo: { liveAudit: SHADOW } } },
+    fetchImpl: page.impl,
+    getSiteByKey: (key) => (key === 'devsite' ? devSite : null),
+  });
+  try {
+    const run = await ctx.call('POST', '/api/admin/seo/live-audit/run', { body: { siteKey: 'devsite' } });
+    assert.equal(run.status, 200);
+    assert.equal(run.cache, 'no-store');
+    assert.equal(run.data.ok, true);
+    assert.equal(run.data.mode, 'shadow');
+    assert.equal(run.data.result.siteKey, 'devsite');
+    assert.ok(page.calls.length > 0);
+    const refused = await ctx.call('POST', '/api/admin/seo/live-audit/run', { body: { siteKey: 'devsite!' } });
+    assert.equal(refused.status, 400);
+    assert.equal(refused.cache, 'no-store');
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('both switches validate their paused reason and mode through the same loop', async () => {
+  const current = settingsStore.getAutomationSettings({ fresh: true });
+  for (const name of ['liveAudit', 'healthDigest']) {
+    const bad = settingsStore.validateAutomationSettings({ seo: { [name]: { paused: 'yes' } } }, { current, by: 'test' });
+    assert.equal(bad.ok, false, name);
+    assert.deepEqual(bad.errors.map((row) => row.path), [`seo.${name}.paused`]);
+    const paused = settingsStore.validateAutomationSettings({ seo: { [name]: { enabled: true, paused: { reason: 'checking' } } } }, { current, by: 'test' });
+    assert.equal(paused.ok, true, JSON.stringify(paused.errors));
+    assert.equal(paused.value.seo[name].paused.reason, 'checking');
+    assert.equal(paused.value.seo[name].paused.by, 'test');
+    assert.equal(loop.liveAuditSwitchMode(paused.value, name), 'paused');
+    const resumed = settingsStore.validateAutomationSettings({ seo: { [name]: { paused: null } } }, { current: paused.value, by: 'test' });
+    assert.equal(resumed.value.seo[name].paused, null);
+    assert.equal(loop.liveAuditSwitchMode(resumed.value, name), 'shadow');
   }
 });
